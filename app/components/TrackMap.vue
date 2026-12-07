@@ -1,6 +1,6 @@
 <script setup>
-import { gpx as gpxToGeoJSON } from '@tmcw/togeojson'
 import { buildHeatPoints } from '~/utils/heatPoints'
+import { parseGpx } from '~/utils/gpx'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -20,17 +20,30 @@ const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
 const VIEW_TRACKS = 'tracks'
 const VIEW_HEAT = 'heat'
 const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
-// Колебания высотомера меньше этого значения считаем шумом и не суммируем в набор высоты
-const ELEVATION_NOISE_M = 1
-const EARTH_RADIUS_KM = 6371.0088
 
-const { tracks, selectedId, selectedTrack, storageError, addTracks, removeTrack, selectTrack } =
-  useTracks()
+const {
+  tracks,
+  selectedId,
+  selectedTrack,
+  errorMessage: tracksError,
+  authRequired,
+  isLoadingList,
+  isUploading,
+  legacyTracks,
+  isMigrating,
+  uploadTracks,
+  removeTrack,
+  selectTrack,
+  migrateLegacyTracks
+} = useTracks()
 
 const mapEl = ref(null)
 const fileInputEl = ref(null)
-const isLoading = ref(false)
+// Разбор выбранных файлов; отправку на сервер показывает isUploading из useTracks
+const isParsing = ref(false)
 const errorMessage = ref('')
+// id трека, который сейчас удаляется: кнопка «×» на это время недоступна
+const removingId = ref(null)
 // По умолчанию показываем линии треков
 const viewMode = ref(VIEW_TRACKS)
 
@@ -53,74 +66,16 @@ function formatAscent(ascentM) {
   return `${metersFormat.format(ascentM)} м`
 }
 
+// Текст кнопки загрузки: показываем, на каком шаге она сейчас
+const uploadButtonLabel = computed(() => {
+  if (isParsing.value) return 'Читаем файлы…'
+  if (isUploading.value) return 'Сохраняем на сервере…'
+
+  return 'Выбрать GPX-файлы'
+})
+
 function openFileDialog() {
   fileInputEl.value?.click()
-}
-
-function toRadians(degrees) {
-  return (degrees * Math.PI) / 180
-}
-
-// Расстояние между двумя точками [lon, lat, ele] по формуле гаверсинусов
-function segmentDistanceKm([lon1, lat1], [lon2, lat2]) {
-  const dLat = toRadians(lat2 - lat1)
-  const dLon = toRadians(lon2 - lon1)
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLon / 2) ** 2
-
-  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)))
-}
-
-// Достаём координаты всех линейных геометрий из GeoJSON, который вернул togeojson
-function collectSegments(featureCollection) {
-  const segments = []
-
-  for (const feature of featureCollection.features ?? []) {
-    const geometry = feature?.geometry
-    if (!geometry) continue
-
-    if (geometry.type === 'LineString') {
-      segments.push(geometry.coordinates)
-    } else if (geometry.type === 'MultiLineString') {
-      segments.push(...geometry.coordinates)
-    }
-  }
-
-  return segments.filter((segment) => Array.isArray(segment) && segment.length > 1)
-}
-
-function calculateStats(segments) {
-  let distanceKm = 0
-  let ascentM = 0
-
-  for (const segment of segments) {
-    let referenceEle = null
-
-    for (let i = 0; i < segment.length; i++) {
-      const point = segment[i]
-
-      if (i > 0) distanceKm += segmentDistanceKm(segment[i - 1], point)
-
-      const elevation = point[2]
-      if (!Number.isFinite(elevation)) continue
-
-      if (referenceEle === null) {
-        referenceEle = elevation
-        continue
-      }
-
-      const diff = elevation - referenceEle
-      if (diff >= ELEVATION_NOISE_M) {
-        ascentM += diff
-        referenceEle = elevation
-      } else if (diff <= -ELEVATION_NOISE_M) {
-        referenceEle = elevation
-      }
-    }
-  }
-
-  return { distanceKm, ascentM }
 }
 
 function clearTrack() {
@@ -133,7 +88,12 @@ function clearTrack() {
 function drawTrack(segments) {
   if (!map || !leaflet) return
 
-  const latLngSegments = segments.map((segment) => segment.map(([lon, lat]) => [lat, lon]))
+  const latLngSegments = segments
+    .map((segment) => segment.map(([lon, lat]) => [lat, lon]))
+    .filter((latLngs) => latLngs.length > 1)
+
+  // Файл трека мог не загрузиться с сервера — тогда рисовать нечего
+  if (!latLngSegments.length) return
 
   trackLayer = leaflet
     .layerGroup(latLngSegments.map((latLngs) => leaflet.polyline(latLngs, TRACK_STYLE)))
@@ -231,21 +191,12 @@ function setViewMode(mode) {
   applyViewMode()
 }
 
-// Разбираем один GPX-файл в данные для addTracks; текст ошибки показываем пользователю
+// Разбираем один GPX-файл: текст отправляем на сервер, сегменты — на карту
 async function parseGpxFile(file) {
-  const xml = new DOMParser().parseFromString(await file.text(), 'text/xml')
+  const gpx = await file.text()
 
-  if (xml.querySelector('parsererror')) {
-    throw new Error('не корректный GPX')
-  }
-
-  const segments = collectSegments(gpxToGeoJSON(xml))
-
-  if (!segments.length) {
-    throw new Error('в файле не найдено ни одного трека')
-  }
-
-  return { name: file.name, segments, ...calculateStats(segments) }
+  // parseGpx бросает ошибку с текстом для пользователя, если файл не разобрался
+  return { name: file.name, gpx, ...parseGpx(gpx) }
 }
 
 async function onFileChange(event) {
@@ -257,7 +208,7 @@ async function onFileChange(event) {
   if (!files.length) return
 
   errorMessage.value = ''
-  isLoading.value = true
+  isParsing.value = true
 
   const payloads = []
   const failed = []
@@ -273,22 +224,40 @@ async function onFileChange(event) {
         failed.push(`${file.name} (${reason})`)
       }
     }
-
-    // Один вызов на всю пачку: список треков и localStorage обновляются один раз
-    const added = addTracks(payloads)
-
-    // Файл разобрался, но после чистки координат не осталось валидных точек
-    if (added.length < payloads.length) {
-      failed.push(`файлов без корректных координат: ${payloads.length - added.length}`)
-    }
-
-    if (failed.length) {
-      errorMessage.value = added.length
-        ? `Загружено ${added.length} из ${files.length}. Не удалось прочитать: ${failed.join('; ')}`
-        : `Не удалось прочитать: ${failed.join('; ')}`
-    }
   } finally {
-    isLoading.value = false
+    isParsing.value = false
+  }
+
+  // Сохраняем разобранные файлы на сервер: список треков обновится один раз
+  const { added, failed: uploadFailed } = await uploadTracks(payloads)
+  failed.push(...uploadFailed)
+
+  if (failed.length) {
+    errorMessage.value = added.length
+      ? `Загружено ${added.length} из ${files.length}. Не удалось: ${failed.join('; ')}`
+      : `Не удалось загрузить: ${failed.join('; ')}`
+  }
+}
+
+// Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
+async function onRemoveTrack(id) {
+  removingId.value = id
+
+  try {
+    await removeTrack(id)
+  } finally {
+    removingId.value = null
+  }
+}
+
+// Переносим треки, оставшиеся в localStorage от прошлой версии
+async function onMigrateLegacyTracks() {
+  errorMessage.value = ''
+
+  const { added, failed } = await migrateLegacyTracks()
+
+  if (failed) {
+    errorMessage.value = `Перенесено ${added}, осталось в браузере: ${failed}`
   }
 }
 
@@ -343,8 +312,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="track-map">
     <div class="track-map__toolbar">
-      <button type="button" class="track-map__button" :disabled="isLoading" @click="openFileDialog">
-        {{ isLoading ? 'Читаем файлы…' : 'Выбрать GPX-файлы' }}
+      <button
+        type="button"
+        class="track-map__button"
+        :disabled="isParsing || isUploading || authRequired"
+        :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
+        @click="openFileDialog"
+      >
+        {{ uploadButtonLabel }}
       </button>
       <input
         ref="fileInputEl"
@@ -378,8 +353,29 @@ onBeforeUnmount(() => {
 
     <div ref="mapEl" class="track-map__canvas" />
 
+    <p v-if="authRequired" class="track-map__notice">
+      Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.
+      <NuxtLink class="track-map__link" to="/login">Войти</NuxtLink>
+    </p>
+    <p v-else-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
+
+    <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
+      <p class="track-map__migration-text">
+        В браузере остались треки прошлой версии: {{ legacyTracks.length }}. Перенесите их на
+        сервер, иначе они останутся только в этом браузере.
+      </p>
+      <button
+        type="button"
+        class="track-map__button"
+        :disabled="isMigrating || isUploading"
+        @click="onMigrateLegacyTracks"
+      >
+        {{ isMigrating ? 'Переносим…' : 'Загрузить на сервер' }}
+      </button>
+    </div>
+
     <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
-    <p v-if="storageError" class="track-map__error" role="alert">{{ storageError }}</p>
+    <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
 
     <dl v-if="selectedTrack" class="track-map__stats">
       <div class="track-map__stat">
@@ -411,7 +407,8 @@ onBeforeUnmount(() => {
             type="button"
             class="track-map__item-remove"
             :aria-label="`Удалить трек ${track.name}`"
-            @click="removeTrack(track.id)"
+            :disabled="removingId === track.id"
+            @click="onRemoveTrack(track.id)"
           >
             ×
           </button>
@@ -521,6 +518,40 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #fff5f5;
   color: #c53030;
+  font-size: 14px;
+}
+
+/* Нейтральные подсказки: вход на сервер и загрузка списка треков */
+.track-map__notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 14px;
+}
+
+.track-map__link {
+  color: #2b6cb0;
+  font-weight: 600;
+}
+
+/* Предложение перенести треки, оставшиеся в localStorage прошлой версии */
+.track-map__migration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  background: #fffbeb;
+}
+
+.track-map__migration-text {
+  flex: 1 1 240px;
+  margin: 0;
+  color: #78350f;
   font-size: 14px;
 }
 
@@ -640,6 +671,11 @@ onBeforeUnmount(() => {
 
 .track-map__item-remove:hover {
   background: #fff5f5;
+}
+
+.track-map__item-remove:disabled {
+  cursor: progress;
+  opacity: 0.6;
 }
 
 @media (max-width: 600px) {
