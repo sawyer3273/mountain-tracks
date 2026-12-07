@@ -1,5 +1,6 @@
 <script setup>
 import { gpx as gpxToGeoJSON } from '@tmcw/togeojson'
+import { buildHeatPoints } from '~/utils/heatPoints'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -13,6 +14,12 @@ const OSM_ATTRIBUTION =
 
 const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
 const FIT_PADDING = [24, 24]
+// Параметры теплового слоя leaflet.heat
+const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
+// Режимы отображения карты: линии треков или тепловая карта
+const VIEW_TRACKS = 'tracks'
+const VIEW_HEAT = 'heat'
+const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
 // Колебания высотомера меньше этого значения считаем шумом и не суммируем в набор высоты
 const ELEVATION_NOISE_M = 1
 const EARTH_RADIUS_KM = 6371.0088
@@ -24,10 +31,13 @@ const mapEl = ref(null)
 const fileInputEl = ref(null)
 const isLoading = ref(false)
 const errorMessage = ref('')
+// По умолчанию показываем линии треков
+const viewMode = ref(VIEW_TRACKS)
 
 let map = null
 let leaflet = null
 let trackLayer = null
+let heatLayer = null
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -139,17 +149,87 @@ function renderSelection() {
 
   clearTrack()
 
-  const track = selectedTrack.value
-  if (!track) return
-
   // Список треков и блок статистики меняют высоту карты, поэтому пересчитываем её размер
   map.invalidateSize()
+
+  const track = selectedTrack.value
+  // В режиме тепловой карты линии треков не рисуем
+  if (!track || isHeatMode()) return
+
   drawTrack(track.segments)
 }
 
 // flush: 'post' — рисуем после того, как отрисованы список и статистика,
 // иначе fitBounds посчитает границы по устаревшему размеру карты
 watch(selectedTrack, renderSelection, { flush: 'post' })
+
+// Тепловой слой строим по точкам всех треков; если списка ещё нет — по показанному треку
+function updateHeatLayer() {
+  // В режиме линий тепловой слой скрыт — не тратим время на пересчёт точек
+  if (!heatLayer || !isHeatMode()) return
+
+  const sourceTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
+
+  heatLayer.setLatLngs(buildHeatPoints(sourceTracks))
+}
+
+// Пересчитываем тепловой слой при добавлении и удалении треков
+watch(tracks, updateHeatLayer, { flush: 'post' })
+// Запасной вариант — когда список треков пуст, следим за показанным треком
+watch(
+  selectedTrack,
+  () => {
+    if (!tracks.value.length) updateHeatLayer()
+  },
+  { flush: 'post' }
+)
+
+function isHeatMode() {
+  return viewMode.value === VIEW_HEAT
+}
+
+// Сохранённый режим читаем только на клиенте: localStorage недоступен на сервере
+function readViewMode() {
+  try {
+    const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)
+    if (saved === VIEW_TRACKS || saved === VIEW_HEAT) viewMode.value = saved
+  } catch {
+    // Приватный режим или отключённое хранилище — остаёмся на режиме по умолчанию
+  }
+}
+
+function persistViewMode() {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode.value)
+  } catch {
+    // Не критично: переключатель работает, просто выбор не запомнится
+  }
+}
+
+// Показываем либо линии выбранного трека, либо тепловую карту всех треков
+function applyViewMode() {
+  if (!map || !leaflet) return
+
+  if (isHeatMode()) {
+    clearTrack()
+    if (heatLayer && !map.hasLayer(heatLayer)) heatLayer.addTo(map)
+    updateHeatLayer()
+  } else {
+    if (heatLayer) heatLayer.remove()
+    renderSelection()
+  }
+
+  // Переключатель занимает место над картой, поэтому размер карты мог измениться
+  map.invalidateSize()
+}
+
+function setViewMode(mode) {
+  if (viewMode.value === mode) return
+
+  viewMode.value = mode
+  persistViewMode()
+  applyViewMode()
+}
 
 async function onFileChange(event) {
   const [file] = event.target.files ?? []
@@ -188,6 +268,9 @@ async function onFileChange(event) {
 }
 
 onMounted(async () => {
+  // Сохранённый режим читаем до инициализации карты, чтобы сразу показать нужный слой
+  readViewMode()
+
   // Leaflet обращается к window при импорте, поэтому грузим его только на клиенте
   const L = (await import('leaflet')).default
 
@@ -206,12 +289,23 @@ onMounted(async () => {
     attribution: OSM_ATTRIBUTION
   }).addTo(map)
 
-  // Если трек был выбран до инициализации карты — показываем его
-  renderSelection()
+  // Плагин теплового слоя тоже грузим только на клиенте и после leaflet,
+  // иначе он обратится к window при импорте
+  const { HeatLayer } = await import('leaflet.heat')
+  // Слой создаём всегда, а на карту добавляем только в режиме Heatmap
+  heatLayer = new HeatLayer([], HEAT_OPTIONS)
+
+  // Рисуем то, что выбрано переключателем: линии трека или тепловую карту
+  applyViewMode()
 })
 
 onBeforeUnmount(() => {
   clearTrack()
+
+  if (heatLayer) {
+    heatLayer.remove()
+    heatLayer = null
+  }
 
   if (map) {
     map.remove()
@@ -234,6 +328,26 @@ onBeforeUnmount(() => {
         accept=".gpx,application/gpx+xml"
         @change="onFileChange"
       >
+      <div class="track-map__modes" role="group" aria-label="Режим отображения карты">
+        <button
+          type="button"
+          class="track-map__mode"
+          :class="{ 'track-map__mode--active': !isHeatMode() }"
+          :aria-pressed="!isHeatMode()"
+          @click="setViewMode(VIEW_TRACKS)"
+        >
+          Треки
+        </button>
+        <button
+          type="button"
+          class="track-map__mode"
+          :class="{ 'track-map__mode--active': isHeatMode() }"
+          :aria-pressed="isHeatMode()"
+          @click="setViewMode(VIEW_HEAT)"
+        >
+          Heatmap
+        </button>
+      </div>
     </div>
 
     <div ref="mapEl" class="track-map__canvas" />
@@ -324,11 +438,55 @@ onBeforeUnmount(() => {
   display: none;
 }
 
+/* Переключатель «Треки / Heatmap» над картой */
+.track-map__modes {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f1f5f9;
+}
+
+.track-map__mode {
+  padding: 6px 16px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.track-map__mode:hover:not(.track-map__mode--active) {
+  color: #1e293b;
+}
+
+.track-map__mode--active {
+  background: #fff;
+  color: #1e293b;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+}
+
+.track-map__mode:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 2px;
+}
+
 .track-map__canvas {
   flex: 1 1 auto;
   min-height: 240px;
   border-radius: 12px;
   overflow: hidden;
+}
+
+/* leaflet.heat кладёт canvas поверх всей карты — он не должен перехватывать клики и драг */
+.track-map__canvas :deep(.leaflet-heatmap-layer) {
+  pointer-events: none;
 }
 
 .track-map__error {
@@ -459,6 +617,17 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
+  /* Переключатель режима занимает отдельную строку во всю ширину */
+  .track-map__modes {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .track-map__mode {
+    flex: 1 1 0;
+    padding: 8px 12px;
+  }
+
   .track-map__stats {
     gap: 4px 16px;
     padding: 8px 10px;
