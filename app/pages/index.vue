@@ -1,5 +1,6 @@
 <template>
   <main class="page">
+    <AuthBar />
     <ClientOnly>
       <TrackMap class="page__map" />
       <template #fallback>
@@ -19,16 +20,21 @@
 .page {
   box-sizing: border-box;
   height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 12px;
 }
 
 .page__map {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .page__fallback {
   margin: 0;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -38,6 +44,7 @@
 
 @media (max-width: 600px) {
   .page {
+    gap: 0;
     padding: 0;
   }
 }

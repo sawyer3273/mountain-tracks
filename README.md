@@ -73,3 +73,28 @@ bun run preview
 ```
 
 Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+
+## Авторизация
+
+Пользователи хранятся в `data/users.json`: пароль — только scrypt-хеш с солью
+(файл в `.gitignore`, создаётся при первой регистрации).
+
+Перед запуском задайте `SESSION_SECRET` (минимум 32 символа) — им подписывается
+сессионная cookie (`httpOnly`, `sameSite=lax`). Шаблон — в `.env.example`.
+
+```bash
+cp .env.example .env
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"  # значение для SESSION_SECRET
+```
+
+Регистрация открыта, пока в базе нет ни одного пользователя: первый аккаунт создаётся
+на странице `/login`. Дальше форма регистрации скрыта, сервер отвечает `403`.
+
+API:
+
+| Метод | Путь                 | Назначение                                  |
+| ----- | -------------------- | ------------------------------------------- |
+| POST  | `/api/auth/register` | создать первого пользователя и войти        |
+| POST  | `/api/auth/login`    | войти по логину и паролю                    |
+| POST  | `/api/auth/logout`   | выйти (удаляет cookie сессии)               |
+| GET   | `/api/auth/me`       | текущий пользователь и `registrationOpen`   |
