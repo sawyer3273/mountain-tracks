@@ -4,10 +4,8 @@ useSeoMeta({ title: 'Вход — Mountain Tracks' })
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
-const registrationOpen = computed(() => data.value?.registrationOpen === true)
-
-// Пока пользователей нет, показываем первой регистрацию: другого способа войти всё равно нет
-const mode = ref(registrationOpen.value ? 'register' : 'login')
+// Регистрация открыта всегда, но большинство приходит уже со своим аккаунтом
+const mode = ref('login')
 const username = ref('')
 const password = ref('')
 const errorMessage = ref('')
@@ -53,10 +51,10 @@ async function submit() {
     <section class="login__card">
       <h1 class="login__title">Mountain Tracks</h1>
       <p class="login__subtitle">
-        {{ registrationOpen ? 'Создайте аккаунт — он будет единственным' : 'Вход в аккаунт' }}
+        {{ mode === 'register' ? 'Создайте аккаунт' : 'Вход в аккаунт' }}
       </p>
 
-      <div v-if="registrationOpen" class="login__tabs">
+      <div class="login__tabs">
         <button
           type="button"
           class="login__tab"
@@ -116,13 +114,7 @@ async function submit() {
         </button>
       </form>
 
-      <p class="login__hint">
-        {{
-          registrationOpen
-            ? 'Пароль хранится только как scrypt-хеш с солью.'
-            : 'Регистрация закрыта: аккаунт уже создан.'
-        }}
-      </p>
+      <p class="login__hint">Пароль хранится только как scrypt-хеш с солью.</p>
 
       <NuxtLink class="login__link" to="/">← К карте</NuxtLink>
     </section>

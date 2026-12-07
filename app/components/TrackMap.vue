@@ -13,6 +13,8 @@ const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
+// Треки пользователя из блока справа рисуем другим цветом, чтобы не путать со своими
+const OTHER_TRACK_STYLE = { color: '#2b6cb0', weight: 3, opacity: 0.85 }
 const FIT_PADDING = [24, 24]
 // Параметры теплового слоя leaflet.heat
 const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
@@ -37,6 +39,9 @@ const {
   migrateLegacyTracks
 } = useTracks()
 
+// Треки пользователя, выбранного в блоке справа от карты
+const { activeTracks } = useUsers()
+
 const mapEl = ref(null)
 const fileInputEl = ref(null)
 // Разбор выбранных файлов; отправку на сервер показывает isUploading из useTracks
@@ -44,12 +49,15 @@ const isParsing = ref(false)
 const errorMessage = ref('')
 // id трека, который сейчас удаляется: кнопка «×» на это время недоступна
 const removingId = ref(null)
-// По умолчанию показываем линии треков
-const viewMode = ref(VIEW_TRACKS)
+// По умолчанию открываем тепловую карту: по ней сразу видно, где хожено чаще
+const viewMode = ref(VIEW_HEAT)
 
 let map = null
 let leaflet = null
+// Слой выбранного своего трека
 let trackLayer = null
+// Слой треков пользователя из блока справа
+let othersLayer = null
 let heatLayer = null
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
@@ -78,68 +86,117 @@ function openFileDialog() {
   fileInputEl.value?.click()
 }
 
-function clearTrack() {
-  if (trackLayer) {
-    trackLayer.remove()
-    trackLayer = null
-  }
-}
-
-function drawTrack(segments) {
-  if (!map || !leaflet) return
-
-  const latLngSegments = segments
+// Отрезки трека в формате Leaflet: [lat, lon]. Слишком короткие рисовать нечего
+function toLatLngSegments(segments) {
+  return segments
     .map((segment) => segment.map(([lon, lat]) => [lat, lon]))
     .filter((latLngs) => latLngs.length > 1)
-
-  // Файл трека мог не загрузиться с сервера — тогда рисовать нечего
-  if (!latLngSegments.length) return
-
-  trackLayer = leaflet
-    .layerGroup(latLngSegments.map((latLngs) => leaflet.polyline(latLngs, TRACK_STYLE)))
-    .addTo(map)
-
-  // Сдвигаем и масштабируем карту так, чтобы трек был виден целиком
-  map.fitBounds(leaflet.latLngBounds(latLngSegments.flat()), { padding: FIT_PADDING })
 }
 
-// Показываем на карте выбранный трек, а если выбор снят — очищаем карту
-function renderSelection() {
+function layerFromSegments(latLngSegments, style) {
+  return leaflet.layerGroup(
+    latLngSegments.map((latLngs) => leaflet.polyline(latLngs, style))
+  )
+}
+
+function clearLayers() {
+  for (const layer of [trackLayer, othersLayer]) {
+    if (layer) layer.remove()
+  }
+
+  trackLayer = null
+  othersLayer = null
+}
+
+// Линии на карте: выбранный свой трек и все треки пользователя из блока справа
+function renderTracks() {
   if (!map || !leaflet) return
 
-  clearTrack()
+  clearLayers()
 
   // Список треков и блок статистики меняют высоту карты, поэтому пересчитываем её размер
   map.invalidateSize()
 
-  const track = selectedTrack.value
   // В режиме тепловой карты линии треков не рисуем
-  if (!track || isHeatMode()) return
+  if (isHeatMode()) return
 
-  drawTrack(track.segments)
+  const lines = []
+
+  const ownSegments = selectedTrack.value ? toLatLngSegments(selectedTrack.value.segments) : []
+  if (ownSegments.length) {
+    trackLayer = layerFromSegments(ownSegments, TRACK_STYLE).addTo(map)
+    lines.push(...ownSegments)
+  }
+
+  // Треки пользователя, выбранного в блоке справа
+  const userSegments = activeTracks.value.flatMap((track) => toLatLngSegments(track.segments))
+  if (userSegments.length) {
+    othersLayer = layerFromSegments(userSegments, OTHER_TRACK_STYLE).addTo(map)
+    lines.push(...userSegments)
+  }
+
+  // Файл трека мог не загрузиться с сервера — тогда рисовать нечего
+  if (!lines.length) return
+
+  // Сдвигаем и масштабируем карту так, чтобы всё нарисованное было видно целиком
+  map.fitBounds(leaflet.latLngBounds(lines.flat()), { padding: FIT_PADDING })
 }
 
 // flush: 'post' — рисуем после того, как отрисованы список и статистика,
 // иначе fitBounds посчитает границы по устаревшему размеру карты
-watch(selectedTrack, renderSelection, { flush: 'post' })
+watch(selectedTrack, renderTracks, { flush: 'post' })
+// Пришли треки выбранного пользователя или их убрали — перерисовываем карту
+watch(activeTracks, renderTracks, { flush: 'post' })
 
-// Тепловой слой строим по точкам всех треков; если списка ещё нет — по показанному треку
+// Тепловой слой строим по точкам своих треков и треков выбранного пользователя;
+// если своих треков ещё нет — по показанному треку
 function updateHeatLayer() {
   // В режиме линий тепловой слой скрыт — не тратим время на пересчёт точек
   if (!heatLayer || !isHeatMode()) return
 
-  const sourceTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
+  const ownTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
 
-  heatLayer.setLatLngs(buildHeatPoints(sourceTracks))
+  heatLayer.setLatLngs(buildHeatPoints([...ownTracks, ...activeTracks.value]))
 }
 
 // Пересчитываем тепловой слой при добавлении и удалении треков
 watch(tracks, updateHeatLayer, { flush: 'post' })
+watch(activeTracks, updateHeatLayer, { flush: 'post' })
 // Запасной вариант — когда список треков пуст, следим за показанным треком
 watch(
   selectedTrack,
   () => {
     if (!tracks.value.length) updateHeatLayer()
+  },
+  { flush: 'post' }
+)
+
+// В режиме Heatmap линии не рисуются, поэтому единственный способ показать,
+// что именно выбрано, — приблизить карту к точкам этих треков
+function fitHeatBounds(tracksToFit) {
+  if (!map || !leaflet) return
+
+  const points = buildHeatPoints(tracksToFit)
+  if (!points.length) return
+
+  map.fitBounds(leaflet.latLngBounds(points), { padding: FIT_PADDING })
+}
+
+// Выбрали трек в списке — приближаем карту к нему, как это делают линии
+watch(
+  selectedTrack,
+  (track) => {
+    if (track && isHeatMode()) fitHeatBounds([track])
+  },
+  { flush: 'post' }
+)
+
+// Клик по пользователю в блоке справа: его точки уже добавились в тепловой слой,
+// остаётся показать место, где он ходил (в режиме линий то же делает renderTracks)
+watch(
+  activeTracks,
+  (list) => {
+    if (list.length && isHeatMode()) fitHeatBounds(list)
   },
   { flush: 'post' }
 )
@@ -166,17 +223,17 @@ function persistViewMode() {
   }
 }
 
-// Показываем либо линии выбранного трека, либо тепловую карту всех треков
+// Показываем либо линии треков, либо тепловую карту
 function applyViewMode() {
   if (!map || !leaflet) return
 
   if (isHeatMode()) {
-    clearTrack()
+    clearLayers()
     if (heatLayer && !map.hasLayer(heatLayer)) heatLayer.addTo(map)
     updateHeatLayer()
   } else {
     if (heatLayer) heatLayer.remove()
-    renderSelection()
+    renderTracks()
   }
 
   // Переключатель занимает место над картой, поэтому размер карты мог измениться
@@ -294,7 +351,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  clearTrack()
+  clearLayers()
 
   if (heatLayer) {
     heatLayer.remove()

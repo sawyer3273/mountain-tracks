@@ -111,6 +111,13 @@ function normalizeMetric(value) {
   return Number.isFinite(number) && number > 0 ? Math.round(number * 100) / 100 : 0
 }
 
+// Сколько треков у пользователя: для списка пользователей GPX читать не нужно
+export async function countTracks(userId) {
+  const tracks = await readIndex(userDir(userId))
+
+  return tracks.length
+}
+
 // Список метаданных пользователя, новые треки — первыми
 export async function list(userId) {
   const tracks = await readIndex(userDir(userId))

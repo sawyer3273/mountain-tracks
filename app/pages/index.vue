@@ -1,12 +1,15 @@
 <template>
   <main class="page">
     <AuthBar />
-    <ClientOnly>
-      <TrackMap class="page__map" />
-      <template #fallback>
-        <p class="page__fallback">Загрузка карты…</p>
-      </template>
-    </ClientOnly>
+    <div class="page__body">
+      <ClientOnly>
+        <TrackMap class="page__map" />
+        <template #fallback>
+          <p class="page__fallback">Загрузка карты…</p>
+        </template>
+      </ClientOnly>
+      <UsersPanel class="page__users" />
+    </div>
   </main>
 </template>
 
@@ -26,8 +29,22 @@
   padding: 12px;
 }
 
+/* Карта слева, блок пользователей справа */
+.page__body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-height: 0;
+}
+
 .page__map {
   flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.page__users {
+  flex: 0 0 260px;
   min-height: 0;
 }
 
@@ -42,10 +59,25 @@
   color: #4a5568;
 }
 
+@media (max-width: 860px) {
+  /* На узких экранах блок пользователей уходит под карту */
+  .page__body {
+    flex-direction: column;
+  }
+
+  .page__users {
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 600px) {
   .page {
     gap: 0;
     padding: 0;
+  }
+
+  .page__body {
+    gap: 0;
   }
 }
 </style>

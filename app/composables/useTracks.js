@@ -1,23 +1,11 @@
-import { buildGpx, parseGpx } from '~/utils/gpx'
+import { buildGpx } from '~/utils/gpx'
+import { fetchTracks, isUnauthorized, toMessage } from '~/utils/trackApi'
 
 // Треки хранятся на сервере: список — метаданные из /api/tracks, сами треки — исходный GPX.
 // На клиенте к метаданным добавляются разобранные сегменты, чтобы карта и тепловой слой
 // работали как раньше. Записи прошлой версии из localStorage предлагаем перенести на сервер.
 
 const LEGACY_STORAGE_KEY = 'mountain-tracks.tracks'
-// Сколько GPX-файлов тянем одновременно: треки бывают по несколько мегабайт
-const LOAD_CONCURRENCY = 3
-
-function isUnauthorized(error) {
-  return (error?.status ?? error?.statusCode) === 401
-}
-
-// Серверные ошибки отдаём как { ok: false, message } — текст уже на русском
-function toMessage(error, fallback) {
-  const message = error?.data?.message
-
-  return typeof message === 'string' && message ? message : fallback
-}
 
 // Проверяем данные из localStorage: там может оказаться что угодно
 function isStoredTrack(value) {
@@ -84,33 +72,6 @@ export function useTracks() {
     selectedId.value = null
   }
 
-  // Метаданные с сервера + разобранный GPX: карте нужны именно сегменты
-  async function loadTrack(meta) {
-    try {
-      const gpx = await $fetch(`/api/tracks/${meta.id}`, { responseType: 'text' })
-      const { segments, distanceKm, ascentM } = parseGpx(gpx)
-
-      return {
-        id: meta.id,
-        name: meta.name,
-        createdAt: meta.createdAt,
-        distanceKm,
-        ascentM,
-        segments
-      }
-    } catch {
-      // Файл мог не сохраниться или не разобраться: трек остаётся в списке, но без линии
-      return {
-        id: meta.id,
-        name: meta.name,
-        createdAt: meta.createdAt,
-        distanceKm: Number(meta.lengthKm) || 0,
-        ascentM: Number(meta.ascentM) || 0,
-        segments: []
-      }
-    }
-  }
-
   // Загрузка списка при открытии страницы
   async function loadTracks() {
     if (isLoadingList.value) return
@@ -119,22 +80,7 @@ export function useTracks() {
     errorMessage.value = ''
 
     try {
-      const { tracks: metas } = await $fetch('/api/tracks')
-      const list = Array.isArray(metas) ? metas : []
-      const hydrated = new Array(list.length)
-      let cursor = 0
-
-      // Файлы тянем небольшими пачками, чтобы не забивать разом сеть и память
-      async function worker() {
-        while (cursor < list.length) {
-          const index = cursor++
-          hydrated[index] = await loadTrack(list[index])
-        }
-      }
-
-      await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, list.length) }, worker))
-
-      tracks.value = hydrated
+      tracks.value = await fetchTracks('/api/tracks', (meta) => `/api/tracks/${meta.id}`)
       authRequired.value = false
 
       if (selectedId.value && !tracks.value.some((track) => track.id === selectedId.value)) {

@@ -2,12 +2,12 @@ import { defineEventHandler, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
 import { hashPassword } from '../../utils/passwords'
 import { setSessionCookie, toPublicUser } from '../../utils/session'
-import { addFirstUser, countUsers } from '../../utils/usersStore'
+import { addUser } from '../../utils/usersStore'
 
 const USERNAME_RE = /^[a-zA-Z0-9._-]{3,32}$/
 const PASSWORD_MIN_LENGTH = 8
 const PASSWORD_MAX_LENGTH = 200
-const REGISTRATION_CLOSED = 'Регистрация закрыта: пользователь уже создан'
+const USERNAME_TAKEN = 'Такой логин уже занят'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event).catch(() => null)
@@ -27,17 +27,13 @@ export default defineEventHandler(async (event) => {
     )
   }
 
-  // Регистрация разрешена, только пока в базе нет ни одного пользователя
-  if ((await countUsers()) > 0) {
-    return fail(event, 403, REGISTRATION_CLOSED)
-  }
-
+  // Регистрация открыта всегда: пользователей может быть много
   const { salt, hash } = await hashPassword(password)
-  const user = await addFirstUser({ username, salt, hash })
+  const user = await addUser({ username, salt, hash })
 
-  // addFirstUser вернёт null, если параллельный запрос успел создать пользователя первым
+  // addUser вернёт null, если логин уже занят — в том числе параллельным запросом
   if (!user) {
-    return fail(event, 403, REGISTRATION_CLOSED)
+    return fail(event, 409, USERNAME_TAKEN)
   }
 
   // Сразу входим: отдельный логин после регистрации не нужен

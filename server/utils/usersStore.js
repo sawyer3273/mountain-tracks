@@ -44,7 +44,8 @@ export async function readUsers() {
     // Файла ещё нет — это нормальное состояние до первой регистрации
     if (error?.code === 'ENOENT') return []
 
-    // Битый JSON не считаем пустой базой: иначе регистрация «открылась» бы заново
+    // Битый JSON не считаем пустой базой: иначе все аккаунты «пропали» бы, а занятые
+    // логины можно было бы зарегистрировать заново
     if (error instanceof SyntaxError) {
       throw createError({
         statusCode: 500,
@@ -65,12 +66,6 @@ export async function writeUsers(users) {
   await rename(tmpFile, USERS_FILE)
 }
 
-export async function countUsers() {
-  const users = await readUsers()
-
-  return users.length
-}
-
 export async function findUserById(id) {
   if (typeof id !== 'string' || !id) return null
 
@@ -88,12 +83,14 @@ export async function findUserByUsername(username) {
   return users.find((user) => user.username.toLowerCase() === normalized) ?? null
 }
 
-// Создаём первого пользователя. Возвращает null, если в базе уже кто-то есть:
-// проверка и запись идут под блокировкой, поэтому «первый» действительно один
-export function addFirstUser({ username, salt, hash }) {
+// Добавляем пользователя. Возвращает null, если логин уже занят: проверка и запись
+// идут под блокировкой, поэтому две регистрации с одним логином не пройдут
+export function addUser({ username, salt, hash }) {
   return withWriteLock(async () => {
     const users = await readUsers()
-    if (users.length) return null
+    const normalized = username.trim().toLowerCase()
+
+    if (users.some((user) => user.username.toLowerCase() === normalized)) return null
 
     const user = {
       id: randomUUID(),
@@ -103,7 +100,7 @@ export function addFirstUser({ username, salt, hash }) {
       createdAt: new Date().toISOString()
     }
 
-    await writeUsers([user])
+    await writeUsers([...users, user])
 
     return user
   })

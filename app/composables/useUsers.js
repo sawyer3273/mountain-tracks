@@ -1,0 +1,150 @@
+import { fetchTracks, isUnauthorized, toMessage } from '~/utils/trackApi'
+
+// Пользователи сервера и их треки: по клику на имя в блоке справа
+// все треки этого человека загружаются на карту.
+export function useUsers() {
+  const users = useState('users:list', () => [])
+  const isLoadingUsers = useState('users:loading', () => false)
+  // Список уже запрашивали: до первого ответа не показываем «никого нет»
+  const hasLoadedUsers = useState('users:loaded', () => false)
+  const usersError = useState('users:error', () => '')
+
+  // Кого сейчас показываем на карте и какие его треки уже загружены
+  const activeUserId = useState('users:active-id', () => null)
+  const activeTracks = useState('users:active-tracks', () => [])
+  const isLoadingTracks = useState('users:active-loading', () => false)
+  const activeTracksError = useState('users:active-error', () => '')
+
+  // Ключ кэша общий с AuthBar: лишнего запроса не будет
+  const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
+  const currentUserId = computed(() => session.value?.user?.id ?? null)
+
+  const activeUser = computed(
+    () => users.value.find((user) => user.id === activeUserId.value) ?? null
+  )
+
+  // Свои треки: их число показываем в списке и обновляем после загрузки и удаления
+  const ownTracks = useState('tracks:list', () => [])
+
+  async function loadUsers() {
+    if (isLoadingUsers.value) return
+
+    isLoadingUsers.value = true
+    usersError.value = ''
+
+    try {
+      const { users: list } = await $fetch('/api/users')
+      users.value = Array.isArray(list) ? list : []
+    } catch (error) {
+      users.value = []
+
+      // Гостю список не показываем — вместо ошибки достаточно приглашения войти
+      if (!isUnauthorized(error)) {
+        usersError.value = toMessage(error, 'Не удалось загрузить список пользователей')
+      }
+    } finally {
+      isLoadingUsers.value = false
+      hasLoadedUsers.value = true
+    }
+  }
+
+  // Треки выбранного пользователя: метаданные списком + GPX на каждый трек
+  async function loadUserTracks(userId) {
+    isLoadingTracks.value = true
+    activeTracksError.value = ''
+
+    try {
+      activeTracks.value = await fetchTracks(
+        `/api/users/${userId}/tracks`,
+        (meta) => `/api/users/${userId}/tracks/${meta.id}`
+      )
+
+      return true
+    } catch (error) {
+      activeTracks.value = []
+
+      if (isUnauthorized(error)) {
+        activeUserId.value = null
+      } else {
+        activeTracksError.value = toMessage(error, 'Не удалось загрузить треки пользователя')
+      }
+
+      return false
+    } finally {
+      isLoadingTracks.value = false
+    }
+  }
+
+  function clearActiveUser() {
+    activeUserId.value = null
+    activeTracks.value = []
+    activeTracksError.value = ''
+  }
+
+  // Повторный клик по тому же имени убирает треки с карты
+  async function showUserTracks(user) {
+    if (!user?.id) return false
+
+    if (activeUserId.value === user.id) {
+      clearActiveUser()
+
+      return true
+    }
+
+    activeUserId.value = user.id
+    activeTracks.value = []
+
+    const loaded = await loadUserTracks(user.id)
+    if (!loaded) activeUserId.value = null
+
+    return loaded
+  }
+
+  // Список грузим только после монтирования: на сервере он не нужен, а если начать
+  // загрузку раньше, разметка панели не совпадёт с серверной при гидрации
+  onMounted(() => {
+    if (currentUserId.value) loadUsers()
+  })
+
+  watch(currentUserId, (id) => {
+    if (!id) {
+      users.value = []
+      clearActiveUser()
+
+      return
+    }
+
+    loadUsers()
+  })
+
+  // Загрузили или удалили свой трек — число треков в списке изменилось.
+  // Если на карте показаны треки этого же пользователя, перечитываем и их
+  watch(
+    () => ownTracks.value.length,
+    () => {
+      if (!currentUserId.value) return
+
+      loadUsers()
+
+      if (activeUserId.value && activeUserId.value === currentUserId.value) {
+        loadUserTracks(activeUserId.value)
+      }
+    }
+  )
+
+  return {
+    users: readonly(users),
+    isLoadingUsers: readonly(isLoadingUsers),
+    hasLoadedUsers: readonly(hasLoadedUsers),
+    usersError: readonly(usersError),
+    activeUser,
+    activeUserId: readonly(activeUserId),
+    activeTracks: readonly(activeTracks),
+    isLoadingTracks: readonly(isLoadingTracks),
+    activeTracksError: readonly(activeTracksError),
+    currentUserId,
+    loadUsers,
+    showUserTracks,
+    clearActiveUser
+  }
+}
