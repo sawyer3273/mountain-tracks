@@ -74,6 +74,35 @@ bun run preview
 
 Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
 
+### `.env` и запуск собранного сервера
+
+`npm run dev` и `npm run preview` читают `.env` из корня проекта сами. А вот прямой
+запуск сборки — нет: Nitro берёт переменные из окружения процесса, файл `.env` рядом
+с `.output` он не читает.
+
+```bash
+# .env в этом случае нужно передать Node самому (Node 20.6+)
+node --env-file=.env .output/server/index.mjs
+
+# альтернатива: экспортировать переменные (systemd, pm2, Docker, CI)
+export SESSION_SECRET=...
+node .output/server/index.mjs
+```
+
+Симптом, если `SESSION_SECRET` в окружение не попал: `/api/auth/*` отвечает `500`
+с сообщением «Переменная окружения SESSION_SECRET не задана или короче 32 символов»,
+даже когда `.env` лежит в корне проекта — сервер этот файл просто не видит.
+
+Запуск через `pm2` — через `ecosystem.config.cjs`: он сам передаёт `.env` серверу
+флагом `--env-file` (значения из окружения pm2 приоритетнее файла, так что секрет
+можно держать и в pm2). После правки `.env` нужен перезапуск:
+
+```bash
+pm2 start ecosystem.config.cjs                 # первый запуск
+pm2 reload ecosystem.config.cjs --update-env   # после смены .env или пересборки
+pm2 save                                       # сохранить список процессов
+```
+
 ## Авторизация
 
 Пользователи хранятся в `data/users.json`: пароль — только scrypt-хеш с солью
@@ -81,6 +110,8 @@ Check out the [deployment documentation](https://nuxt.com/docs/getting-started/d
 
 Перед запуском задайте `SESSION_SECRET` (минимум 32 символа) — им подписывается
 сессионная cookie (`httpOnly`, `sameSite=lax`). Шаблон — в `.env.example`.
+`npm run dev` и `npm run preview` читают `.env` сами; при прямом запуске `.output`
+переменные нужно передать в окружение (см. раздел `.env` и запуск собранного сервера).
 
 ```bash
 cp .env.example .env
