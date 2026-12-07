@@ -74,6 +74,13 @@ export function calculateStats(segments) {
   return { distanceKm, ascentM }
 }
 
+// Название трека из самого GPX: тег <name> у трека, запасной вариант — из метаданных
+function readGpxName(xml) {
+  const element = xml.querySelector('trk > name') ?? xml.querySelector('metadata > name')
+
+  return element?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+}
+
 // Разбираем текст GPX в сегменты [lon, lat, ele] и считаем метрики.
 // Тексты ошибок — для пользователя: их показывает загрузчик файлов как есть
 export function parseGpx(text) {
@@ -89,7 +96,32 @@ export function parseGpx(text) {
     throw new Error('в файле не найдено ни одного трека')
   }
 
-  return { segments, ...calculateStats(segments) }
+  return { segments, name: readGpxName(xml), ...calculateStats(segments) }
+}
+
+// Ключевые точки трека для подбора названия: где начался маршрут и где его высшая точка.
+// В GPX может не быть высот — тогда highest будет null: вершину не ищем, а район
+// подбирается по точке старта
+export function findKeyPoints(segments) {
+  const [start] = segments.find((segment) => segment.length) ?? []
+
+  let highest = null
+
+  for (const segment of segments) {
+    for (const point of segment) {
+      const elevation = point[2]
+      if (!Number.isFinite(elevation)) continue
+
+      if (!highest || elevation > highest.elevation) {
+        highest = { lat: point[1], lon: point[0], elevation }
+      }
+    }
+  }
+
+  return {
+    start: start ? { lat: start[1], lon: start[0] } : null,
+    highest: highest ? { lat: highest.lat, lon: highest.lon } : null
+  }
 }
 
 function escapeXml(value) {

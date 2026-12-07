@@ -1,6 +1,6 @@
 <script setup>
 import { buildHeatPoints } from '~/utils/heatPoints'
-import { parseGpx } from '~/utils/gpx'
+import { findKeyPoints, parseGpx } from '~/utils/gpx'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -46,6 +46,10 @@ const mapEl = ref(null)
 const fileInputEl = ref(null)
 // Разбор выбранных файлов; отправку на сервер показывает isUploading из useTracks
 const isParsing = ref(false)
+// Разобранные файлы ждут подтверждения названия: на сервер они уйдут по кнопке «Сохранить»
+const drafts = ref([])
+// Счётчик ключей: у выбранного файла нет собственного идентификатора
+let draftSeq = 0
 const errorMessage = ref('')
 // id трека, который сейчас удаляется: кнопка «×» на это время недоступна
 const removingId = ref(null)
@@ -248,12 +252,71 @@ function setViewMode(mode) {
   applyViewMode()
 }
 
-// Разбираем один GPX-файл: текст отправляем на сервер, сегменты — на карту
-async function parseGpxFile(file) {
+// Название из имени файла: запасной вариант, пока карта не подсказала своё
+function baseNameOf(fileName) {
+  return fileName.replace(/\.[^.]+$/, '').trim()
+}
+
+// Разбираем один GPX-файл в черновик: текст уйдёт на сервер после подтверждения названия,
+// сегменты нужны карте
+async function readDraft(file) {
   const gpx = await file.text()
 
   // parseGpx бросает ошибку с текстом для пользователя, если файл не разобрался
-  return { name: file.name, gpx, ...parseGpx(gpx) }
+  const { segments, distanceKm, ascentM, name: gpxName } = parseGpx(gpx)
+  const { start, highest } = findKeyPoints(segments)
+
+  return {
+    key: (draftSeq += 1),
+    fileName: file.name,
+    gpx,
+    gpxName,
+    segments,
+    distanceKm,
+    ascentM,
+    start,
+    highest,
+    // Пока название не подобрано, в поле стоит название из GPX, иначе — имя файла
+    name: gpxName || baseNameOf(file.name) || 'Новый трек',
+    edited: false,
+    // Откуда взялось название: 'peak' | 'area' | 'gpx' | 'filename'
+    source: '',
+    isSuggesting: false
+  }
+}
+
+// Спрашиваем название у сервера: он сходит в Nominatim, а если не получится — вернёт
+// название из GPX или имя файла, так что ошибка запроса ничего не ломает
+async function suggestDraftName(draft) {
+  // Ни старта, ни высоты нет — подбирать не по чему, остаётся название из файла
+  if (!draft.start && !draft.highest) return
+
+  draft.isSuggesting = true
+
+  try {
+    const { name, source } = await $fetch('/api/track-name', {
+      method: 'POST',
+      body: {
+        start: draft.start,
+        highest: draft.highest,
+        fileName: draft.fileName,
+        gpxName: draft.gpxName
+      }
+    })
+
+    // Черновик уже сохранили или убрали — ответ не нужен
+    if (!drafts.value.some((item) => item.key === draft.key)) return
+
+    // Введённое пользователем название не перезаписываем
+    if (!draft.edited && typeof name === 'string' && name.trim()) {
+      draft.name = name.trim()
+      draft.source = typeof source === 'string' ? source : ''
+    }
+  } catch {
+    // Подсказка не пришла — остаётся название из GPX или имя файла
+  } finally {
+    draft.isSuggesting = false
+  }
 }
 
 async function onFileChange(event) {
@@ -267,7 +330,7 @@ async function onFileChange(event) {
   errorMessage.value = ''
   isParsing.value = true
 
-  const payloads = []
+  const parsed = []
   const failed = []
 
   try {
@@ -275,7 +338,7 @@ async function onFileChange(event) {
     // и в памяти не оказываются сразу все тексты GPX
     for (const file of files) {
       try {
-        payloads.push(await parseGpxFile(file))
+        parsed.push(await readDraft(file))
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'не удалось прочитать'
         failed.push(`${file.name} (${reason})`)
@@ -285,15 +348,60 @@ async function onFileChange(event) {
     isParsing.value = false
   }
 
-  // Сохраняем разобранные файлы на сервер: список треков обновится один раз
-  const { added, failed: uploadFailed } = await uploadTracks(payloads)
-  failed.push(...uploadFailed)
+  // Неразобранные файлы не мешают остальным — просто перечисляем их в ошибке
+  if (failed.length) errorMessage.value = `Не удалось прочитать: ${failed.join('; ')}`
+
+  if (!parsed.length) return
+
+  // Черновики показываем сразу с именем файла, названия по карте придут следом.
+  // Дальше работаем с реактивными копиями из drafts: правки должны попадать в разметку
+  drafts.value = [...drafts.value, ...parsed]
+
+  const added = drafts.value.slice(-parsed.length)
+
+  // Подбираем названия по очереди: сервер и сам сдерживает внешние запросы,
+  // но пачку параллельных запросов ему отправлять незачем
+  for (const draft of added) {
+    await suggestDraftName(draft)
+  }
+}
+
+// Пользователь правит поле: его вариант названия важнее подсказки
+function onDraftRename(key, value) {
+  const draft = drafts.value.find((item) => item.key === key)
+  if (!draft) return
+
+  draft.name = value
+  draft.edited = true
+}
+
+// Сохраняем на сервер ровно то, что осталось в полях ввода
+async function onDraftsSave() {
+  const payloads = drafts.value.map((draft) => ({
+    name: draft.name.trim() || baseNameOf(draft.fileName) || 'Новый трек',
+    gpx: draft.gpx,
+    distanceKm: draft.distanceKm,
+    ascentM: draft.ascentM,
+    segments: draft.segments
+  }))
+
+  errorMessage.value = ''
+
+  const { added, failed } = await uploadTracks(payloads)
+
+  // Файлы уже на сервере (или получили отказ) — держать их в памяти незачем
+  drafts.value = []
 
   if (failed.length) {
     errorMessage.value = added.length
-      ? `Загружено ${added.length} из ${files.length}. Не удалось: ${failed.join('; ')}`
+      ? `Загружено ${added.length} из ${payloads.length}. Не удалось: ${failed.join('; ')}`
       : `Не удалось загрузить: ${failed.join('; ')}`
   }
+}
+
+// Отмена: разобранные файлы выбрасываем, на сервер ничего не уходит
+function onDraftsCancel() {
+  drafts.value = []
 }
 
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
@@ -407,6 +515,15 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
+
+    <TrackDrafts
+      v-if="drafts.length"
+      :drafts="drafts"
+      :is-saving="isUploading"
+      @rename="onDraftRename"
+      @save="onDraftsSave"
+      @cancel="onDraftsCancel"
+    />
 
     <div ref="mapEl" class="track-map__canvas" />
 
