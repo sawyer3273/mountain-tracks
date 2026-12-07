@@ -91,23 +91,38 @@ export function useTracks() {
     }
   }
 
-  function addTrack({ name, segments, distanceKm, ascentM }) {
-    const normalized = normalizeSegments(segments ?? [])
-    if (!normalized.length) return null
+  // Добавляем пачку треков: список и localStorage обновляем один раз,
+  // иначе при загрузке нескольких файлов JSON сериализовался бы на каждый файл
+  function addTracks(payloads) {
+    const added = []
 
-    const track = {
-      id: createId(),
-      name: name || 'Без названия',
-      distanceKm,
-      ascentM,
-      segments: normalized
+    for (const payload of payloads ?? []) {
+      const normalized = normalizeSegments(payload?.segments ?? [])
+      if (!normalized.length) continue
+
+      added.push({
+        id: createId(),
+        name: payload.name || 'Без названия',
+        distanceKm: payload.distanceKm,
+        ascentM: payload.ascentM,
+        segments: normalized
+      })
     }
 
-    tracks.value = [track, ...tracks.value]
-    selectedId.value = track.id
+    if (!added.length) return []
+
+    // Новые треки идут первыми, чтобы свежий трек был виден без прокрутки списка;
+    // внутри пачки порядок файлов сохраняем, поэтому первый файл оказывается сверху
+    tracks.value = [...added, ...tracks.value]
+    // Показываем первый из только что загруженных треков
+    selectedId.value = added[0].id
     persist()
 
-    return track
+    return added
+  }
+
+  function addTrack(payload) {
+    return addTracks([payload])[0] ?? null
   }
 
   function removeTrack(id) {
@@ -141,6 +156,7 @@ export function useTracks() {
     selectedTrack,
     storageError: readonly(storageError),
     addTrack,
+    addTracks,
     removeTrack,
     selectTrack
   }

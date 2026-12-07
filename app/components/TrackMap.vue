@@ -24,7 +24,7 @@ const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
 const ELEVATION_NOISE_M = 1
 const EARTH_RADIUS_KM = 6371.0088
 
-const { tracks, selectedId, selectedTrack, storageError, addTrack, removeTrack, selectTrack } =
+const { tracks, selectedId, selectedTrack, storageError, addTracks, removeTrack, selectTrack } =
   useTracks()
 
 const mapEl = ref(null)
@@ -231,37 +231,62 @@ function setViewMode(mode) {
   applyViewMode()
 }
 
+// Разбираем один GPX-файл в данные для addTracks; текст ошибки показываем пользователю
+async function parseGpxFile(file) {
+  const xml = new DOMParser().parseFromString(await file.text(), 'text/xml')
+
+  if (xml.querySelector('parsererror')) {
+    throw new Error('не корректный GPX')
+  }
+
+  const segments = collectSegments(gpxToGeoJSON(xml))
+
+  if (!segments.length) {
+    throw new Error('в файле не найдено ни одного трека')
+  }
+
+  return { name: file.name, segments, ...calculateStats(segments) }
+}
+
 async function onFileChange(event) {
-  const [file] = event.target.files ?? []
-  // Сбрасываем input, чтобы повторный выбор того же файла снова вызывал change
+  // Пользователь может выбрать сразу несколько файлов
+  const files = Array.from(event.target.files ?? [])
+  // Сбрасываем input, чтобы повторный выбор тех же файлов снова вызывал change
   event.target.value = ''
 
-  if (!file) return
+  if (!files.length) return
 
   errorMessage.value = ''
   isLoading.value = true
 
+  const payloads = []
+  const failed = []
+
   try {
-    const xml = new DOMParser().parseFromString(await file.text(), 'text/xml')
-
-    if (xml.querySelector('parsererror')) {
-      throw new Error('Не удалось разобрать файл: это не корректный GPX')
+    // Файлы читаем по очереди: так понятно, какой именно файл не разобрался,
+    // и в памяти не оказываются сразу все тексты GPX
+    for (const file of files) {
+      try {
+        payloads.push(await parseGpxFile(file))
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'не удалось прочитать'
+        failed.push(`${file.name} (${reason})`)
+      }
     }
 
-    const segments = collectSegments(gpxToGeoJSON(xml))
+    // Один вызов на всю пачку: список треков и localStorage обновляются один раз
+    const added = addTracks(payloads)
 
-    if (!segments.length) {
-      throw new Error('В файле не найдено ни одного трека')
+    // Файл разобрался, но после чистки координат не осталось валидных точек
+    if (added.length < payloads.length) {
+      failed.push(`файлов без корректных координат: ${payloads.length - added.length}`)
     }
 
-    // addTrack сразу делает новый трек выбранным, карта перерисуется через watch
-    const added = addTrack({ name: file.name, segments, ...calculateStats(segments) })
-
-    if (!added) {
-      throw new Error('В файле не найдено ни одного трека')
+    if (failed.length) {
+      errorMessage.value = added.length
+        ? `Загружено ${added.length} из ${files.length}. Не удалось прочитать: ${failed.join('; ')}`
+        : `Не удалось прочитать: ${failed.join('; ')}`
     }
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Не удалось прочитать GPX-файл'
   } finally {
     isLoading.value = false
   }
@@ -319,13 +344,14 @@ onBeforeUnmount(() => {
   <div class="track-map">
     <div class="track-map__toolbar">
       <button type="button" class="track-map__button" :disabled="isLoading" @click="openFileDialog">
-        {{ isLoading ? 'Читаем файл…' : 'Выбрать GPX-файл' }}
+        {{ isLoading ? 'Читаем файлы…' : 'Выбрать GPX-файлы' }}
       </button>
       <input
         ref="fileInputEl"
         class="track-map__input"
         type="file"
         accept=".gpx,application/gpx+xml"
+        multiple
         @change="onFileChange"
       >
       <div class="track-map__modes" role="group" aria-label="Режим отображения карты">
