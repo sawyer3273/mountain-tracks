@@ -17,11 +17,13 @@ const FIT_PADDING = [24, 24]
 const ELEVATION_NOISE_M = 1
 const EARTH_RADIUS_KM = 6371.0088
 
+const { tracks, selectedId, selectedTrack, storageError, addTrack, removeTrack, selectTrack } =
+  useTracks()
+
 const mapEl = ref(null)
 const fileInputEl = ref(null)
 const isLoading = ref(false)
 const errorMessage = ref('')
-const stats = ref(null)
 
 let map = null
 let leaflet = null
@@ -33,12 +35,13 @@ const kilometersFormat = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 1
 })
 
-const distanceLabel = computed(() =>
-  stats.value ? `${kilometersFormat.format(stats.value.distanceKm)} км` : ''
-)
-const ascentLabel = computed(() =>
-  stats.value ? `${metersFormat.format(stats.value.ascentM)} м` : ''
-)
+function formatDistance(distanceKm) {
+  return `${kilometersFormat.format(distanceKm)} км`
+}
+
+function formatAscent(ascentM) {
+  return `${metersFormat.format(ascentM)} м`
+}
 
 function openFileDialog() {
   fileInputEl.value?.click()
@@ -120,8 +123,6 @@ function clearTrack() {
 function drawTrack(segments) {
   if (!map || !leaflet) return
 
-  clearTrack()
-
   const latLngSegments = segments.map((segment) => segment.map(([lon, lat]) => [lat, lon]))
 
   trackLayer = leaflet
@@ -132,11 +133,23 @@ function drawTrack(segments) {
   map.fitBounds(leaflet.latLngBounds(latLngSegments.flat()), { padding: FIT_PADDING })
 }
 
-async function syncMapSize() {
-  // Блок со статистикой меняет высоту карты, поэтому пересчитываем размер контейнера
-  await nextTick()
-  map?.invalidateSize()
+// Показываем на карте выбранный трек, а если выбор снят — очищаем карту
+function renderSelection() {
+  if (!map || !leaflet) return
+
+  clearTrack()
+
+  const track = selectedTrack.value
+  if (!track) return
+
+  // Список треков и блок статистики меняют высоту карты, поэтому пересчитываем её размер
+  map.invalidateSize()
+  drawTrack(track.segments)
 }
+
+// flush: 'post' — рисуем после того, как отрисованы список и статистика,
+// иначе fitBounds посчитает границы по устаревшему размеру карты
+watch(selectedTrack, renderSelection, { flush: 'post' })
 
 async function onFileChange(event) {
   const [file] = event.target.files ?? []
@@ -161,14 +174,14 @@ async function onFileChange(event) {
       throw new Error('В файле не найдено ни одного трека')
     }
 
-    stats.value = calculateStats(segments)
-    await syncMapSize()
-    drawTrack(segments)
+    // addTrack сразу делает новый трек выбранным, карта перерисуется через watch
+    const added = addTrack({ name: file.name, segments, ...calculateStats(segments) })
+
+    if (!added) {
+      throw new Error('В файле не найдено ни одного трека')
+    }
   } catch (error) {
-    clearTrack()
-    stats.value = null
     errorMessage.value = error instanceof Error ? error.message : 'Не удалось прочитать GPX-файл'
-    await syncMapSize()
   } finally {
     isLoading.value = false
   }
@@ -186,11 +199,15 @@ onMounted(async () => {
     zoom: DEFAULT_ZOOM,
     zoomControl: true
   })
+  map.attributionControl.setPrefix(false)
 
   L.tileLayer(OSM_URL, {
     maxZoom: 19,
     attribution: OSM_ATTRIBUTION
   }).addTo(map)
+
+  // Если трек был выбран до инициализации карты — показываем его
+  renderSelection()
 })
 
 onBeforeUnmount(() => {
@@ -222,17 +239,45 @@ onBeforeUnmount(() => {
     <div ref="mapEl" class="track-map__canvas" />
 
     <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
+    <p v-if="storageError" class="track-map__error" role="alert">{{ storageError }}</p>
 
-    <dl v-if="stats" class="track-map__stats">
+    <dl v-if="selectedTrack" class="track-map__stats">
       <div class="track-map__stat">
         <dt>Длина трека</dt>
-        <dd>{{ distanceLabel }}</dd>
+        <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
       </div>
       <div class="track-map__stat">
         <dt>Набор высоты</dt>
-        <dd>{{ ascentLabel }}</dd>
+        <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
       </div>
     </dl>
+
+    <section v-if="tracks.length" class="track-map__tracks" aria-label="Загруженные треки">
+      <h2 class="track-map__tracks-title">Загруженные треки</h2>
+      <ul class="track-map__list">
+        <li
+          v-for="track in tracks"
+          :key="track.id"
+          class="track-map__item"
+          :class="{ 'track-map__item--active': track.id === selectedId }"
+        >
+          <button type="button" class="track-map__item-button" @click="selectTrack(track.id)">
+            <span class="track-map__item-name">{{ track.name }}</span>
+            <span class="track-map__item-meta">
+              {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="track-map__item-remove"
+            :aria-label="`Удалить трек ${track.name}`"
+            @click="removeTrack(track.id)"
+          >
+            ×
+          </button>
+        </li>
+      </ul>
+    </section>
   </div>
 </template>
 
@@ -325,6 +370,94 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+.track-map__tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.track-map__tracks-title {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.track-map__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(35vh, 200px);
+  overflow-y: auto;
+}
+
+.track-map__item {
+  display: flex;
+  gap: 4px;
+}
+
+.track-map__item-button {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-map__item-button:hover {
+  background: #f1f5f9;
+}
+
+.track-map__item--active .track-map__item-button {
+  border-color: #2b6cb0;
+  background: #ebf4ff;
+}
+
+.track-map__item-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: #1e293b;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-map__item-meta {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.track-map__item-remove {
+  flex: 0 0 auto;
+  width: 34px;
+  border: 1px solid #fed7d7;
+  border-radius: 10px;
+  background: #fff;
+  color: #c53030;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.track-map__item-remove:hover {
+  background: #fff5f5;
+}
+
 @media (max-width: 600px) {
   .track-map__stats {
     gap: 4px 16px;
@@ -333,6 +466,19 @@ onBeforeUnmount(() => {
 
   .track-map__stat dd {
     font-size: 15px;
+  }
+
+  .track-map__list {
+    max-height: 30vh;
+  }
+
+  /* На мобильных страница без своих отступов — список не должен упираться в край экрана */
+  .track-map__tracks {
+    padding-bottom: 8px;
+  }
+
+  .track-map__toolbar {
+    padding-top: 8px;
   }
 }
 </style>
