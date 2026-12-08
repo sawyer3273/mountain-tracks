@@ -4,12 +4,54 @@ useSeoMeta({ title: 'Вход — Mountain Tracks' })
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
+// Те же ограничения, что проверяет сервер при регистрации
+const PASSWORD_MIN_LENGTH = 8
+const PASSWORD_MAX_LENGTH = 200
+
 // Регистрация открыта всегда, но большинство приходит уже со своим аккаунтом
 const mode = ref('login')
 const username = ref('')
 const password = ref('')
+const passwordRepeat = ref('')
 const errorMessage = ref('')
 const isSubmitting = ref(false)
+
+// Подсказка о правилах: видна, пока пользователь заполняет форму регистрации
+const passwordRule = `От ${PASSWORD_MIN_LENGTH} до ${PASSWORD_MAX_LENGTH} символов`
+
+// Длину проверяем сразу при вводе: не дожидаясь ответа сервера
+const passwordError = computed(() => {
+  if (mode.value !== 'register' || !password.value) return ''
+
+  if (password.value.length < PASSWORD_MIN_LENGTH) {
+    return `Пароль должен быть не короче ${PASSWORD_MIN_LENGTH} символов`
+  }
+
+  if (password.value.length > PASSWORD_MAX_LENGTH) {
+    return `Пароль должен быть не длиннее ${PASSWORD_MAX_LENGTH} символов`
+  }
+
+  return ''
+})
+
+// Повтор пароля при регистрации: иначе опечатка сразу закрывает доступ к аккаунту
+const passwordRepeatError = computed(() => {
+  if (mode.value !== 'register' || !passwordRepeat.value) return ''
+
+  return password.value === passwordRepeat.value ? '' : 'Пароли не совпадают'
+})
+
+// Отправляем только когда пароль проходит проверку и оба ввода совпали
+const canSubmit = computed(() => {
+  if (isSubmitting.value) return false
+  if (mode.value !== 'register') return true
+
+  return (
+    password.value.length >= PASSWORD_MIN_LENGTH &&
+    password.value.length <= PASSWORD_MAX_LENGTH &&
+    password.value === passwordRepeat.value
+  )
+})
 
 // Уже авторизованы — форма не нужна
 if (data.value?.user) {
@@ -21,10 +63,12 @@ function switchMode(nextMode) {
 
   mode.value = nextMode
   errorMessage.value = ''
+  // Повтор пароля относится только к регистрации — при переключении не переносим его
+  passwordRepeat.value = ''
 }
 
 async function submit() {
-  if (isSubmitting.value) return
+  if (!canSubmit.value) return
 
   errorMessage.value = ''
   isSubmitting.value = true
@@ -97,19 +141,55 @@ async function submit() {
           <input
             v-model="password"
             class="login__input"
+            :class="{ 'login__input--invalid': passwordError }"
             type="password"
             name="password"
             :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
-            :minlength="mode === 'register' ? 8 : null"
-            maxlength="200"
+            :minlength="mode === 'register' ? PASSWORD_MIN_LENGTH : null"
+            :maxlength="PASSWORD_MAX_LENGTH"
+            :aria-invalid="Boolean(passwordError)"
+            :aria-describedby="mode === 'register' ? 'password-rule' : null"
             required
             :disabled="isSubmitting"
           />
+          <span v-if="mode === 'register'" id="password-rule" class="login__rule">
+            {{ passwordRule }}
+          </span>
+          <span v-if="passwordError" class="login__field-error" role="alert">
+            {{ passwordError }}
+          </span>
+        </label>
+
+        <!-- Повтор пароля: защищает от опечатки, из-за которой потом не войти -->
+        <label v-if="mode === 'register'" class="login__field">
+          <span class="login__label">Повторите пароль</span>
+          <input
+            v-model="passwordRepeat"
+            class="login__input"
+            :class="{ 'login__input--invalid': passwordRepeatError }"
+            type="password"
+            name="password-repeat"
+            autocomplete="new-password"
+            :minlength="PASSWORD_MIN_LENGTH"
+            :maxlength="PASSWORD_MAX_LENGTH"
+            :aria-invalid="Boolean(passwordRepeatError)"
+            :aria-describedby="passwordRepeatError ? 'password-repeat-error' : null"
+            required
+            :disabled="isSubmitting"
+          />
+          <span
+            v-if="passwordRepeatError"
+            id="password-repeat-error"
+            class="login__field-error"
+            role="alert"
+          >
+            {{ passwordRepeatError }}
+          </span>
         </label>
 
         <p v-if="errorMessage" class="login__error" role="alert">{{ errorMessage }}</p>
 
-        <button class="login__submit" type="submit" :disabled="isSubmitting">
+        <button class="login__submit" type="submit" :disabled="!canSubmit">
           {{ isSubmitting ? 'Проверяем…' : mode === 'register' ? 'Создать аккаунт' : 'Войти' }}
         </button>
       </form>
@@ -225,6 +305,27 @@ async function submit() {
 .login__input:disabled {
   background: #f7fafc;
   color: #a0aec0;
+}
+
+/* Поле с ошибкой подсвечиваем, но текст ошибки всё равно пишем словами */
+.login__input--invalid {
+  border-color: #e53e3e;
+}
+
+.login__input--invalid:focus-visible {
+  outline-color: #e53e3e;
+}
+
+.login__rule {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #718096;
+}
+
+.login__field-error {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c53030;
 }
 
 .login__error {
