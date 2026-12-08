@@ -14,6 +14,9 @@ const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
+// Остальные свои треки — того же цвета, что и выбранный: они отличаются только толщиной.
+// Линии лежат в одном SVG-слое, поэтому выбранный трек добавляем на карту последним
+const OWN_MUTED_STYLE = { ...TRACK_STYLE, weight: 2 }
 // Треки пользователя из блока справа рисуем другим цветом, чтобы не путать со своими
 const OTHER_TRACK_STYLE = { color: '#2b6cb0', weight: 3, opacity: 0.85 }
 const FIT_PADDING = [24, 24]
@@ -23,6 +26,17 @@ const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
 const VIEW_TRACKS = 'tracks'
 const VIEW_HEAT = 'heat'
 const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
+
+// Подписи треков: постоянный tooltip с названием в середине линии. На мелком масштабе
+// они наезжают друг на друга, поэтому показываем их только при zoom >= LABELS_MIN_ZOOM —
+// кроме активного трека: его название видно всегда
+const LABELS_MIN_ZOOM = 11
+const LABELS_HIDDEN_CLASS = 'labels-hidden'
+const LABEL_CLASS = 'track-label'
+const LABEL_ACTIVE_CLASS = 'track-label--active'
+const LABEL_OPTIONS = { permanent: true, direction: 'top', offset: [0, -10] }
+// Название трека приходит от пользователя: в tooltip оно попадает только текстом
+const LABEL_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
 const {
   tracks,
@@ -65,9 +79,17 @@ let map = null
 let leaflet = null
 // Слой выбранного своего трека
 let trackLayer = null
+// Слой остальных своих треков: они приглушены и лежат под выбранным
+let mutedLayer = null
 // Слой треков пользователя из блока справа
 let othersLayer = null
 let heatLayer = null
+// Подписи на карте: id трека → tooltip. Храним их, чтобы переименование и удаление
+// обновляли подпись без перерисовки линий и нового fitBounds
+const labelTooltips = new Map()
+// Клик по своему треку в списке просит приблизить карту именно к нему: ближайшая
+// перерисовка подгонит границы по выбранному треку, а не по всем линиям сразу
+let focusSelectedRequested = false
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -133,58 +155,231 @@ function layerFromSegments(latLngSegments, style) {
   )
 }
 
+// Текст подписи: название трека вводит пользователь, поэтому в tooltip оно попадает
+// только текстом — разметка из названия в DOM не попадёт
+function labelText(name) {
+  const text = String(name ?? '').trim()
+
+  if (!text) return 'Без названия'
+
+  return text.replace(/[&<>"']/g, (char) => LABEL_ESCAPES[char])
+}
+
+// Точка подписи — середина трека: Math.floor(points.length / 2). Точки уже прорежены
+// сервером, так что подпись встаёт примерно в середину линии
+function labelPoint(latLngSegments) {
+  const points = latLngSegments.flat()
+
+  return points.length ? points[Math.floor(points.length / 2)] : null
+}
+
+// Подпись трека: постоянный tooltip над серединой линии
+function addLabel(entry) {
+  const point = labelPoint(entry.segments)
+  if (!point) return
+
+  const className = entry.active ? `${LABEL_CLASS} ${LABEL_ACTIVE_CLASS}` : LABEL_CLASS
+
+  const tooltip = leaflet
+    .tooltip({ ...LABEL_OPTIONS, className })
+    .setLatLng(point)
+    .setContent(labelText(entry.track.name))
+    .addTo(map)
+
+  labelTooltips.set(entry.track.id, tooltip)
+}
+
 function clearLayers() {
-  for (const layer of [trackLayer, othersLayer]) {
+  for (const layer of [mutedLayer, othersLayer, trackLayer]) {
     if (layer) layer.remove()
   }
 
-  trackLayer = null
+  mutedLayer = null
   othersLayer = null
+  trackLayer = null
+
+  // Подписи живут на карте отдельно от линий — снимаем их вместе с линиями
+  for (const tooltip of labelTooltips.values()) tooltip.remove()
+
+  labelTooltips.clear()
 }
 
-// Линии на карте: выбранный свой трек и все треки пользователя из блока справа
+// Какие треки сейчас на карте: все свои (выбранный помечен active) и/или все треки
+// пользователя из блока справа. По этому списку строятся и линии, и подписи
+function drawnTracks() {
+  const list = []
+
+  // Свои треки рисуем, только если на карте не показывают другого пользователя:
+  // выбранный — толстой линией поверх остальных, остальные — тонкими того же цвета
+  if (!isOtherUserActive.value) {
+    for (const track of tracks.value) {
+      list.push({
+        track,
+        own: true,
+        // Выбранный трек подписан всегда, независимо от масштаба
+        active: track.id === selectedId.value
+      })
+    }
+  }
+
+  // Треки пользователя, выбранного в блоке справа
+  for (const track of activeTracks.value) {
+    list.push({
+      track,
+      own: false,
+      // Активный чужой трек — тот, к которому приблизили карту кликом в списке
+      active: track.id === otherTrackId.value
+    })
+  }
+
+  return list
+}
+
+// Тот же список, но с геометрией. Файл трека мог не загрузиться с сервера — такие
+// треки в отрисовку не попадают, иначе добавились бы пустые линии и пустые подписи
+function drawnTrackEntries() {
+  return drawnTracks()
+    .map((entry) => ({ ...entry, segments: toLatLngSegments(entry.track.segments) }))
+    .filter((entry) => entry.segments.length)
+}
+
+// Линии на карте: все свои треки (выбранный — толще и поверх остальных) и все треки
+// пользователя из блока справа. Для каждой линии сразу ставим подпись с названием
 function renderTracks() {
   if (!map || !leaflet) return
+
+  // Запрос на приближение к выбранному треку разовый: снимаем флаг до перерисовки
+  const focusSelected = focusSelectedRequested
+
+  focusSelectedRequested = false
 
   clearLayers()
 
   // Список треков и блок статистики меняют высоту карты, поэтому пересчитываем её размер
   map.invalidateSize()
 
-  // В режиме тепловой карты линии треков не рисуем
+  // В режиме тепловой карты линии треков не рисуем и подписывать нечего
   if (isHeatMode()) return
 
-  const lines = []
+  const entries = drawnTrackEntries()
+  if (!entries.length) return
 
-  // Свой трек рисуем, только если на карте не показывают другого пользователя
-  const ownSegments =
-    !isOtherUserActive.value && selectedTrack.value
-      ? toLatLngSegments(selectedTrack.value.segments)
-      : []
+  const mutedSegments = []
+  const ownSegments = []
+  const otherSegments = []
+  const labelled = new Set()
+
+  for (const entry of entries) {
+    if (entry.own) {
+      // Выбранный трек собираем отдельно: он рисуется последним и ложится сверху
+      if (entry.active) {
+        ownSegments.push(...entry.segments)
+      } else {
+        mutedSegments.push(...entry.segments)
+      }
+    } else {
+      otherSegments.push(...entry.segments)
+    }
+
+    // Свои треки можно открыть и из блока справа — тогда трек попадает в список дважды,
+    // а подпись на него нужна одна
+    if (labelled.has(entry.track.id)) continue
+
+    labelled.add(entry.track.id)
+    addLabel(entry)
+  }
+
+  // Порядок добавления задаёт порядок в SVG: остальные свои — внизу, выбранный — сверху
+  if (mutedSegments.length) {
+    mutedLayer = layerFromSegments(mutedSegments, OWN_MUTED_STYLE).addTo(map)
+  }
+
+  if (otherSegments.length) {
+    othersLayer = layerFromSegments(otherSegments, OTHER_TRACK_STYLE).addTo(map)
+  }
+
   if (ownSegments.length) {
     trackLayer = layerFromSegments(ownSegments, TRACK_STYLE).addTo(map)
-    lines.push(...ownSegments)
   }
 
-  // Треки пользователя, выбранного в блоке справа
-  const userSegments = activeTracks.value.flatMap((track) => toLatLngSegments(track.segments))
-  if (userSegments.length) {
-    othersLayer = layerFromSegments(userSegments, OTHER_TRACK_STYLE).addTo(map)
-    lines.push(...userSegments)
-  }
+  // Все нарисованные отрезки: по ним карта вписывает треки целиком
+  const lines = [...mutedSegments, ...otherSegments, ...ownSegments]
 
-  // Файл трека мог не загрузиться с сервера — тогда рисовать нечего
-  if (!lines.length) return
+  // Кликнули по треку в списке — показываем его крупно, иначе вписываем в карту все линии
+  const target = focusSelected && ownSegments.length ? ownSegments : lines
 
-  // Сдвигаем и масштабируем карту так, чтобы всё нарисованное было видно целиком
-  map.fitBounds(leaflet.latLngBounds(lines.flat()), { padding: FIT_PADDING })
+  map.fitBounds(leaflet.latLngBounds(target.flat()), { padding: FIT_PADDING })
 }
 
 // flush: 'post' — рисуем после того, как отрисованы список и статистика,
 // иначе fitBounds посчитает границы по устаревшему размеру карты
 watch(selectedTrack, renderTracks, { flush: 'post' })
+// Список своих треков изменился — линий на карте стало больше или меньше
+watch(tracks, renderTracks, { flush: 'post' })
 // Пришли треки выбранного пользователя или их убрали — перерисовываем карту
 watch(activeTracks, renderTracks, { flush: 'post' })
+
+// Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
+// (он бы ещё раз приблизил карту) обновляем только подписи
+function syncLabels() {
+  if (!map || !leaflet || isHeatMode()) return
+
+  const entries = drawnTrackEntries()
+  const seen = new Set()
+
+  for (const entry of entries) {
+    const id = entry.track.id
+    if (seen.has(id)) continue
+
+    seen.add(id)
+
+    const existing = labelTooltips.get(id)
+
+    // Трек уже подписан — хватает нового текста и подсветки
+    if (existing) {
+      existing.setContent(labelText(entry.track.name))
+      existing.getElement()?.classList.toggle(LABEL_ACTIVE_CLASS, entry.active)
+
+      continue
+    }
+
+    addLabel(entry)
+  }
+
+  // Трек удалили — подпись ему больше не нужна
+  for (const [id, tooltip] of labelTooltips) {
+    if (seen.has(id)) continue
+
+    tooltip.remove()
+    labelTooltips.delete(id)
+  }
+}
+
+// Состав подписей: меняется при переименовании, удалении и смене активного трека.
+// Геометрию здесь не трогаем — она подписям не нужна, а точки пересчитывать дорого
+const labelSignature = computed(() =>
+  drawnTracks()
+    .map((entry) => `${entry.active ? 'active' : 'track'}:${entry.track.id}:${entry.track.name}`)
+    .join('\n')
+)
+
+watch(labelSignature, syncLabels, { flush: 'post' })
+
+// На мелком масштабе подписи скрыты — через класс на контейнере карты, чтобы не трогать
+// каждую подпись по отдельности. Активный трек остаётся подписанным всегда (см. стили)
+function updateLabelsVisibility() {
+  if (!map) return
+
+  const hidden = map.getZoom() < LABELS_MIN_ZOOM
+
+  map.getContainer().classList.toggle(LABELS_HIDDEN_CLASS, hidden)
+
+  if (hidden) return
+
+  // Пока подписи были скрыты, Leaflet не мог измерить их ширину (offsetWidth = 0)
+  // и ставил их неточно — после показа просим пересчитать положение
+  for (const tooltip of labelTooltips.values()) tooltip.update()
+}
 
 // Тепловой слой строим по точкам своих треков и треков выбранного пользователя;
 // если своих треков ещё нет — по показанному треку
@@ -466,11 +661,8 @@ function onDraftsCancel() {
   drafts.value = []
 }
 
-// Другой пользователь: все его треки уже на карте, поэтому клик по строке просто
-// приближает карту к выбранному — в режиме линий по сегментам, в Heatmap по точкам
-function focusOtherTrack(track) {
-  otherTrackId.value = track.id
-
+// Приближаем карту к одному треку: в режиме линий по сегментам, в Heatmap по точкам
+function fitToTrack(track) {
   if (!map || !leaflet) return
 
   if (isHeatMode()) {
@@ -485,7 +677,14 @@ function focusOtherTrack(track) {
   map.fitBounds(leaflet.latLngBounds(latLngs), { padding: FIT_PADDING })
 }
 
-// Клик по строке списка: свой трек выбираем, к чужому приближаем карту
+// Другой пользователь: все его треки уже на карте, поэтому клик по строке просто
+// приближает карту к выбранному
+function focusOtherTrack(track) {
+  otherTrackId.value = track.id
+  fitToTrack(track)
+}
+
+// Клик по строке списка: свой трек выбираем и приближаем к нему карту, к чужому — приближаем
 function onTrackClick(track) {
   if (isOtherUserActive.value) {
     focusOtherTrack(track)
@@ -493,7 +692,22 @@ function onTrackClick(track) {
     return
   }
 
+  const alreadySelected = selectedId.value === track.id
+
   selectTrack(track.id)
+
+  if (selectedId.value !== track.id) return
+
+  // Повторный клик по уже выбранному треку состояние не меняет, поэтому перерисовки
+  // не будет и приблизить карту нужно здесь
+  if (alreadySelected) {
+    fitToTrack(track)
+
+    return
+  }
+
+  // Иначе приближение выполнит renderTracks, которому оставляем запрос
+  focusSelectedRequested = true
 }
 
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
@@ -534,6 +748,10 @@ onMounted(async () => {
     zoomControl: true
   })
   map.attributionControl.setPrefix(false)
+
+  // Подписи треков показываем только на крупном масштабе — следим за zoom карты
+  map.on('zoomend', updateLabelsVisibility)
+  updateLabelsVisibility()
 
   L.tileLayer(OSM_URL, {
     maxZoom: 19,
@@ -783,6 +1001,57 @@ onBeforeUnmount(() => {
 /* leaflet.heat кладёт canvas поверх всей карты — он не должен перехватывать клики и драг */
 .track-map__canvas :deep(.leaflet-heatmap-layer) {
   pointer-events: none;
+}
+
+/* Подпись трека: название на «плашке» над серединой линии (см. addLabel) */
+.track-map__canvas :deep(.track-label) {
+  max-width: 180px;
+  padding: 4px 10px;
+  overflow: hidden;
+  /* Ни рамки, ни стрелки: подпись читается как аккуратная плашка поверх карты */
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  /* Мягкая тень отделяет плашку от пёстрой карты, не споря с линией трека */
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.14),
+    0 6px 16px rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Стрелки у подписи нет, поэтому отступ leaflet.css под неё (margin-top: -6px
+     у .leaflet-tooltip-top) не нужен: подпись стоит ровно на offset из addLabel */
+  margin: 0;
+  /* Подпись не должна перехватывать клики и перетаскивание карты */
+  pointer-events: none;
+}
+
+/* Постоянной подписи стрелка не нужна — она только цепляет взгляд */
+.track-map__canvas :deep(.track-label::before) {
+  display: none;
+}
+
+/* Подпись выбранного трека — того же цвета, что и его линия */
+.track-map__canvas :deep(.track-label--active) {
+  background: #d9480f;
+  color: #fff;
+  box-shadow:
+    0 1px 2px rgba(124, 45, 18, 0.3),
+    0 8px 20px rgba(217, 72, 15, 0.35);
+}
+
+/* Мелкий масштаб: подписи скрыты, чтобы не наезжали друг на друга.
+   Активный трек подписан всегда — его название важнее остальных */
+.track-map__canvas.labels-hidden :deep(.track-label) {
+  display: none;
+}
+
+.track-map__canvas.labels-hidden :deep(.track-label--active) {
+  display: block;
 }
 
 .track-map__error {
