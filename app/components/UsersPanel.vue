@@ -1,6 +1,10 @@
 <script setup>
 // Блок справа от карты: существующие пользователи и их треки.
 // Клик по имени загружает все треки этого человека на карту, повторный клик — убирает.
+// Блок занимает много места, поэтому его можно свернуть в узкий «корешок» у края:
+// состояние запоминается в localStorage, чтобы не разворачивать список каждый раз
+const USERS_PANEL_STORAGE_KEY = 'mountain-tracks.users-panel'
+
 const {
   users,
   hasLoadedUsers,
@@ -20,6 +24,29 @@ const {
 const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
 const isAuthenticated = computed(() => Boolean(session.value?.user?.id))
 
+// Развёрнут ли блок. По умолчанию он свёрнут: карта и список треков шире
+const isCollapsed = ref(true)
+
+// Приватный режим или отключённое хранилище: просто не запомнится
+function setCollapsed(value) {
+  isCollapsed.value = value
+
+  try {
+    window.localStorage.setItem(USERS_PANEL_STORAGE_KEY, value ? 'collapsed' : 'open')
+  } catch {
+    // Не критично: свёрнутость работает и без сохранения
+  }
+}
+
+// Сохранённое состояние читаем только на клиенте: localStorage недоступен на сервере
+onMounted(() => {
+  try {
+    if (window.localStorage.getItem(USERS_PANEL_STORAGE_KEY) === 'open') isCollapsed.value = false
+  } catch {
+    // Приватный режим — остаёмся на свёрнутом виде
+  }
+})
+
 // «1 трек», «2 трека», «5 треков»
 function tracksCountLabel(count) {
   const mod10 = count % 10
@@ -33,64 +60,96 @@ function tracksCountLabel(count) {
 </script>
 
 <template>
-  <aside class="users-panel" aria-label="Пользователи">
-    <h2 class="users-panel__title">Пользователи</h2>
-
-    <p v-if="!isAuthenticated" class="users-panel__notice">
-      Войдите, чтобы смотреть треки других пользователей.
-      <NuxtLink class="users-panel__link" to="/login">Войти</NuxtLink>
-    </p>
+  <aside
+    class="users-panel"
+    :class="{ 'users-panel--collapsed': isCollapsed }"
+    aria-label="Пользователи"
+  >
+    <!-- Свёрнутый вид: узкий «корешок» у правого края, по клику панель раскрывается -->
+    <button
+      v-if="isCollapsed"
+      type="button"
+      class="users-panel__rail"
+      aria-expanded="false"
+      aria-label="Показать список пользователей"
+      title="Показать пользователей"
+      @click="setCollapsed(false)"
+    >
+      <span class="users-panel__rail-title">Пользователи</span>
+      <span v-if="users.length" class="users-panel__rail-count">{{ users.length }}</span>
+    </button>
 
     <template v-else>
-      <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
-      <p v-else-if="!users.length" class="users-panel__notice">
-        {{ hasLoadedUsers ? 'Пока никого нет.' : 'Загружаем список…' }}
-      </p>
-
-      <ul v-else class="users-panel__list">
-        <li v-for="user in users" :key="user.id" class="users-panel__item">
-          <button
-            type="button"
-            class="users-panel__user"
-            :class="{ 'users-panel__user--active': user.id === activeUserId }"
-            :aria-pressed="user.id === activeUserId"
-            :disabled="isLoadingTracks && user.id === activeUserId"
-            @click="showUserTracks(user)"
-          >
-            <span class="users-panel__name">
-              {{ user.username }}
-              <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
-            </span>
-            <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
-          </button>
-        </li>
-      </ul>
-
-      <div v-if="activeUserId" class="users-panel__active">
-        <p class="users-panel__active-text">
-          <template v-if="isLoadingTracks">Загружаем треки…</template>
-          <template v-else>
-            На карте: {{ activeUser?.username }} —
-            {{ tracksCountLabel(activeUser?.tracksCount ?? activeTracks.length) }}
-          </template>
-        </p>
+      <div class="users-panel__head">
+        <h2 class="users-panel__title">Пользователи</h2>
         <button
-          v-if="!isLoadingTracks"
           type="button"
-          class="users-panel__clear"
-          @click="clearActiveUser"
+          class="users-panel__collapse"
+          aria-expanded="true"
+          aria-label="Скрыть список пользователей"
+          title="Скрыть"
+          @click="setCollapsed(true)"
         >
-          Скрыть
+          ×
         </button>
-        <!-- Свои треки возвращаются на карту вместе с «Скрыть» или повторным кликом -->
-        <p v-if="isOtherUserActive && !isLoadingTracks" class="users-panel__hint">
-          Свои треки на карте скрыты.
-        </p>
       </div>
 
-      <p v-if="activeTracksError" class="users-panel__error" role="alert">
-        {{ activeTracksError }}
+      <p v-if="!isAuthenticated" class="users-panel__notice">
+        Войдите, чтобы смотреть треки других пользователей.
+        <NuxtLink class="users-panel__link" to="/login">Войти</NuxtLink>
       </p>
+
+      <template v-else>
+        <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
+        <p v-else-if="!users.length" class="users-panel__notice">
+          {{ hasLoadedUsers ? 'Пока никого нет.' : 'Загружаем список…' }}
+        </p>
+
+        <ul v-else class="users-panel__list">
+          <li v-for="user in users" :key="user.id" class="users-panel__item">
+            <button
+              type="button"
+              class="users-panel__user"
+              :class="{ 'users-panel__user--active': user.id === activeUserId }"
+              :aria-pressed="user.id === activeUserId"
+              :disabled="isLoadingTracks && user.id === activeUserId"
+              @click="showUserTracks(user)"
+            >
+              <span class="users-panel__name">
+                {{ user.username }}
+                <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
+              </span>
+              <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
+            </button>
+          </li>
+        </ul>
+
+        <div v-if="activeUserId" class="users-panel__active">
+          <p class="users-panel__active-text">
+            <template v-if="isLoadingTracks">Загружаем треки…</template>
+            <template v-else>
+              На карте: {{ activeUser?.username }} —
+              {{ tracksCountLabel(activeUser?.tracksCount ?? activeTracks.length) }}
+            </template>
+          </p>
+          <button
+            v-if="!isLoadingTracks"
+            type="button"
+            class="users-panel__clear"
+            @click="clearActiveUser"
+          >
+            Скрыть
+          </button>
+          <!-- Свои треки возвращаются на карту вместе с «Скрыть» или повторным кликом -->
+          <p v-if="isOtherUserActive && !isLoadingTracks" class="users-panel__hint">
+            Свои треки на карте скрыты.
+          </p>
+        </div>
+
+        <p v-if="activeTracksError" class="users-panel__error" role="alert">
+          {{ activeTracksError }}
+        </p>
+      </template>
     </template>
   </aside>
 </template>
@@ -98,15 +157,100 @@ function tracksCountLabel(count) {
 <style scoped>
 .users-panel {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
   box-sizing: border-box;
+  width: 260px;
   min-height: 0;
   padding: 10px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   background: #f8fafc;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Свёрнутый вид: вместо списка остаётся узкая кнопка-«корешок» у края */
+.users-panel--collapsed {
+  width: 46px;
+  padding: 0;
+}
+
+.users-panel__rail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+  padding: 12px 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  cursor: pointer;
+}
+
+.users-panel__rail:hover {
+  background: #eef2f7;
+}
+
+.users-panel__rail:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+/* Название блока читается снизу вверх вдоль узкой кнопки */
+.users-panel__rail-title {
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.users-panel__rail-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.users-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.users-panel__collapse {
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.users-panel__collapse:hover {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.users-panel__collapse:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 1px;
 }
 
 .users-panel__title {
@@ -246,7 +390,26 @@ function tracksCountLabel(count) {
 @media (max-width: 860px) {
   /* На узких экранах блок уходит под карту и не должен занимать весь экран */
   .users-panel {
+    width: 100%;
     max-height: 40vh;
+  }
+
+  /* Свёрнутый вид — обычная кнопка во всю ширину: вертикальная надпись тут не нужна */
+  .users-panel--collapsed {
+    width: 100%;
+    max-height: none;
+  }
+
+  .users-panel__rail {
+    flex: 0 0 auto;
+    flex-direction: row;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .users-panel__rail-title {
+    writing-mode: horizontal-tb;
+    transform: none;
   }
 
   .users-panel__list {

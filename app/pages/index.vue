@@ -93,7 +93,7 @@ onMounted(() => {
       </ClientOnly>
       <!-- Блок пользователей общий для обоих режимов: выбранный человек показан
            и на карте, и в 3D-обзоре -->
-      <UsersPanel  class="page__users" />
+      <UsersPanel class="page__users" />
     </div>
   </main>
 </template>
@@ -128,8 +128,9 @@ onMounted(() => {
   min-height: 0;
 }
 
+/* Шириной блока управляет сам UsersPanel: развёрнутый — 260px, свёрнутый — 46px */
 .page__users {
-  flex: 0 0 260px;
+  flex: 0 0 auto;
   min-height: 0;
 }
 
@@ -148,10 +149,6 @@ onMounted(() => {
   /* На узких экранах блок пользователей уходит под карту */
   .page__body {
     flex-direction: column;
-  }
-
-  .page__users {
-    flex: 0 0 auto;
   }
 }
 

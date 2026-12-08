@@ -13,7 +13,7 @@ const emit = defineEmits(['change'])
 const VIEWS = [
   { value: VIEW_TRACKS, label: 'Треки' },
   { value: VIEW_HEAT, label: 'Heatmap' },
-  { value: VIEW_3D_TRACKS, label: '3D все треки' }
+  { value: VIEW_3D_TRACKS, label: '3D' }
 ]
 </script>
 

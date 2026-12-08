@@ -1231,149 +1231,156 @@ onBeforeUnmount(() => {
       @cancel="onDraftsCancel"
     />
 
-    <div ref="mapEl" class="track-map__canvas" />
+    <!-- Карта с профилем слева, список треков — вертикальной панелью справа,
+         как в 3D-обзоре (components/AllTracks3D.vue) -->
+    <div class="track-map__body">
+      <div class="track-map__main">
+        <div ref="mapEl" class="track-map__canvas" />
 
-    <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
-    <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
-      <button type="button" class="track-map__button track-map__button--3d" @click="open3dView">
-        3D
-      </button>
-    </div>
-
-    <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
-         точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
-         «нет высоты») -->
-    <ElevationProfile
-      v-if="profileTrack && profileTrack.segments?.length"
-      ref="profileEl"
-      :key="profileTrack.id"
-      :segments="profileTrack.segments"
-      :accent="profileAccent"
-      @hover="onProfileHover"
-      @leave="clearProfileMarker"
-    />
-
-    <p v-if="authRequired" class="track-map__notice">
-      Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.
-      <NuxtLink class="track-map__link" :to="{ path: '/login', query: route.query }">
-        Войти
-      </NuxtLink>
-    </p>
-    <p v-else-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
-
-    <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
-      <p class="track-map__migration-text">
-        В браузере остались треки прошлой версии: {{ legacyTracks.length }}. Перенесите их на
-        сервер, иначе они останутся только в этом браузере.
-      </p>
-      <button
-        type="button"
-        class="track-map__button"
-        :disabled="isMigrating || isUploading"
-        @click="onMigrateLegacyTracks"
-      >
-        {{ isMigrating ? 'Переносим…' : 'Загрузить на сервер' }}
-      </button>
-    </div>
-
-    <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
-    <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
-
-    <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
-    <template v-if="selectedTrack && !isOtherUserActive">
-      <dl class="track-map__stats">
-        <!-- Дату похода не показываем, только если её нет совсем (старый трек без createdAt) -->
-        <div v-if="formatTrackDate(selectedTrack)" class="track-map__stat">
-          <dt>Дата похода</dt>
-          <dd>{{ formatTrackDate(selectedTrack) }}</dd>
+        <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
+        <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
+          <button type="button" class="track-map__button track-map__button--3d" @click="open3dView">
+            3D
+          </button>
         </div>
-        <div class="track-map__stat">
-          <dt>Длина трека</dt>
-          <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
-        </div>
-        <div class="track-map__stat">
-          <dt>Набор высоты</dt>
-          <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
-        </div>
-        <div class="track-map__stat">
-          <dt>Время в движении</dt>
-          <dd>{{ formatMovingTime(selectedTrack) }}</dd>
-        </div>
-        <div class="track-map__stat">
-          <dt>Калории</dt>
-          <!-- Без веса в профиле калории не считаются: вместо числа — ссылка на профиль -->
-          <dd v-if="formatKcal(selectedTrack)" class="track-map__kcal" :title="KCAL_HINT">
-            {{ formatKcal(selectedTrack) }}
-          </dd>
-          <dd v-else>
-            <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
-          </dd>
-        </div>
-      </dl>
-      
-    </template>
 
-    <section
-      v-if="displayedTracks.length"
-      class="track-map__tracks"
-      :aria-label="displayedTracksTitle"
-    >
-      <h2 class="track-map__tracks-title">{{ displayedTracksTitle }}</h2>
-      <!-- Группы по годам: новые треки сверху, треки без даты — отдельной группой в конце -->
-      <div class="track-map__groups">
-        <section
-          v-for="group in displayedTrackGroups"
-          :key="group.key"
-          class="track-map__group"
-        >
-          <h3 v-if="showTrackYears" class="track-map__group-title">
-            {{ trackGroupTitle(group) }}
-          </h3>
-          <ul class="track-map__list">
-            <li
-              v-for="track in group.tracks"
-              :key="track.id"
-              class="track-map__item"
-              :class="{ 'track-map__item--active': isTrackActive(track) }"
-            >
-              <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
-                <span class="track-map__item-name">{{ track.name }}</span>
-                <span class="track-map__item-meta">
-                  <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
-                  <template v-if="formatTrackDate(track)">
-                    <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
-                  </template>
-                  {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-                  <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
-                    · {{ formatKcal(track) }}
-                  </span>
-                </span>
-              </button>
-              <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-              <button
-                v-if="!isOtherUserActive"
-                type="button"
-                class="track-map__item-remove"
-                :aria-label="`Удалить трек ${track.name}`"
-                :disabled="removingId === track.id"
-                @click="onRemoveTrack(track.id)"
-              >
-                ×
-              </button>
-            </li>
-          </ul>
-        </section>
+        <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
+             точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
+             «нет высоты») -->
+        <ElevationProfile
+          v-if="profileTrack && profileTrack.segments?.length"
+          ref="profileEl"
+          :key="profileTrack.id"
+          :segments="profileTrack.segments"
+          :accent="profileAccent"
+          @hover="onProfileHover"
+          @leave="clearProfileMarker"
+        />
+
+        <p v-if="authRequired" class="track-map__notice">
+          Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.
+          <NuxtLink class="track-map__link" :to="{ path: '/login', query: route.query }">
+            Войти
+          </NuxtLink>
+        </p>
+        <p v-else-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
+
+        <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
+          <p class="track-map__migration-text">
+            В браузере остались треки прошлой версии: {{ legacyTracks.length }}. Перенесите их на
+            сервер, иначе они останутся только в этом браузере.
+          </p>
+          <button
+            type="button"
+            class="track-map__button"
+            :disabled="isMigrating || isUploading"
+            @click="onMigrateLegacyTracks"
+          >
+            {{ isMigrating ? 'Переносим…' : 'Загрузить на сервер' }}
+          </button>
+        </div>
+
+        <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
+        <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
+
+        <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
+        <template v-if="selectedTrack && !isOtherUserActive">
+          <dl class="track-map__stats">
+            <!-- Дату похода не показываем, только если её нет совсем (старый трек без createdAt) -->
+            <div v-if="formatTrackDate(selectedTrack)" class="track-map__stat">
+              <dt>Дата похода</dt>
+              <dd>{{ formatTrackDate(selectedTrack) }}</dd>
+            </div>
+            <div class="track-map__stat">
+              <dt>Длина трека</dt>
+              <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
+            </div>
+            <div class="track-map__stat">
+              <dt>Набор высоты</dt>
+              <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
+            </div>
+            <div class="track-map__stat">
+              <dt>Время в движении</dt>
+              <dd>{{ formatMovingTime(selectedTrack) }}</dd>
+            </div>
+            <div class="track-map__stat">
+              <dt>Калории</dt>
+              <!-- Без веса в профиле калории не считаются: вместо числа — ссылка на профиль -->
+              <dd v-if="formatKcal(selectedTrack)" class="track-map__kcal" :title="KCAL_HINT">
+                {{ formatKcal(selectedTrack) }}
+              </dd>
+              <dd v-else>
+                <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+              </dd>
+            </div>
+          </dl>
+        </template>
       </div>
-    </section>
 
-    <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
-    <p
-      v-if="!weightKg && displayedTracks.length && !(selectedTrack && !isOtherUserActive)"
-      class="track-map__kcal-hint"
-    >
-      Калории не считаются —
-      <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
-    </p>
+      <!-- Список треков: вертикальной панелью сбоку от карты, как в 3D-обзоре.
+           На узких экранах уходит под карту и прокручивается сам -->
+      <section
+        v-if="displayedTracks.length"
+        class="track-map__tracks"
+        :aria-label="displayedTracksTitle"
+      >
+        <h2 class="track-map__tracks-title">{{ displayedTracksTitle }}</h2>
+        <!-- Группы по годам: новые треки сверху, треки без даты — отдельной группой в конце -->
+        <div class="track-map__groups">
+          <section
+            v-for="group in displayedTrackGroups"
+            :key="group.key"
+            class="track-map__group"
+          >
+            <h3 v-if="showTrackYears" class="track-map__group-title">
+              {{ trackGroupTitle(group) }}
+            </h3>
+            <ul class="track-map__list">
+              <li
+                v-for="track in group.tracks"
+                :key="track.id"
+                class="track-map__item"
+                :class="{ 'track-map__item--active': isTrackActive(track) }"
+              >
+                <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
+                  <span class="track-map__item-name">{{ track.name }}</span>
+                  <span class="track-map__item-meta">
+                    <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
+                    <template v-if="formatTrackDate(track)">
+                      <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
+                    </template>
+                    {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+                    <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
+                      · {{ formatKcal(track) }}
+                    </span>
+                  </span>
+                </button>
+                <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
+                <button
+                  v-if="!isOtherUserActive"
+                  type="button"
+                  class="track-map__item-remove"
+                  :aria-label="`Удалить трек ${track.name}`"
+                  :disabled="removingId === track.id"
+                  @click="onRemoveTrack(track.id)"
+                >
+                  ×
+                </button>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
+        <p
+          v-if="!weightKg && !(selectedTrack && !isOtherUserActive)"
+          class="track-map__kcal-hint"
+        >
+          Калории не считаются —
+          <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+        </p>
+      </section>
+    </div>
 
     <!-- 3D-вид: maplibre-gl грузится динамически, поэтому компонент — только на клиенте -->
     <ClientOnly>
@@ -1403,6 +1410,24 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Карта с профилем слева, список треков — вертикальной панелью справа.
+   Такая же раскладка, как в 3D-обзоре (components/AllTracks3D.vue) */
+.track-map__body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-height: 0;
+}
+
+.track-map__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .track-map__button {
@@ -1599,17 +1624,26 @@ onBeforeUnmount(() => {
 
 .track-map__kcal-hint {
   margin: 0;
-  padding: 0 14px;
   color: #64748b;
   font-size: 12px;
   line-height: 1.4;
 }
 
+/* Список треков: вертикальная панель сбоку от карты, как в 3D-обзоре.
+   Ширина фиксированная, но на узком экране панель уступает место карте */
 .track-map__tracks {
   display: flex;
+  flex: 0 0 370px;
   flex-direction: column;
   gap: 6px;
+  box-sizing: border-box;
+  max-width: 40%;
   min-height: 0;
+  padding: 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f8fafc;
+  box-shadow: inset 0 0 0 1px #e2e8f0;
 }
 
 .track-map__tracks-title {
@@ -1621,12 +1655,14 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
 }
 
-/* Группы по годам: прокручивается весь список целиком, а не каждая группа отдельно */
+/* Группы по годам: прокручивается весь список целиком, а не каждая группа отдельно.
+   Высоту задаёт панель, поэтому список забирает всё свободное место и скроллится сам */
 .track-map__groups {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
-  max-height: min(35vh, 200px);
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -1643,7 +1679,7 @@ onBeforeUnmount(() => {
   z-index: 1;
   margin: 0;
   padding: 2px;
-  background: #fff;
+  background: #f8fafc;
   color: #475569;
   font-size: 12px;
   font-weight: 600;
@@ -1730,6 +1766,39 @@ onBeforeUnmount(() => {
   opacity: 0.6;
 }
 
+@media (max-width: 860px) {
+  /* На узких экранах список уходит под карту, а прокручивается весь блок целиком:
+     иначе фиксированная высота страницы обрезала бы длинный список */
+  .track-map {
+    overflow-y: auto;
+  }
+
+  .track-map__body {
+    flex: 0 0 auto;
+    flex-direction: column;
+  }
+
+  .track-map__main {
+    flex: 0 0 auto;
+  }
+
+  .track-map__canvas {
+    flex: 0 0 auto;
+    height: 300px;
+  }
+
+  .track-map__tracks {
+    flex: 0 0 auto;
+    max-width: none;
+    max-height: none;
+  }
+
+  .track-map__groups {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+}
+
 @media (max-width: 600px) {
   /* Переключатель видов занимает отдельную строку во всю ширину */
   .track-map__modes {
@@ -1746,13 +1815,8 @@ onBeforeUnmount(() => {
     font-size: 15px;
   }
 
-  .track-map__groups {
-    max-height: 30vh;
-  }
-
-  /* На мобильных страница без своих отступов — список не должен упираться в край экрана */
-  .track-map__tracks {
-    padding-bottom: 8px;
+  .track-map__canvas {
+    height: 260px;
   }
 
   .track-map__toolbar {
