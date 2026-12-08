@@ -29,7 +29,18 @@ const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
 const OWN_MUTED_STYLE = { ...TRACK_STYLE, weight: 2 }
 // Треки пользователя из блока справа рисуем другим цветом, чтобы не путать со своими
 const OTHER_TRACK_STYLE = { color: '#2b6cb0', weight: 3, opacity: 0.85 }
+// Открытый чужой трек (клик в списке справа) — толще остальных треков того же
+// пользователя: только у него есть график высоты, и его линия подсвечивает точку
+const OTHER_FOCUSED_STYLE = { ...OTHER_TRACK_STYLE, weight: 5, opacity: 0.95 }
 const FIT_PADDING = [24, 24]
+// Точка на линии трека под курсором графика высоты
+const PROFILE_POINT_STYLE = {
+  radius: 7,
+  color: '#d9480f',
+  weight: 3,
+  fillColor: '#ffffff',
+  fillOpacity: 1
+}
 // Параметры теплового слоя leaflet.heat
 const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
 // Режимы отображения карты: линии треков или тепловая карта
@@ -89,6 +100,8 @@ const router = useRouter()
 
 const mapEl = ref(null)
 const fileInputEl = ref(null)
+// График высоты: его методы нужны, чтобы подсвечивать точку при наведении на линию
+const profileEl = ref(null)
 // Разбор выбранных файлов; отправку на сервер показывает isUploading из useTracks
 const isParsing = ref(false)
 // Разобранные файлы ждут подтверждения названия: на сервер они уйдут по кнопке «Сохранить»
@@ -112,7 +125,11 @@ let trackLayer = null
 let mutedLayer = null
 // Слой треков пользователя из блока справа
 let othersLayer = null
+// Слой открытого чужого трека: лежит поверх остальных его треков
+let otherFocusLayer = null
 let heatLayer = null
+// Маркер точки трека под курсором графика высоты
+let profileMarker = null
 // Подписи на карте: id трека → tooltip. Храним их, чтобы переименование и удаление
 // обновляли подпись без перерисовки линий и нового fitBounds
 const labelTooltips = new Map()
@@ -211,6 +228,59 @@ const displayedTracksTitle = computed(() => {
 // Трек другого пользователя, к которому карту приблизили кликом в списке
 const otherTrackId = ref(null)
 
+// Открытый трек для графика высоты: свой выбранный, а пока на карте показан чужой
+// пользователь — тот его трек, на который кликнули в списке справа. Ничего не
+// открыто — графика нет
+const profileTrack = computed(() => {
+  if (!isOtherUserActive.value) return selectedTrack.value
+
+  return activeTracks.value.find((track) => track.id === otherTrackId.value) ?? null
+})
+
+// Цвет графика и маркера на карте — тот же, что у линии трека
+const profileAccent = computed(() =>
+  isOtherUserActive.value ? OTHER_TRACK_STYLE.color : TRACK_STYLE.color
+)
+
+// Курсор на графике высоты: на карте показываем, где это место на треке.
+// Карты ещё нет (или трек уже не открыт) — маркер просто убираем
+function onProfileHover(point) {
+  if (!map || !leaflet || !point) {
+    clearProfileMarker()
+
+    return
+  }
+
+  const latLng = [point.lat, point.lon]
+
+  if (profileMarker) {
+    profileMarker.setLatLng(latLng)
+
+    return
+  }
+
+  // Цвет обводки маркера — как у линии трека, к которому относится график
+  profileMarker = leaflet
+    .circleMarker(latLng, { ...PROFILE_POINT_STYLE, color: profileAccent.value })
+    .addTo(map)
+}
+
+function clearProfileMarker() {
+  if (!profileMarker) return
+
+  profileMarker.remove()
+  profileMarker = null
+}
+
+// Наведение на линию открытого трека подсвечивает ближайшую точку графика —
+// обратная связь к маркеру, который двигается по наведению на сам график
+function profileLineHandlers() {
+  return {
+    mousemove: (event) => profileEl.value?.highlightNearest(event.latlng),
+    mouseout: () => profileEl.value?.clearHighlight()
+  }
+}
+
 // Подсветка строки: у своих треков — выбранный, у чужих — тот, к которому приблизились
 function isTrackActive(track) {
   const activeId = isOtherUserActive.value ? otherTrackId.value : selectedId.value
@@ -237,9 +307,14 @@ function toLatLngSegments(segments) {
     .filter((latLngs) => latLngs.length > 1)
 }
 
-function layerFromSegments(latLngSegments, style) {
+function layerFromSegments(latLngSegments, style, handlers = null) {
   return leaflet.layerGroup(
-    latLngSegments.map((latLngs) => leaflet.polyline(latLngs, style))
+    latLngSegments.map((latLngs) => {
+      const line = leaflet.polyline(latLngs, style)
+      if (handlers) line.on(handlers)
+
+      return line
+    })
   )
 }
 
@@ -278,13 +353,17 @@ function addLabel(entry) {
 }
 
 function clearLayers() {
-  for (const layer of [mutedLayer, othersLayer, trackLayer]) {
+  for (const layer of [mutedLayer, othersLayer, otherFocusLayer, trackLayer]) {
     if (layer) layer.remove()
   }
 
   mutedLayer = null
   othersLayer = null
+  otherFocusLayer = null
   trackLayer = null
+
+  // Маркер точки с графика живёт на карте отдельно от линий
+  clearProfileMarker()
 
   // Подписи живут на карте отдельно от линий — снимаем их вместе с линиями
   for (const tooltip of labelTooltips.values()) tooltip.remove()
@@ -368,9 +447,11 @@ function renderTracks() {
       } else {
         mutedSegments.push(...entry.segments)
       }
+    } else if (entry.active) {
+      // Открытый чужой трек тоже отдельно: у него график высоты и своя толщина линии
+      focusedOtherSegments.push(...entry.segments)
     } else {
       otherSegments.push(...entry.segments)
-      if (entry.active) focusedOtherSegments.push(...entry.segments)
     }
 
     // Свои треки можно открыть и из блока справа — тогда трек попадает в список дважды,
@@ -390,12 +471,24 @@ function renderTracks() {
     othersLayer = layerFromSegments(otherSegments, OTHER_TRACK_STYLE).addTo(map)
   }
 
+  if (focusedOtherSegments.length) {
+    // Открытый чужой трек — поверх остальных треков пользователя, с графиком высоты:
+    // по наведению на его линию график подсвечивает соответствующую точку
+    otherFocusLayer = layerFromSegments(
+      focusedOtherSegments,
+      OTHER_FOCUSED_STYLE,
+      profileLineHandlers()
+    ).addTo(map)
+  }
+
   if (ownSegments.length) {
-    trackLayer = layerFromSegments(ownSegments, TRACK_STYLE).addTo(map)
+    // У выбранного трека есть график высоты — по наведению на его линию график
+    // подсвечивает соответствующую точку
+    trackLayer = layerFromSegments(ownSegments, TRACK_STYLE, profileLineHandlers()).addTo(map)
   }
 
   // Все нарисованные отрезки: по ним карта вписывает треки целиком
-  const lines = [...mutedSegments, ...otherSegments, ...ownSegments]
+  const lines = [...mutedSegments, ...otherSegments, ...focusedOtherSegments, ...ownSegments]
 
   // Открытый трек показываем крупно: свой выбранный или чужой, к которому приблизились
   // кликом или ссылкой. Если открытого трека нет — вписываем в карту все линии.
@@ -417,6 +510,9 @@ watch(selectedTrack, renderTracks, { flush: 'post' })
 watch(tracks, renderTracks, { flush: 'post' })
 // Пришли треки выбранного пользователя или их убрали — перерисовываем карту
 watch(activeTracks, renderTracks, { flush: 'post' })
+// Открыли другой трек чужого пользователя: у него другая толщина линии и свой график
+// высоты, поэтому линии надо перерисовать (и приблизить карту к открытому треку)
+watch(otherTrackId, renderTracks, { flush: 'post' })
 
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
@@ -1141,6 +1237,19 @@ onBeforeUnmount(() => {
     />
 
     <div ref="mapEl" class="track-map__canvas" />
+
+    <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
+         точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
+         «нет высоты») -->
+    <ElevationProfile
+      v-if="profileTrack && profileTrack.segments?.length"
+      ref="profileEl"
+      :key="profileTrack.id"
+      :segments="profileTrack.segments"
+      :accent="profileAccent"
+      @hover="onProfileHover"
+      @leave="clearProfileMarker"
+    />
 
     <p v-if="authRequired" class="track-map__notice">
       Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.

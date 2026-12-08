@@ -1,0 +1,571 @@
+<script setup>
+import { buildElevationProfile } from '~/utils/elevationProfile'
+
+// Профиль высоты трека на SVG: без сторонних библиотек для графиков.
+// Сам график рисуется и на сервере (данные — обычные числа), а к window и
+// ResizeObserver обращаемся только в onMounted.
+
+const props = defineProps({
+  // Сегменты трека [lon, lat, ele] — те же точки, что пришли на карту
+  segments: { type: Array, default: () => [] },
+  // Высота графика вместе с подписями осей, px
+  height: { type: Number, default: 176 },
+  // Цвет линии графика: у своего трека оранжевый, у чужого — синий, как линия на карте
+  accent: { type: String, default: '#d9480f' }
+})
+
+// hover — точка под курсором (её показывает маркер на карте), leave — курсор ушёл
+const emit = defineEmits(['hover', 'leave'])
+
+// Поля вокруг области графика: слева подписи высоты, снизу — дистанции
+const PADDING = { top: 16, right: 16, bottom: 28, left: 46 }
+// Ширина до первого измерения контейнера: дальше её даёт ResizeObserver
+const DEFAULT_WIDTH = 640
+// Сколько делений хотим на осях
+const X_TICK_TARGET = 5
+const Y_TICK_TARGET = 4
+// Отступ подсказки от вертикальной линии и размеры её плашки
+const TOOLTIP_GAP = 12
+const TOOLTIP_HEIGHT = 22
+const TOOLTIP_PADDING = 8
+// Средняя ширина символа в подписях: нужна, чтобы плашка подсказки не вылезла за график
+const CHAR_WIDTH = 6.8
+// Цвет заливки по умолчанию — тот же оранжевый, что у линии своего трека
+const DEFAULT_ACCENT = '#d9480f'
+
+// #rrggbb → rgba(...): заливка под линией — это тот же цвет линии с прозрачностью,
+// поэтому цвет графика задаётся одним параметром
+function withAlpha(hex, alpha) {
+  const value = String(hex ?? '').replace('#', '')
+  const full = value.length === 3 ? value.split('').map((char) => char + char).join('') : value
+
+  if (!/^[0-9a-f]{6}$/i.test(full)) return `rgba(217, 72, 15, ${alpha})`
+
+  const int = Number.parseInt(full, 16)
+
+  return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`
+}
+
+const distanceFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+const heightFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+const tickFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+const wrapperEl = ref(null)
+const svgEl = ref(null)
+const chartWidth = ref(DEFAULT_WIDTH)
+// Индекс точки под курсором; null — курсора на графике нет
+const hoverIndex = ref(null)
+
+let resizeObserver = null
+
+const profile = computed(() => buildElevationProfile(props.segments))
+
+// Цвета графика: линия и точка — accent, заливка под линией — он же с прозрачностью.
+// Передаём их CSS-переменными на корень компонента, чтобы scoped-стили остались
+// в одном месте, а чужой трек рисовался своим синим цветом
+const chartStyle = computed(() => {
+  const accent = props.accent || DEFAULT_ACCENT
+
+  return {
+    '--elevation-accent': accent,
+    '--elevation-area': withAlpha(accent, 0.16)
+  }
+})
+
+function formatMeters(value) {
+  return Number.isFinite(value) ? `${heightFormat.format(Math.round(value))} м` : '—'
+}
+
+// Область графика внутри viewBox: оси, линия и подсказка живут здесь
+const plot = computed(() => {
+  const left = PADDING.left
+  const right = Math.max(left + 40, chartWidth.value - PADDING.right)
+  const top = PADDING.top
+  const bottom = Math.max(top + 40, props.height - PADDING.bottom)
+
+  return { left, right, top, bottom, width: right - left, height: bottom - top }
+})
+
+// Диапазон оси Y с запасом сверху и снизу: линия не должна липнуть к краям.
+// У плоского трека запас фиксированный, иначе график выродился бы в полосу
+const domain = computed(() => {
+  const values = profile.value.points.map((point) => point.elevationM)
+  if (!values.length) return { min: 0, max: 1 }
+
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const pad = Math.max(10, (max - min) * 0.1)
+
+  return { min: min - pad, max: max + pad }
+})
+
+// Точки в координатах SVG
+const plotPoints = computed(() => {
+  const { left, right, top, bottom } = plot.value
+  const { points, totalKm } = profile.value
+  const spanX = Math.max(totalKm, 1e-6)
+  const spanY = Math.max(domain.value.max - domain.value.min, 1e-6)
+
+  return points.map((point) => ({
+    ...point,
+    x: left + (point.distanceKm / spanX) * (right - left),
+    y: bottom - ((point.elevationM - domain.value.min) / spanY) * (bottom - top)
+  }))
+})
+
+const linePath = computed(() =>
+  plotPoints.value
+    .map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)},${point.y.toFixed(1)}`)
+    .join(' ')
+)
+
+// Заливка под линией: та же линия плюс подъём по низу графика
+const areaPath = computed(() => {
+  const points = plotPoints.value
+  if (!points.length) return ''
+
+  const bottom = plot.value.bottom
+  const first = points[0]
+  const last = points[points.length - 1]
+
+  return `${linePath.value} L${last.x.toFixed(1)},${bottom} L${first.x.toFixed(1)},${bottom} Z`
+})
+
+// «Круглые» деления оси: шаг 1, 2, 2,5, 5 или 10 умножить на 10^n. Иначе подписи
+// выглядели бы как 0, 1,7, 3,4, 5,1 — по ним не прочитать расстояние
+function axisTicks(min, max, target) {
+  const span = max - min
+  if (!(span > 0)) return []
+
+  const rough = span / target
+  const power = 10 ** Math.floor(Math.log10(rough))
+  const step = [1, 2, 2.5, 5, 10]
+    .map((factor) => factor * power)
+    .find((value) => value >= rough)
+
+  if (!step) return []
+
+  const ticks = []
+  const first = Math.ceil(min / step - 1e-9) * step
+
+  for (let value = first; value <= max + step * 1e-9; value += step) {
+    // Округляем до шага: 0.30000000000000004 в подписях не нужен. Прибавление нуля
+    // превращает -0 (его даёт Math.ceil от крошечного отрицательного числа) в обычный 0:
+    // без этого первая подпись оси выглядела бы как «-0»
+    ticks.push(Math.round(value / step) * step + 0)
+  }
+
+  return ticks
+}
+
+const xTicks = computed(() => {
+  const { totalKm } = profile.value
+  const { left, right } = plot.value
+  if (!(totalKm > 0)) return []
+
+  const ticks = axisTicks(0, totalKm, X_TICK_TARGET)
+
+  return ticks.map((value, index) => {
+    // Единица измерения — у последнего деления: отдельная подпись «км» спорила бы с ним
+    const last = index === ticks.length - 1
+
+    return {
+      value,
+      x: left + (value / totalKm) * (right - left),
+      label: last ? `${distanceFormat.format(value)} км` : distanceFormat.format(value),
+      anchor: last ? 'end' : 'middle'
+    }
+  })
+})
+
+const yTicks = computed(() => {
+  const { min, max } = domain.value
+  const { top, bottom } = plot.value
+  const span = Math.max(max - min, 1e-6)
+
+  return axisTicks(min, max, Y_TICK_TARGET).map((value) => ({
+    value,
+    y: bottom - ((value - min) / span) * (bottom - top),
+    label: tickFormat.format(value)
+  }))
+})
+
+// Точка под курсором
+const hover = computed(() => plotPoints.value[hoverIndex.value] ?? null)
+
+// Подсказка «5,2 км · 1 840 м»: держим её у точки, но не даём вылезти за график
+const tooltip = computed(() => {
+  const point = hover.value
+  if (!point) return null
+
+  const text = `${distanceFormat.format(point.distanceKm)} км · ${formatMeters(point.elevationM)}`
+  const width = Math.round(text.length * CHAR_WIDTH) + TOOLTIP_PADDING * 2
+  const fits = point.x + TOOLTIP_GAP + width <= chartWidth.value - 4
+  const x = fits ? point.x + TOOLTIP_GAP : point.x - TOOLTIP_GAP - width
+  const y = Math.min(Math.max(point.y - 32, plot.value.top), plot.value.bottom - TOOLTIP_HEIGHT)
+
+  return { text, width, x: Math.max(4, x), y }
+})
+
+// Ближайшая по X точка: курсор обычно стоит между точками графика
+function nearestIndexAtX(x) {
+  const points = plotPoints.value
+  if (!points.length) return null
+
+  let low = 0
+  let high = points.length - 1
+
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (points[mid].x < x) low = mid + 1
+    else high = mid
+  }
+
+  const right = points[low]
+  const left = points[low - 1]
+
+  return left && Math.abs(left.x - x) <= Math.abs(right.x - x) ? low - 1 : low
+}
+
+function onPointerMove(event) {
+  const points = plotPoints.value
+  const rect = svgEl.value?.getBoundingClientRect()
+  if (!points.length || !rect || !rect.width) return
+
+  // touchmove приносит координаты в touches, mousemove — в самом событии
+  const source = event.touches?.[0] ?? event
+  const clientX = source?.clientX
+  if (!Number.isFinite(clientX)) return
+
+  // Ширина viewBox и ширина на экране могут разойтись на кадр — считаем масштаб
+  const x = ((clientX - rect.left) / rect.width) * chartWidth.value
+  const index = nearestIndexAtX(Math.min(Math.max(x, plot.value.left), plot.value.right))
+  const point = plotPoints.value[index]
+  if (!point) return
+
+  hoverIndex.value = index
+
+  // Хвост подсказки нужен карте: по нему двигается маркер на линии трека
+  emit('hover', { lat: point.lat, lon: point.lon, distanceKm: point.distanceKm })
+}
+
+function onPointerLeave() {
+  if (hoverIndex.value === null) return
+
+  hoverIndex.value = null
+  emit('leave')
+}
+
+// Обратная связь от карты: курсор на линии трека — подсвечиваем ближайшую точку
+// профиля. Маркер на карте здесь не нужен, курсор и так на ней
+function highlightNearest(latLng) {
+  const lat = Number(latLng?.lat)
+  const lon = Number(latLng?.lng ?? latLng?.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+
+  const points = profile.value.points
+  let best = null
+  let bestDistance = Infinity
+
+  for (let i = 0; i < points.length; i++) {
+    const distance = (points[i].lat - lat) ** 2 + (points[i].lon - lon) ** 2
+    if (distance >= bestDistance) continue
+
+    bestDistance = distance
+    best = i
+  }
+
+  hoverIndex.value = best
+}
+
+function clearHighlight() {
+  hoverIndex.value = null
+}
+
+defineExpose({ highlightNearest, clearHighlight })
+
+// Ширину графика берём у самого SVG: viewBox и экран совпадают, поэтому подписи
+// не растягиваются — в отличие от preserveAspectRatio="none"
+function syncWidth() {
+  const measured = Math.round(svgEl.value?.clientWidth || wrapperEl.value?.clientWidth || 0)
+  if (measured > 0) chartWidth.value = measured
+}
+
+// Сменили трек — подсказка от прежнего трека больше не актуальна
+watch(
+  () => props.segments,
+  () => {
+    hoverIndex.value = null
+  }
+)
+
+onMounted(() => {
+  syncWidth()
+
+  // Ширина меняется вместе с окном, панелями и списком треков
+  if (typeof ResizeObserver === 'function' && wrapperEl.value) {
+    resizeObserver = new ResizeObserver(syncWidth)
+    resizeObserver.observe(wrapperEl.value)
+  } else {
+    window.addEventListener('resize', syncWidth)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (resizeObserver) resizeObserver.disconnect()
+
+  resizeObserver = null
+  window.removeEventListener('resize', syncWidth)
+
+  // График исчез (трек сняли с карты) — маркер на карте тоже должен уйти
+  if (hoverIndex.value !== null) emit('leave')
+})
+</script>
+
+<template>
+  <section class="elevation" :style="chartStyle" aria-label="Профиль высоты трека">
+    <p v-if="!profile.available" class="elevation__empty">В треке нет данных о высоте</p>
+
+    <template v-else>
+      <div ref="wrapperEl" class="elevation__chart">
+        <svg
+          ref="svgEl"
+          class="elevation__svg"
+          :viewBox="`0 0 ${chartWidth} ${height}`"
+          :width="chartWidth"
+          :height="height"
+          role="img"
+          aria-label="Высота трека по расстоянию"
+          @mousemove="onPointerMove"
+          @mouseleave="onPointerLeave"
+          @touchstart="onPointerMove"
+          @touchmove="onPointerMove"
+          @touchend="onPointerLeave"
+          @touchcancel="onPointerLeave"
+        >
+          <!-- Сетка по делениям высоты: по ней проще оценить подъём на глаз -->
+          <line
+            v-for="tick in yTicks"
+            :key="`grid-${tick.value}`"
+            class="elevation__grid"
+            :x1="plot.left"
+            :x2="plot.right"
+            :y1="tick.y"
+            :y2="tick.y"
+          />
+
+          <path class="elevation__area" :d="areaPath" />
+          <path class="elevation__line" :d="linePath" />
+
+          <!-- Ось X: деления в километрах, единица измерения — у последнего -->
+          <line
+            class="elevation__axis"
+            :x1="plot.left"
+            :x2="plot.right"
+            :y1="plot.bottom"
+            :y2="plot.bottom"
+          />
+          <text
+            v-for="tick in xTicks"
+            :key="`x-${tick.value}`"
+            class="elevation__tick"
+            :x="tick.x"
+            :y="plot.bottom + 18"
+            :text-anchor="tick.anchor"
+          >
+            {{ tick.label }}
+          </text>
+
+          <!-- Ось Y: деления в метрах, «м» — подпись оси -->
+          <text
+            v-for="tick in yTicks"
+            :key="`y-${tick.value}`"
+            class="elevation__tick"
+            :x="plot.left - 8"
+            :y="tick.y + 4"
+            text-anchor="end"
+          >
+            {{ tick.label }}
+          </text>
+          <text class="elevation__unit" x="8" :y="plot.top - 5">м</text>
+
+          <!-- Точка под курсором: вертикальная линия, точка на профиле и подсказка -->
+          <g v-if="hover && tooltip">
+            <line
+              class="elevation__cursor"
+              :x1="hover.x"
+              :x2="hover.x"
+              :y1="plot.top"
+              :y2="plot.bottom"
+            />
+            <circle class="elevation__point" :cx="hover.x" :cy="hover.y" r="4" />
+            <g :transform="`translate(${tooltip.x}, ${tooltip.y})`">
+              <rect
+                class="elevation__tooltip-bg"
+                :width="tooltip.width"
+                :height="TOOLTIP_HEIGHT"
+                rx="6"
+              />
+              <text class="elevation__tooltip-text" x="8" y="15">{{ tooltip.text }}</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+
+      <dl class="elevation__totals">
+        <div class="elevation__total">
+          <dt>Набор высоты</dt>
+          <dd>{{ formatMeters(profile.stats.ascentM) }}</dd>
+        </div>
+        <div class="elevation__total">
+          <dt>Спуск</dt>
+          <dd>{{ formatMeters(profile.stats.descentM) }}</dd>
+        </div>
+        <div class="elevation__total">
+          <dt>Максимум</dt>
+          <dd>{{ formatMeters(profile.stats.maxM) }}</dd>
+        </div>
+        <div class="elevation__total">
+          <dt>Минимум</dt>
+          <dd>{{ formatMeters(profile.stats.minM) }}</dd>
+        </div>
+      </dl>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+/* Профиль высоты стоит под картой: ширина — по контейнеру, высота графика задана в px */
+.elevation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* Высота задана графиком: в колонке карты блок не должен сжиматься */
+  flex: none;
+  min-width: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.elevation__chart {
+  min-width: 0;
+  padding: 4px 4px 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.elevation__svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  /* Вертикальный скролл страницы пальцем по графику оставляем: подсказка просто
+     следует за пальцем, а прокрутка не блокируется */
+  touch-action: pan-y;
+}
+
+/* Линия трека того же цвета, что и на карте, заливка под ней — полупрозрачная.
+   Цвет приходит из карты: свой трек — оранжевый, чужой — синий */
+.elevation__line {
+  fill: none;
+  stroke: var(--elevation-accent, #d9480f);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.elevation__area {
+  fill: var(--elevation-area, rgba(217, 72, 15, 0.16));
+  stroke: none;
+}
+
+.elevation__grid {
+  stroke: #e2e8f0;
+  stroke-width: 1;
+}
+
+.elevation__axis {
+  stroke: #cbd5e1;
+  stroke-width: 1;
+}
+
+.elevation__tick,
+.elevation__unit {
+  fill: #64748b;
+  font-size: 11px;
+}
+
+/* Курсор на графике: вертикальная линия и точка на профиле */
+.elevation__cursor {
+  stroke: #475569;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.elevation__point {
+  fill: #fff;
+  stroke: var(--elevation-accent, #d9480f);
+  stroke-width: 2.5;
+}
+
+.elevation__tooltip-bg {
+  fill: rgba(15, 23, 42, 0.9);
+}
+
+.elevation__tooltip-text {
+  fill: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.elevation__empty {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.elevation__totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.elevation__total {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+}
+
+.elevation__total dt {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.elevation__total dd {
+  margin: 0;
+  color: #1e293b;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .elevation__totals {
+    gap: 4px 14px;
+    padding: 8px 10px;
+  }
+
+  .elevation__tick,
+  .elevation__unit {
+    font-size: 10px;
+  }
+}
+</style>
