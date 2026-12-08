@@ -70,20 +70,28 @@ const PALETTE = [
   '#e03131',
   '#5f3dc4'
 ]
-// Треки без даты — нейтральный серый: год им не назначить
-const NO_YEAR_COLOR = '#868e96'
+// Треки без даты — приглушённый, но всё ещё заметный серый: год им не назначить
+const NO_YEAR_COLOR = '#5c6773'
 
 const SOURCE_ID = 'all-tracks'
+const GLOW_LAYER_ID = 'all-tracks-glow'
 const CASING_LAYER_ID = 'all-tracks-casing'
 const LINE_LAYER_ID = 'all-tracks-line'
-const LINE_LAYERS = [CASING_LAYER_ID, LINE_LAYER_ID]
-// Ширины и прозрачность: выбранный трек толще и ярче, остальные приглушены
-const CASING_WIDTH = 6
-const CASING_WIDTH_ACTIVE = 9
-const LINE_WIDTH = 3
-const LINE_WIDTH_ACTIVE = 5
-const LINE_OPACITY = 0.6
-const CASING_OPACITY = 0.75
+const LINE_LAYERS = [GLOW_LAYER_ID, CASING_LAYER_ID, LINE_LAYER_ID]
+// Ширины и прозрачность: треки должны читаться и на общем плане, когда камера
+// далеко от них. Поэтому линии широкие и почти непрозрачные, светлый ободок
+// отделяет их от пёстрого рельефа, а мягкое свечение цветом трека добавляет
+// контраста на светлых склонах. Выбранный трек толще и ярче
+const GLOW_WIDTH = 16
+const GLOW_WIDTH_ACTIVE = 24
+const GLOW_OPACITY = 0.22
+const GLOW_OPACITY_ACTIVE = 0.4
+const CASING_WIDTH = 7
+const CASING_WIDTH_ACTIVE = 11
+const LINE_WIDTH = 5
+const LINE_WIDTH_ACTIVE = 7.5
+const LINE_OPACITY = 0.95
+const CASING_OPACITY = 0.9
 // Подписи названий в 3D — только на близком масштабе, иначе они наезжают друг на друга
 const LABELS_MIN_ZOOM = 11
 // Поиск по названию нужен только длинному списку
@@ -285,6 +293,8 @@ function applySelection() {
 
   const isSelected = ['==', ['get', 'id'], selectedId.value ?? '']
 
+  map.setPaintProperty(GLOW_LAYER_ID, 'line-width', ['case', isSelected, GLOW_WIDTH_ACTIVE, GLOW_WIDTH])
+  map.setPaintProperty(GLOW_LAYER_ID, 'line-opacity', ['case', isSelected, GLOW_OPACITY_ACTIVE, GLOW_OPACITY])
   map.setPaintProperty(CASING_LAYER_ID, 'line-width', ['case', isSelected, CASING_WIDTH_ACTIVE, CASING_WIDTH])
   map.setPaintProperty(CASING_LAYER_ID, 'line-opacity', ['case', isSelected, 1, CASING_OPACITY])
   map.setPaintProperty(LINE_LAYER_ID, 'line-width', ['case', isSelected, LINE_WIDTH_ACTIVE, LINE_WIDTH])
@@ -492,6 +502,20 @@ function mapStyle() {
     withFlightCursor: true,
     sources: { [SOURCE_ID]: { type: 'geojson', data: trackFeatures.value } },
     layers: [
+      // Мягкое свечение цветом трека — снизу, вокруг ободка: издалека линии
+      // собираются в заметные цветные «ручьи» даже на светлом рельефе
+      {
+        id: GLOW_LAYER_ID,
+        type: 'line',
+        source: SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': GLOW_WIDTH,
+          'line-opacity': GLOW_OPACITY,
+          'line-blur': 4
+        }
+      },
       // Белая обводка под линией: цветная линия читается на любом рельефе
       {
         id: CASING_LAYER_ID,
