@@ -11,7 +11,7 @@ Mountain Tracks: Nuxt 3 + Vue 3 (Composition API, <script setup>), JavaScript.
 - Компоненты в components/, страницы в pages/
 - Leaflet работает только на клиенте: оборачивать в <ClientOnly>
 - Стили scoped, интерфейс адаптивный
-- Коммиты маленькие, по одной задаче
+- Не делать комиты
 - Плагин leaflet.heat подключать только на клиенте, динамическим import внутри onMounted, после leaflet. Новые зависимости больше не добавлять
 - Не нужно чистить папку data
 
