@@ -2,6 +2,7 @@
 // приходят одинаково — метаданные списком плюс готовые точки для карты.
 // Точки отдаёт сервер (/points) и он же их прореживает, поэтому GPX в браузер
 // не скачивается и не разбирается: карта сразу получает сегменты.
+import { isTrackDateSource } from '#shared/utils/trackDate'
 
 // Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
@@ -40,14 +41,18 @@ function numberOrNull(value) {
 }
 
 // Метаданные сервера → трек для карты. Длину, набор высоты, время в движении и
-// калории считает сервер при загрузке (см. server/utils/trackMetrics.js).
-// У треков прошлой версии длина лежит в lengthKm, а метрик калорий нет —
-// оценку тогда считает карточка по сохранённым длине и набору высоты
+// калории считает сервер при загрузке (см. server/utils/trackMetrics.js), дату похода
+// он же и определяет (см. shared/utils/trackDate.js).
+// У треков прошлой версии длина лежит в lengthKm, а метрик калорий нет — оценку тогда
+// считает карточка по сохранённым длине и набору высоты. Даты похода там тоже нет:
+// карточка покажет дату записи (createdAt)
 export function trackFromMeta(meta) {
   return {
     id: meta.id,
     name: meta.name,
     createdAt: meta.createdAt,
+    startedAt: typeof meta.startedAt === 'string' ? meta.startedAt : null,
+    dateSource: isTrackDateSource(meta.dateSource) ? meta.dateSource : null,
     distanceKm: numberOrNull(meta.distanceKm ?? meta.lengthKm) ?? 0,
     ascentM: numberOrNull(meta.ascentM) ?? 0,
     movingTimeMin: numberOrNull(meta.movingTimeMin),

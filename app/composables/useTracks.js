@@ -122,8 +122,10 @@ export function useTracks() {
         try {
           const { track } = await $fetch('/api/tracks', {
             method: 'POST',
-            // Метрики (длина, набор высоты, время, калории) сервер считает сам по GPX
-            body: { name: payload.name, gpx: payload.gpx }
+            // Метрики (длина, набор высоты, время, калории) сервер считает сам по GPX,
+            // дату похода тоже определяет он; startedAt приходит, только если дату
+            // поправили в форме (тогда источник даты — "manual")
+            body: { name: payload.name, gpx: payload.gpx, startedAt: payload.startedAt }
           })
 
           // Длину и набор высоты берём из ответа сервера, а не из браузера:

@@ -1,12 +1,26 @@
 <script setup>
-// Черновики только что выбранных файлов: показываем предложенное название, его можно
-// поправить до сохранения. На сервер уйдёт ровно то, что осталось в поле ввода.
+import {
+  DATE_SOURCE_GPX,
+  DATE_SOURCE_METADATA,
+  DATE_SOURCE_UPLOAD,
+  MIN_DATE_INPUT,
+  maxDateInput
+} from '#shared/utils/trackDate'
+
+// Черновики только что выбранных файлов: показываем предложенное название и дату
+// похода, их можно поправить до сохранения. На сервер уйдёт ровно то, что осталось
+// в полях ввода
 defineProps({
   drafts: { type: Array, required: true },
   isSaving: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['rename', 'save', 'cancel'])
+const emit = defineEmits(['rename', 'date', 'save', 'cancel'])
+
+// Границы календаря те же, что и при проверке на сервере: не раньше 2000 года
+// и не позже завтрашнего дня
+const minDate = MIN_DATE_INPUT
+const maxDate = maxDateInput()
 
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 1,
@@ -22,11 +36,24 @@ const SOURCE_TITLES = {
   filename: 'Из имени файла'
 }
 
+// Подсказка под полем даты: откуда она взялась и стоит ли её поправить
+const DATE_SOURCE_TITLES = {
+  [DATE_SOURCE_GPX]: 'Из GPX — время первой точки',
+  [DATE_SOURCE_METADATA]: 'Из метаданных GPX',
+  [DATE_SOURCE_UPLOAD]: 'Дата загрузки — поправьте, если поход был раньше'
+}
+
 function hintOf(draft) {
   if (draft.isSuggesting) return 'Подбираем название по карте…'
   if (draft.edited) return 'Ваше название'
 
   return `${SOURCE_TITLES[draft.source] ?? SOURCE_TITLES.filename} (${draft.fileName})`
+}
+
+function dateHintOf(draft) {
+  if (draft.dateEdited) return 'Ваша дата'
+
+  return DATE_SOURCE_TITLES[draft.dateSource] ?? DATE_SOURCE_TITLES[DATE_SOURCE_UPLOAD]
 }
 
 function formatDistance(distanceKm) {
@@ -56,6 +83,20 @@ function formatAscent(ascentM) {
             :disabled="isSaving"
             @input="emit('rename', draft.key, $event.target.value)"
           >
+          <div class="drafts__row">
+            <label class="drafts__label" :for="`draft-date-${draft.key}`">Дата похода</label>
+            <input
+              :id="`draft-date-${draft.key}`"
+              class="drafts__input drafts__input--date"
+              type="date"
+              :min="minDate"
+              :max="maxDate"
+              :value="draft.date"
+              :disabled="isSaving"
+              @input="emit('date', draft.key, $event.target.value)"
+            >
+            <span class="drafts__date-hint">{{ dateHintOf(draft) }}</span>
+          </div>
           <p class="drafts__hint">
             {{ formatDistance(draft.distanceKm) }} · {{ formatAscent(draft.ascentM) }} ·
             {{ hintOf(draft) }}
@@ -149,6 +190,24 @@ function formatAscent(ascentM) {
 .drafts__input:disabled {
   background: #f1f5f9;
   cursor: progress;
+}
+
+/* Поле даты похода: календарь в строку с подписью-источником */
+.drafts__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.drafts__input--date {
+  width: auto;
+  min-width: 150px;
+}
+
+.drafts__date-hint {
+  color: #64748b;
+  font-size: 13px;
 }
 
 .drafts__hint {

@@ -1,5 +1,6 @@
 import { defineEventHandler, getHeader, readBody, setResponseStatus } from 'h3'
 import { profileWeightKg } from '#shared/utils/profile'
+import { DATE_SOURCE_MANUAL, discoverStartDate, trackDateIso } from '#shared/utils/trackDate'
 import { fail } from '../../utils/apiResponse'
 import { getSessionUser } from '../../utils/session'
 import { computeTrackMetrics } from '../../utils/trackMetrics'
@@ -10,6 +11,24 @@ import { MAX_GPX_BYTES, save } from '../../utils/trackStorage'
 const MAX_REQUEST_BYTES = MAX_GPX_BYTES + 64 * 1024
 const MAX_GPX_MB = MAX_GPX_BYTES / (1024 * 1024)
 const TOO_BIG_MESSAGE = `Файл трека больше ${MAX_GPX_MB} МБ`
+const BAD_DATE_MESSAGE = 'Некорректная дата похода: не раньше 2000 года и не позже завтрашнего дня'
+
+// Дата похода: сначала та, что нашлась в GPX (время первой точки, затем <metadata>),
+// иначе дата загрузки. Если в форме дату поправили, приходит startedAt — она главнее,
+// а источник становится "manual"
+function resolveDate(gpx, value) {
+  const discovered = discoverStartDate(gpx)
+
+  if (value === undefined || value === null || value === '') return discovered
+
+  const startedAt = trackDateIso(value)
+  if (!startedAt) return null
+
+  // Дату не меняли — источник остаётся тем, откуда она взялась
+  if (startedAt === discovered.startedAt) return discovered
+
+  return { startedAt, dateSource: DATE_SOURCE_MANUAL }
+}
 
 export default defineEventHandler(async (event) => {
   const user = await getSessionUser(event)
@@ -29,10 +48,13 @@ export default defineEventHandler(async (event) => {
   if (size > MAX_GPX_BYTES) return fail(event, 413, TOO_BIG_MESSAGE)
   if (!/<gpx[\s>]/i.test(gpx)) return fail(event, 400, 'Файл не похож на GPX')
 
+  const date = resolveDate(gpx, body?.startedAt)
+  if (!date) return fail(event, 400, BAD_DATE_MESSAGE)
+
   // Дистанцию, набор высоты, время в движении и калории считает сервер по GPX:
-  // длины, присланной клиентом, не доверяем
+  // длин, присланных клиентом, не доверяем
   const metrics = computeTrackMetrics(gpx, profileWeightKg(user.weightKg))
-  const track = await save(user.id, { name: body?.name, gpx, metrics })
+  const track = await save(user.id, { name: body?.name, gpx, metrics, date })
 
   setResponseStatus(event, 201)
 

@@ -1,5 +1,14 @@
 <script setup>
 import { estimateCalories, naismithMinutes, roundKcal } from '#shared/utils/trackCalories'
+import {
+  dateInputValue,
+  discoverStartDate,
+  formatTrackDate,
+  groupTracksByYear,
+  isoFromDateInput,
+  sortTracksByDate,
+  trackDateIso
+} from '#shared/utils/trackDate'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
@@ -173,10 +182,22 @@ function formatMovingTime(track) {
 }
 
 // Список под картой показывает то, что сейчас на карте: свои треки или треки
-// выбранного пользователя
+// выбранного пользователя. Новые — первыми: по дате похода, а у треков прошлой
+// версии — по дате записи (см. shared/utils/trackDate.js)
 const displayedTracks = computed(() =>
-  isOtherUserActive.value ? activeTracks.value : tracks.value
+  sortTracksByDate(isOtherUserActive.value ? activeTracks.value : tracks.value)
 )
+
+// Группы по годам: список уже отсортирован по дате, поэтому треки одного года идут
+// подряд, а треки без даты оказываются в группе с year: null в конце
+const displayedTrackGroups = computed(() => groupTracksByYear(displayedTracks.value))
+
+// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
+const showTrackYears = computed(() => displayedTrackGroups.value.length > 1)
+
+function trackGroupTitle(group) {
+  return group.year === null ? 'Без даты' : String(group.year)
+}
 
 // Заголовок списка: у чужих треков сразу видно, чьи они
 const displayedTracksTitle = computed(() => {
@@ -745,6 +766,10 @@ async function readDraft(file) {
   // Название подбираем по всем точкам, а не по прореженным: вершина может попасть
   // между ними
   const { start, highest } = findKeyPoints(segments)
+  // Дату похода ищем теми же правилами, что и сервер: в форме сразу стоит та дата,
+  // которая попадёт в метаданные, и её можно поправить
+  const { startedAt, dateSource } = discoverStartDate(gpx)
+  const date = dateInputValue(startedAt)
 
   return {
     key: (draftSeq += 1),
@@ -761,6 +786,12 @@ async function readDraft(file) {
     edited: false,
     // Откуда взялось название: 'peak' | 'area' | 'gpx' | 'filename'
     source: '',
+    // Дата похода: значение для <input type="date">, исходное значение (чтобы понять,
+    // что её изменили) и источник — 'gpx' | 'metadata' | 'upload'
+    date,
+    dateInitial: date,
+    dateSource,
+    dateEdited: false,
     isSuggesting: false
   }
 }
@@ -855,11 +886,43 @@ function onDraftRename(key, value) {
   draft.edited = true
 }
 
+// Правка даты похода: своё значение важнее найденного в GPX. Вернули исходную
+// дату — значит ничего не меняли, и источник останется прежним
+function onDraftDate(key, value) {
+  const draft = drafts.value.find((item) => item.key === key)
+  if (!draft) return
+
+  draft.date = value
+  draft.dateEdited = value !== draft.dateInitial
+}
+
+// Выбранная в календаре дата в виде ISO; null — поле пустое или дата вне границ
+// (раньше 2000 года, позже завтрашнего дня)
+function draftStartedAt(draft) {
+  const iso = isoFromDateInput(draft.date)
+
+  return iso && trackDateIso(iso) ? iso : null
+}
+
 // Сохраняем на сервер ровно то, что осталось в полях ввода
 async function onDraftsSave() {
+  // Непоправленную дату не отправляем — её определит сервер по GPX. Изменённую
+  // отправляем как startedAt: сервер запишет её и поставит источник "manual"
+  const changed = drafts.value.filter((draft) => draft.dateEdited)
+  const badDate = changed.find((draft) => !draftStartedAt(draft))
+
+  if (badDate) {
+    const title = badDate.name.trim() || badDate.fileName
+
+    errorMessage.value = `Проверьте дату похода у трека «${title}»: не раньше 2000 года и не позже завтрашнего дня`
+
+    return
+  }
+
   const payloads = drafts.value.map((draft) => ({
     name: draft.name.trim() || baseNameOf(draft.fileName) || 'Новый трек',
     gpx: draft.gpx,
+    startedAt: draft.dateEdited ? draftStartedAt(draft) : null,
     distanceKm: draft.distanceKm,
     ascentM: draft.ascentM,
     segments: draft.segments
@@ -1072,6 +1135,7 @@ onBeforeUnmount(() => {
       :drafts="drafts"
       :is-saving="isUploading"
       @rename="onDraftRename"
+      @date="onDraftDate"
       @save="onDraftsSave"
       @cancel="onDraftsCancel"
     />
@@ -1107,6 +1171,11 @@ onBeforeUnmount(() => {
     <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
     <template v-if="selectedTrack && !isOtherUserActive">
       <dl class="track-map__stats">
+        <!-- Дату похода не показываем, только если её нет совсем (старый трек без createdAt) -->
+        <div v-if="formatTrackDate(selectedTrack)" class="track-map__stat">
+          <dt>Дата похода</dt>
+          <dd>{{ formatTrackDate(selectedTrack) }}</dd>
+        </div>
         <div class="track-map__stat">
           <dt>Длина трека</dt>
           <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
@@ -1139,35 +1208,51 @@ onBeforeUnmount(() => {
       :aria-label="displayedTracksTitle"
     >
       <h2 class="track-map__tracks-title">{{ displayedTracksTitle }}</h2>
-      <ul class="track-map__list">
-        <li
-          v-for="track in displayedTracks"
-          :key="track.id"
-          class="track-map__item"
-          :class="{ 'track-map__item--active': isTrackActive(track) }"
+      <!-- Группы по годам: новые треки сверху, треки без даты — отдельной группой в конце -->
+      <div class="track-map__groups">
+        <section
+          v-for="group in displayedTrackGroups"
+          :key="group.key"
+          class="track-map__group"
         >
-          <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
-            <span class="track-map__item-name">{{ track.name }}</span>
-            <span class="track-map__item-meta">
-              {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-              <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
-                · {{ formatKcal(track) }}
-              </span>
-            </span>
-          </button>
-          <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-          <button
-            v-if="!isOtherUserActive"
-            type="button"
-            class="track-map__item-remove"
-            :aria-label="`Удалить трек ${track.name}`"
-            :disabled="removingId === track.id"
-            @click="onRemoveTrack(track.id)"
-          >
-            ×
-          </button>
-        </li>
-      </ul>
+          <h3 v-if="showTrackYears" class="track-map__group-title">
+            {{ trackGroupTitle(group) }}
+          </h3>
+          <ul class="track-map__list">
+            <li
+              v-for="track in group.tracks"
+              :key="track.id"
+              class="track-map__item"
+              :class="{ 'track-map__item--active': isTrackActive(track) }"
+            >
+              <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
+                <span class="track-map__item-name">{{ track.name }}</span>
+                <span class="track-map__item-meta">
+                  <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
+                  <template v-if="formatTrackDate(track)">
+                    <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
+                  </template>
+                  {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+                  <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
+                    · {{ formatKcal(track) }}
+                  </span>
+                </span>
+              </button>
+              <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
+              <button
+                v-if="!isOtherUserActive"
+                type="button"
+                class="track-map__item-remove"
+                :aria-label="`Удалить трек ${track.name}`"
+                :disabled="removingId === track.id"
+                @click="onRemoveTrack(track.id)"
+              >
+                ×
+              </button>
+            </li>
+          </ul>
+        </section>
+      </div>
     </section>
 
     <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
@@ -1431,6 +1516,35 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
 }
 
+/* Группы по годам: прокручивается весь список целиком, а не каждая группа отдельно */
+.track-map__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(35vh, 200px);
+  overflow-y: auto;
+}
+
+.track-map__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Год — как заголовок раздела, но мельче: липнет к верху прокручиваемого списка */
+.track-map__group-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 2px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .track-map__list {
   display: flex;
   flex-direction: column;
@@ -1438,8 +1552,6 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: min(35vh, 200px);
-  overflow-y: auto;
 }
 
 .track-map__item {
@@ -1487,6 +1599,11 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+/* Дата похода в карточке: чуть темнее метрик, чтобы строку было проще читать */
+.track-map__item-date {
+  color: #475569;
+}
+
 .track-map__item-remove {
   flex: 0 0 auto;
   width: 34px;
@@ -1529,7 +1646,7 @@ onBeforeUnmount(() => {
     font-size: 15px;
   }
 
-  .track-map__list {
+  .track-map__groups {
     max-height: 30vh;
   }
 

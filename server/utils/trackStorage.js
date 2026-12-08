@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { createError } from 'h3'
+import {
+  DATE_SOURCE_UPLOAD,
+  isTrackDateSource,
+  sortTracksByDate,
+  trackDateIso
+} from '#shared/utils/trackDate'
 
 // Треки лежат в файлах: data/tracks/<userId>/index.json + <trackId>.gpx
 // Каталог можно переопределить переменной окружения TRACKS_DIR (удобно для тестов)
@@ -54,7 +60,8 @@ function trackFile(userId, trackId) {
 }
 
 // Метаданные трека: длина лежит в distanceKm, у треков прошлой версии — в lengthKm.
-// Метрики калорий необязательны: у старых треков их нет, карточка считает оценку сама
+// Метрики калорий необязательны: у старых треков их нет, карточка считает оценку сама.
+// Даты похода у старых треков тоже нет — там остаётся только createdAt
 function normalizeTrackMeta(value) {
   const distanceKm = finiteOrNull(value.distanceKm ?? value.lengthKm)
 
@@ -62,6 +69,10 @@ function normalizeTrackMeta(value) {
     id: value.id,
     name: value.name,
     createdAt: value.createdAt,
+    // Дата похода: ISO-строка в UTC, источник — gpx, metadata, upload или manual
+    startedAt: trackDateIso(value.startedAt),
+    dateSource: isTrackDateSource(value.dateSource) ? value.dateSource : null,
+    uploadedAt: trackDateIso(value.uploadedAt),
     distanceKm: distanceKm ?? 0,
     ascentM: finiteOrNull(value.ascentM) ?? 0,
     // Время в движении: null, если оно не посчитано (треки до появления метрик)
@@ -158,11 +169,12 @@ export async function countTracks(userId) {
   return tracks.length
 }
 
-// Список метаданных пользователя, новые треки — первыми
+// Список метаданных пользователя, новые треки — первыми: по дате похода, а у треков
+// без неё — по дате записи (см. shared/utils/trackDate.js)
 export async function list(userId) {
   const tracks = await readIndex(userDir(userId))
 
-  return tracks.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return sortTracksByDate(tracks)
 }
 
 // Метаданные + исходный GPX; null, если трека нет (или файл потерялся)
@@ -183,9 +195,10 @@ export async function get(userId, trackId) {
   }
 }
 
-// Сохраняем исходный GPX и метаданные; id и createdAt генерирует сервер.
-// metrics приходят из computeTrackMetrics: клиент их не присылает
-export async function save(userId, { name, gpx, metrics } = {}) {
+// Сохраняем исходный GPX и метаданные; id и даты генерирует сервер.
+// metrics приходят из computeTrackMetrics, date — { startedAt, dateSource } из
+// discoverStartDate: клиент их не считает
+export async function save(userId, { name, gpx, metrics, date } = {}) {
   const dir = userDir(userId)
 
   if (typeof gpx !== 'string' || !gpx.length) {
@@ -200,10 +213,21 @@ export async function save(userId, { name, gpx, metrics } = {}) {
   }
 
   const id = randomUUID()
+  const uploadedAt = new Date().toISOString()
+  // Дата похода: найденная в GPX или выбранная в форме. Если даты не нашлось нигде,
+  // это момент загрузки — ровно тот же, что и в uploadedAt
+  const startedAt =
+    date?.dateSource === DATE_SOURCE_UPLOAD
+      ? uploadedAt
+      : (trackDateIso(date?.startedAt) ?? uploadedAt)
   const meta = {
     id,
     name: normalizeName(name),
-    createdAt: new Date().toISOString(),
+    createdAt: uploadedAt,
+    // Дата похода и её источник; без даты в GPX это дата загрузки
+    startedAt,
+    dateSource: isTrackDateSource(date?.dateSource) ? date.dateSource : DATE_SOURCE_UPLOAD,
+    uploadedAt,
     distanceKm: normalizeDistance(metrics?.distanceKm),
     ascentM: normalizeWhole(metrics?.ascentM),
     movingTimeMin: normalizeWhole(metrics?.movingTimeMin),
