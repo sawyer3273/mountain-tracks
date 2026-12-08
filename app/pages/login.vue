@@ -1,45 +1,46 @@
 <script setup>
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_RULE,
+  isPasswordComplete,
+  normalizeEmail,
+  validateEmail,
+  validatePassword,
+  validatePasswordRepeat
+} from '~/utils/authRules'
+
 useSeoMeta({ title: 'Вход — Mountain Tracks' })
 
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
-// Те же ограничения, что проверяет сервер при регистрации
-const PASSWORD_MIN_LENGTH = 8
-const PASSWORD_MAX_LENGTH = 200
-
 // Регистрация открыта всегда, но большинство приходит уже со своим аккаунтом
 const mode = ref('login')
 const username = ref('')
+const email = ref('')
 const password = ref('')
 const passwordRepeat = ref('')
 const errorMessage = ref('')
 const isSubmitting = ref(false)
 
 // Подсказка о правилах: видна, пока пользователь заполняет форму регистрации
-const passwordRule = `От ${PASSWORD_MIN_LENGTH} до ${PASSWORD_MAX_LENGTH} символов`
+const passwordRule = PASSWORD_RULE
 
 // Длину проверяем сразу при вводе: не дожидаясь ответа сервера
-const passwordError = computed(() => {
-  if (mode.value !== 'register' || !password.value) return ''
-
-  if (password.value.length < PASSWORD_MIN_LENGTH) {
-    return `Пароль должен быть не короче ${PASSWORD_MIN_LENGTH} символов`
-  }
-
-  if (password.value.length > PASSWORD_MAX_LENGTH) {
-    return `Пароль должен быть не длиннее ${PASSWORD_MAX_LENGTH} символов`
-  }
-
-  return ''
-})
+const passwordError = computed(() =>
+  mode.value === 'register' ? validatePassword(password.value) : ''
+)
 
 // Повтор пароля при регистрации: иначе опечатка сразу закрывает доступ к аккаунту
-const passwordRepeatError = computed(() => {
-  if (mode.value !== 'register' || !passwordRepeat.value) return ''
+const passwordRepeatError = computed(() =>
+  mode.value === 'register' ? validatePasswordRepeat(password.value, passwordRepeat.value) : ''
+)
 
-  return password.value === passwordRepeat.value ? '' : 'Пароли не совпадают'
-})
+// Email при регистрации необязателен, но если его ввели — формат должен быть верным
+const emailError = computed(() =>
+  mode.value === 'register' && email.value.trim() ? validateEmail(email.value) : ''
+)
 
 // Отправляем только когда пароль проходит проверку и оба ввода совпали
 const canSubmit = computed(() => {
@@ -47,9 +48,7 @@ const canSubmit = computed(() => {
   if (mode.value !== 'register') return true
 
   return (
-    password.value.length >= PASSWORD_MIN_LENGTH &&
-    password.value.length <= PASSWORD_MAX_LENGTH &&
-    password.value === passwordRepeat.value
+    isPasswordComplete(password.value) && password.value === passwordRepeat.value && !emailError.value
   )
 })
 
@@ -74,9 +73,17 @@ async function submit() {
   isSubmitting.value = true
 
   try {
-    await $fetch(`/api/auth/${mode.value === 'register' ? 'register' : 'login'}`, {
+    const isRegister = mode.value === 'register'
+
+    await $fetch(`/api/auth/${isRegister ? 'register' : 'login'}`, {
       method: 'POST',
-      body: { username: username.value, password: password.value }
+      body: isRegister
+        ? {
+            username: username.value,
+            email: normalizeEmail(email.value),
+            password: password.value
+          }
+        : { username: username.value, password: password.value }
     })
 
     await refresh()
@@ -136,6 +143,28 @@ async function submit() {
           />
         </label>
 
+        <!-- Email при регистрации необязателен: без него не работает восстановление пароля -->
+        <label v-if="mode === 'register'" class="login__field">
+          <span class="login__label">Email (необязательно)</span>
+          <input
+            v-model="email"
+            class="login__input"
+            :class="{ 'login__input--invalid': emailError }"
+            type="email"
+            name="email"
+            autocomplete="email"
+            inputmode="email"
+            maxlength="254"
+            spellcheck="false"
+            :aria-invalid="Boolean(emailError)"
+            :aria-describedby="emailError ? 'email-error' : null"
+            :disabled="isSubmitting"
+          />
+          <span v-if="emailError" id="email-error" class="login__field-error" role="alert">
+            {{ emailError }}
+          </span>
+        </label>
+
         <label class="login__field">
           <span class="login__label">Пароль</span>
           <input
@@ -193,6 +222,11 @@ async function submit() {
           {{ isSubmitting ? 'Проверяем…' : mode === 'register' ? 'Создать аккаунт' : 'Войти' }}
         </button>
       </form>
+
+      <!-- Восстановление по email нужно только тем, кто забыл пароль от существующего аккаунта -->
+      <NuxtLink v-if="mode === 'login'" class="login__link" to="/forgot-password">
+        Забыли пароль?
+      </NuxtLink>
 
       <p class="login__hint">Пароль хранится только как scrypt-хеш с солью.</p>
 

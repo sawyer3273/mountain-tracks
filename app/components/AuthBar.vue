@@ -26,6 +26,7 @@ async function logout() {
   <div class="auth-bar">
     <template v-if="user">
       <span class="auth-bar__user">Вы вошли как <strong>{{ user.username }}</strong></span>
+      <NuxtLink class="auth-bar__link" to="/profile">Профиль</NuxtLink>
       <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">
         {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
       </button>

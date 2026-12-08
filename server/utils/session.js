@@ -24,10 +24,15 @@ function sign(payload) {
   return createHmac('sha256', getSecret()).update(payload).digest('base64url')
 }
 
-// Значение cookie: base64url(JSON) + '.' + HMAC-SHA256 от этого JSON
-export function createSessionToken(userId) {
+// Значение cookie: base64url(JSON) + '.' + HMAC-SHA256 от этого JSON.
+// ver — версия сессий пользователя: после смены пароля она растёт и старые cookie гаснут
+export function createSessionToken(userId, version = 0) {
   const payload = Buffer.from(
-    JSON.stringify({ uid: userId, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS }),
+    JSON.stringify({
+      uid: userId,
+      ver: version,
+      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS
+    }),
     'utf8'
   ).toString('base64url')
 
@@ -53,14 +58,20 @@ export function readSessionToken(token) {
     if (typeof data?.uid !== 'string' || !Number.isFinite(data?.exp)) return null
     if (data.exp * 1000 <= Date.now()) return null
 
-    return data
+    // Cookie, выданные до появления версий сессий, считаем версией 0
+    return { uid: data.uid, ver: Number.isInteger(data.ver) ? data.ver : 0 }
   } catch {
     return null
   }
 }
 
-export function setSessionCookie(event, userId) {
-  setCookie(event, SESSION_COOKIE, createSessionToken(userId), {
+// Версия сессий пользователя: у старых записей в файле её ещё нет — это 0
+function sessionVersionOf(user) {
+  return Number.isInteger(user?.sessionVersion) ? user.sessionVersion : 0
+}
+
+export function setSessionCookie(event, user) {
+  setCookie(event, SESSION_COOKIE, createSessionToken(user.id, sessionVersionOf(user)), {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',
@@ -76,11 +87,16 @@ export function clearSessionCookie(event) {
 }
 
 // Пользователь из сессии; заодно проверяем, что он ещё есть в файле пользователей
+// и что версия сессий не изменилась (например, после сброса пароля)
 export async function getSessionUser(event) {
   const session = readSessionToken(getCookie(event, SESSION_COOKIE))
   if (!session) return null
 
-  return await findUserById(session.uid)
+  const user = await findUserById(session.uid)
+
+  if (!user || sessionVersionOf(user) !== session.ver) return null
+
+  return user
 }
 
 // Наружу отдаём только безопасные поля — соль и хеш не должны утекать в JSON
@@ -88,4 +104,12 @@ export function toPublicUser(user) {
   if (!user) return null
 
   return { id: user.id, username: user.username, createdAt: user.createdAt }
+}
+
+// Свои данные: email показываем только владельцу аккаунта, в списках пользователей его нет
+export function toOwnUser(user) {
+  const publicUser = toPublicUser(user)
+  if (!publicUser) return null
+
+  return { ...publicUser, email: user.email ?? null }
 }

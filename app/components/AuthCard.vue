@@ -1,0 +1,184 @@
+<script setup>
+// Общая карточка страниц авторизации: заголовок, подзаголовок, слот с формой
+// и ссылка назад на карту. Классы полей описаны здесь, чтобы стили не дублировались
+// в каждой странице — внутри карточки они достаются через :deep()
+defineProps({
+  title: { type: String, required: true },
+  subtitle: { type: String, default: '' }
+})
+</script>
+
+<template>
+  <main class="auth">
+    <section class="auth__card">
+      <h1 class="auth__title">{{ title }}</h1>
+      <p v-if="subtitle" class="auth__subtitle">{{ subtitle }}</p>
+
+      <slot />
+
+      <NuxtLink class="auth__back" to="/">← К карте</NuxtLink>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+:global(body) {
+  margin: 0;
+}
+
+.auth {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: #f7fafc;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1a202c;
+}
+
+.auth__card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 380px;
+  padding: 24px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(26, 32, 44, 0.12);
+}
+
+.auth__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.auth__subtitle {
+  margin: 6px 0 18px;
+  font-size: 14px;
+  color: #4a5568;
+}
+
+.auth__back {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #2b6cb0;
+  text-decoration: none;
+}
+
+.auth__back:hover {
+  text-decoration: underline;
+}
+
+/* Классы формы: разметку пишут страницы, стили держим в одном месте */
+.auth__card :deep(.auth-form) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth__card :deep(.auth-form__field) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auth__card :deep(.auth-form__label) {
+  font-size: 13px;
+  color: #4a5568;
+}
+
+.auth__card :deep(.auth-form__input) {
+  padding: 9px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 15px;
+  color: #1a202c;
+  background: #fff;
+}
+
+.auth__card :deep(.auth-form__input:focus-visible) {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 1px;
+}
+
+.auth__card :deep(.auth-form__input:disabled) {
+  background: #f7fafc;
+  color: #a0aec0;
+}
+
+/* Поле с ошибкой подсвечиваем, но текст ошибки всё равно пишем словами */
+.auth__card :deep(.auth-form__input--invalid) {
+  border-color: #e53e3e;
+}
+
+.auth__card :deep(.auth-form__input--invalid:focus-visible) {
+  outline-color: #e53e3e;
+}
+
+.auth__card :deep(.auth-form__rule) {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #718096;
+}
+
+.auth__card :deep(.auth-form__error) {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c53030;
+}
+
+.auth__card :deep(.auth-form__message) {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f0fff4;
+  color: #276749;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.auth__card :deep(.auth-form__submit) {
+  padding: 10px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #2b6cb0;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.auth__card :deep(.auth-form__submit:hover:not(:disabled)) {
+  background: #2c5282;
+}
+
+.auth__card :deep(.auth-form__submit:disabled) {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.auth__card :deep(.auth-form__hint) {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #718096;
+}
+
+.auth__card :deep(.auth-form__link) {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #2b6cb0;
+  text-decoration: none;
+}
+
+.auth__card :deep(.auth-form__link:hover) {
+  text-decoration: underline;
+}
+</style>

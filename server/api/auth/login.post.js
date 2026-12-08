@@ -1,7 +1,7 @@
 import { defineEventHandler, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
 import { verifyPassword } from '../../utils/passwords'
-import { setSessionCookie, toPublicUser } from '../../utils/session'
+import { setSessionCookie, toOwnUser } from '../../utils/session'
 import { findUserByUsername } from '../../utils/usersStore'
 
 // Задержка на неудачный вход: перебор пароля становится заметно дороже
@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
     return fail(event, 401, 'Неверный логин или пароль')
   }
 
-  setSessionCookie(event, user.id)
+  setSessionCookie(event, user)
 
-  return { ok: true, user: toPublicUser(user) }
+  return { ok: true, user: toOwnUser(user) }
 })
