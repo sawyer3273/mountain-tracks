@@ -1,10 +1,9 @@
-import { parseGpx } from '~/utils/gpx'
-import { decimateSegments, DEFAULT_TRACK_POINT_STEP } from '~/utils/trackPoints'
-
 // Общая загрузка треков на клиенте: свои треки и треки других пользователей
-// приходят одинаково — метаданные списком плюс исходный GPX на каждый трек.
+// приходят одинаково — метаданные списком плюс готовые точки для карты.
+// Точки отдаёт сервер (/points) и он же их прореживает, поэтому GPX в браузер
+// не скачивается и не разбирается: карта сразу получает сегменты.
 
-// Сколько GPX-файлов тянем одновременно: треки бывают по несколько мегабайт
+// Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
 
 export function isUnauthorized(error) {
@@ -18,37 +17,46 @@ export function toMessage(error, fallback) {
   return typeof message === 'string' && message ? message : fallback
 }
 
-// Метаданные с сервера + разобранный GPX: карте и тепловому слою нужны именно сегменты.
-// pointStep прореживает сегменты для отрисовки — длина и набор высоты считаются
-// по всем точкам трека, поэтому цифры в списке не меняются
-export async function hydrateTrack(meta, gpxUrl, pointStep = DEFAULT_TRACK_POINT_STEP) {
-  try {
-    const gpx = await $fetch(gpxUrl, { responseType: 'text' })
-    const { segments, distanceKm, ascentM } = parseGpx(gpx)
+// Ответ сервера проверяем ещё раз: из-за одной битой точки карта падать не должна
+function normalizeSegments(value) {
+  if (!Array.isArray(value)) return []
 
-    return {
-      id: meta.id,
-      name: meta.name,
-      createdAt: meta.createdAt,
-      distanceKm,
-      ascentM,
-      segments: decimateSegments(segments, pointStep)
-    }
-  } catch {
-    // Файл мог не сохраниться или не разобраться: трек остаётся в списке, но без линии
-    return {
-      id: meta.id,
-      name: meta.name,
-      createdAt: meta.createdAt,
-      distanceKm: Number(meta.lengthKm) || 0,
-      ascentM: Number(meta.ascentM) || 0,
-      segments: []
-    }
-  }
+  return value
+    .map((segment) =>
+      Array.isArray(segment)
+        ? segment.filter(
+            (point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])
+          )
+        : []
+    )
+    .filter((segment) => segment.length > 1)
 }
 
-// Список метаданных + GPX небольшими пачками, чтобы не забивать разом сеть и память
-export async function fetchTracks(listUrl, gpxUrlFor, pointStep = DEFAULT_TRACK_POINT_STEP) {
+// Метаданные с сервера + точки для карты. Длина и набор высоты берутся из метаданных:
+// их посчитал при загрузке трека parseGpx по всем точкам, прореживание их не касается
+export async function hydrateTrack(meta, pointsUrl) {
+  const track = {
+    id: meta.id,
+    name: meta.name,
+    createdAt: meta.createdAt,
+    distanceKm: Number(meta.lengthKm) || 0,
+    ascentM: Number(meta.ascentM) || 0,
+    segments: []
+  }
+
+  try {
+    const { segments } = await $fetch(pointsUrl)
+
+    track.segments = normalizeSegments(segments)
+  } catch {
+    // Файл мог не сохраниться или не разобраться: трек остаётся в списке, но без линии
+  }
+
+  return track
+}
+
+// Список метаданных + точки треков небольшими пачками, чтобы не забивать разом сеть и память
+export async function fetchTracks(listUrl, pointsUrlFor) {
   const { tracks: metas } = await $fetch(listUrl)
   const list = Array.isArray(metas) ? metas : []
   const hydrated = new Array(list.length)
@@ -57,7 +65,7 @@ export async function fetchTracks(listUrl, gpxUrlFor, pointStep = DEFAULT_TRACK_
   async function worker() {
     while (cursor < list.length) {
       const index = cursor++
-      hydrated[index] = await hydrateTrack(list[index], gpxUrlFor(list[index]), pointStep)
+      hydrated[index] = await hydrateTrack(list[index], pointsUrlFor(list[index]))
     }
   }
 
@@ -65,3 +73,4 @@ export async function fetchTracks(listUrl, gpxUrlFor, pointStep = DEFAULT_TRACK_
 
   return hydrated
 }
+
