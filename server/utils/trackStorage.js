@@ -344,6 +344,27 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
   return meta
 }
 
+// Переименование своего трека: меняется только запись в индексе, GPX и все метрики
+// остаются прежними. null — если такого трека у пользователя нет
+export async function updateName(userId, trackId, name) {
+  if (typeof trackId !== 'string' || !ID_RE.test(trackId)) throw invalidId('трека')
+
+  const dir = userDir(userId)
+  const nextName = normalizeName(name)
+
+  return withUserLock(dir, async () => {
+    const tracks = await readIndex(dir)
+    const track = tracks.find((item) => item.id === trackId)
+
+    if (!track) return null
+
+    track.name = nextName
+    await writeIndex(dir, tracks)
+
+    return toPublicMeta(track)
+  })
+}
+
 // Удаляем трек: false, если такого трека у пользователя нет
 export async function remove(userId, trackId) {
   const file = trackFile(userId, trackId)

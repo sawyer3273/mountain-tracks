@@ -3,6 +3,7 @@ import {
   deleteTrack,
   fetchTracks,
   isUnauthorized,
+  renameTrack as renameTrackRequest,
   toMessage,
   trackFromMeta
 } from '~/utils/trackApi'
@@ -178,6 +179,27 @@ export function useTracks() {
     return true
   }
 
+  // Новое название трека: сервер сохранил его первым, поэтому в списке меняем только имя —
+  // точки, метрики и выбранный трек остаются на месте
+  async function renameTrack(id, name) {
+    errorMessage.value = ''
+
+    let meta
+    try {
+      meta = await renameTrackRequest(id, name)
+    } catch (error) {
+      errorMessage.value = toMessage(error, 'Не удалось переименовать трек')
+
+      return false
+    }
+
+    tracks.value = tracks.value.map((track) =>
+      track.id === id ? { ...track, name: meta?.name ?? name } : track
+    )
+
+    return true
+  }
+
   function selectTrack(id) {
     selectedId.value = tracks.value.some((track) => track.id === id) ? id : null
   }
@@ -281,6 +303,7 @@ export function useTracks() {
     loadTracks,
     uploadTracks,
     removeTrack,
+    renameTrack,
     selectTrack,
     migrateLegacyTracks
   }

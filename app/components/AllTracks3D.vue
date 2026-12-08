@@ -16,6 +16,7 @@ import {
   fetchTrackOverview,
   fetchTrackSegments,
   isUnauthorized,
+  renameTrack,
   toMessage
 } from '~/utils/trackApi'
 import {
@@ -88,7 +89,7 @@ const LINE_WIDTH_ACTIVE = 7.5
 const LINE_OPACITY = 0.95
 const CASING_OPACITY = 0.9
 // Подписи названий в 3D — только на близком масштабе, иначе они наезжают друг на друга
-const LABELS_MIN_ZOOM = 11
+const LABELS_MIN_ZOOM = 10
 // Поиск по названию нужен только длинному списку
 const SEARCH_MIN_TRACKS = 50
 // Дальше этого приближаться к одному треку не нужно: линия и так во весь экран
@@ -111,6 +112,8 @@ const isLoadingGeometry = ref(false)
 const isPreparingFlight = ref(false)
 // id трека, который сейчас удаляется: его «×» в списке на это время заблокирована
 const removingId = ref(null)
+// id трека, у которого сейчас сохраняется новое название: его поле ввода заблокировано
+const renamingId = ref(null)
 
 // 3D показывает те же треки, что и обычная карта: если в блоке справа выбран
 // другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
@@ -187,8 +190,9 @@ const trackGroups = computed(() => groupTracksByYear(visibleTracks.value))
 // Заголовки годов нужны, только когда групп больше одной: иначе это просто список
 const showGroupTitles = computed(() => trackGroups.value.length > 1)
 
-// «×» удаления есть только у своих треков: чужие треки не удаляем, как и на карте
-const canRemove = computed(() => !viewedUser.value)
+// «×» удаления и «✎» правки названия есть только у своих треков: чужие не трогаем,
+// как и на обычной карте
+const canEditTracks = computed(() => !viewedUser.value)
 
 // Заголовок панели: у чужих треков сразу видно, чьи они
 const panelTitle = computed(() => {
@@ -685,6 +689,38 @@ async function onRemoveTrack(id) {
   applyTracks({ fit: false })
 }
 
+// Переименование прямо из списка: сервер меняет только название, поэтому список правим
+// локально, а линии и подписи обновляем без сброса камеры
+async function onRenameTrack({ id, name }) {
+  if (renamingId.value) return
+
+  renamingId.value = id
+  loadError.value = ''
+
+  let nextName = name
+  try {
+    const meta = await renameTrack(id, name)
+
+    // Сервер мог обрезать слишком длинное имя — показываем то, что сохранилось
+    if (typeof meta?.name === 'string' && meta.name) nextName = meta.name
+  } catch (error) {
+    loadError.value = toMessage(error, 'Не удалось переименовать трек')
+
+    return
+  } finally {
+    renamingId.value = null
+  }
+
+  if (isUnmounted) return
+
+  tracks.value = tracks.value.map((track) =>
+    track.id === id ? { ...track, name: nextName } : track
+  )
+
+  // Подписи треков на карте — это его название: пересобираем их, но карту не приближаем
+  applyTracks({ fit: false })
+}
+
 // Пока карта открыта, пользователь мог выбрать другого человека в блоке справа:
 // в 3D сразу показываем его треки — как и на обычной карте
 watch(viewedUserId, () => {
@@ -884,7 +920,7 @@ onBeforeUnmount(() => {
         </button>
 
         <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
-             группы по годам, поиск и кнопки удаления — всё как в режимах
+             группы по годам, поиск, кнопки «✎» и «×» — всё как в режимах
              «Треки» и «Heatmap» -->
         <TrackList
           class="all-tracks-3d__panel-list"
@@ -892,11 +928,14 @@ onBeforeUnmount(() => {
           :groups="trackGroups"
           :show-group-titles="showGroupTitles"
           :active-id="selectedId"
-          :removable="canRemove"
+          :removable="canEditTracks"
           :removing-id="removingId"
+          :renameable="canEditTracks"
+          :renaming-id="renamingId"
           :empty-text="emptyListText"
           @select="focusTrack"
           @remove="onRemoveTrack"
+          @rename="onRenameTrack"
         >
           <!-- Поиск нужен только длинному списку -->
           <template #top>

@@ -5,7 +5,7 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 // Список треков — один и тот же блок для всей программы: панель сбоку от карты
 // в режимах «Треки» и «Heatmap» и та же панель в обзоре всех треков в 3D.
 // Разметку и стили держим в одном месте, чтобы виды выглядели одинаково:
-// те же группы по годам, те же строки с датой, метриками и калориями, те же «×».
+// те же группы по годам, те же строки с датой, метриками и калориями, те же «✎» и «×».
 // Ширину и место в раскладке задаёт родитель классом на этом элементе
 const props = defineProps({
   // Заголовок панели: «Загруженные треки» на карте, «Все треки» в 3D
@@ -20,11 +20,15 @@ const props = defineProps({
   removable: { type: Boolean, default: false },
   // Трек удаляется прямо сейчас: его «×» заблокирована
   removingId: { type: String, default: null },
+  // «Карандаш» правки названия — тоже только у своих треков
+  renameable: { type: Boolean, default: false },
+  // Название сохраняется прямо сейчас: поле и кнопки строки заблокированы
+  renamingId: { type: String, default: null },
   // Подсказка вместо пустого списка (например, «Ничего не найдено»)
   emptyText: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select', 'remove'])
+const emit = defineEmits(['select', 'remove', 'rename'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -48,6 +52,59 @@ function groupTitle(group) {
 }
 
 const isEmpty = computed(() => !props.groups.some((group) => group.tracks.length))
+
+// Правка названия идёт прямо в строке списка: без окон и отдельных форм, чтобы одинаково
+// работать и на карте, и в 3D-обзоре. Сохранённое имя приходит от родителя — он же
+// и закрывает поле, когда сервер ответил (см. watcher ниже)
+const editingId = ref(null)
+const draftName = ref('')
+let renameInput = null
+
+// Поле ввода одно на весь список: строку держим в переменной, чтобы поставить фокус
+function setRenameInput(element) {
+  renameInput = element
+}
+
+function startRename(track) {
+  editingId.value = track.id
+  draftName.value = track.name
+
+  // Поле появляется на следующем кадре — фокус ставим после обновления разметки,
+  // а выделяем текст, чтобы новое имя можно было набрать сразу
+  nextTick(() => {
+    renameInput?.focus()
+    renameInput?.select()
+  })
+}
+
+function cancelRename() {
+  editingId.value = null
+  draftName.value = ''
+}
+
+// Пустое название сервер не примет, поэтому проверяем здесь же; неизменённое имя просто
+// закрывает поле, без запроса
+function submitRename(track) {
+  const name = draftName.value.trim()
+
+  if (!name) return
+
+  if (name === track.name) {
+    cancelRename()
+    return
+  }
+
+  emit('rename', { id: track.id, name })
+}
+
+// Родитель сообщил, что сохранение закончилось: закрываем поле с любым итогом.
+// Если сервер отказал, старое название остаётся, а сообщение показывает родитель
+watch(
+  () => props.renamingId,
+  (value, previous) => {
+    if (previous && value !== previous && editingId.value === previous) cancelRename()
+  }
+)
 </script>
 
 <template>
@@ -70,30 +127,81 @@ const isEmpty = computed(() => !props.groups.some((group) => group.tracks.length
             class="track-map__item"
             :class="{ 'track-map__item--active': track.id === activeId }"
           >
-            <button type="button" class="track-map__item-button" @click="emit('select', track)">
-              <span class="track-map__item-name">{{ track.name }}</span>
-              <span class="track-map__item-meta">
-                <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
-                <template v-if="formatTrackDate(track)">
-                  <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
-                </template>
-                {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-                <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
-                  · {{ formatKcal(track) }}
-                </span>
-              </span>
-            </button>
-            <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-            <button
-              v-if="removable"
-              type="button"
-              class="track-map__item-remove"
-              :aria-label="`Удалить трек ${track.name}`"
-              :disabled="removingId === track.id"
-              @click="emit('remove', track.id)"
+            <!-- Правка названия: строка на время превращается в поле ввода.
+                 Enter сохраняет, Esc отменяет — как в обычной форме -->
+            <form
+              v-if="editingId === track.id"
+              class="track-map__rename"
+              @submit.prevent="submitRename(track)"
             >
-              ×
-            </button>
+              <input
+                :ref="setRenameInput"
+                v-model="draftName"
+                class="track-map__rename-input"
+                type="text"
+                autocomplete="off"
+                maxlength="120"
+                :aria-label="`Название трека ${track.name}`"
+                :disabled="renamingId === track.id"
+                @keydown.esc.prevent="cancelRename"
+              >
+              <button
+                type="submit"
+                class="track-map__rename-save"
+                :disabled="renamingId === track.id || !draftName.trim()"
+                aria-label="Сохранить название"
+                title="Сохранить"
+              >
+                ОК
+              </button>
+              <button
+                type="button"
+                class="track-map__rename-cancel"
+                :disabled="renamingId === track.id"
+                aria-label="Отменить переименование"
+                title="Отменить"
+                @click="cancelRename"
+              >
+                ✕
+              </button>
+            </form>
+            <template v-else>
+              <button type="button" class="track-map__item-button" @click="emit('select', track)">
+                <span class="track-map__item-name">{{ track.name }}</span>
+                <span class="track-map__item-meta">
+                  <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
+                  <template v-if="formatTrackDate(track)">
+                    <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
+                  </template>
+                  {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+                  <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
+                    · {{ formatKcal(track) }}
+                  </span>
+                </span>
+              </button>
+              <!-- Название правится в самой строке: «карандаш» превращает её в поле ввода -->
+              <button
+                v-if="renameable"
+                type="button"
+                class="track-map__item-edit"
+                :aria-label="`Переименовать трек ${track.name}`"
+                title="Переименовать"
+                @click="startRename(track)"
+              >
+                ✎
+              </button>
+              <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
+              <button
+                v-if="removable"
+                type="button"
+                class="track-map__item-remove"
+                :aria-label="`Удалить трек ${track.name}`"
+                :disabled="removingId === track.id"
+                @click="emit('remove', track.id)"
+              >
+                ×
+              </button>
+            </template>
           </li>
         </ul>
       </section>
@@ -246,6 +354,89 @@ const isEmpty = computed(() => !props.groups.some((group) => group.tracks.length
 }
 
 .track-map__item-remove:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* «Карандаш» правки названия: та же форма кнопки, что и «×», но спокойного цвета */
+.track-map__item-edit {
+  flex: 0 0 auto;
+  width: 34px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #2b6cb0;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.track-map__item-edit:hover {
+  background: #ebf4ff;
+  border-color: #bee3f8;
+}
+
+/* Правка названия: строка списка становится формой — поле ввода и две кнопки.
+   Ширину кнопок задаём ту же, что у «×», чтобы строка не «прыгала» */
+.track-map__rename {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+.track-map__rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #2b6cb0;
+  border-radius: 10px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.track-map__rename-input:focus {
+  outline: 2px solid #bee3f8;
+  outline-offset: -1px;
+}
+
+.track-map__rename-save,
+.track-map__rename-cancel {
+  flex: 0 0 auto;
+  min-width: 42px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.track-map__rename-save {
+  border-color: #c6f6d5;
+  color: #2f855a;
+  font-weight: 600;
+}
+
+.track-map__rename-save:hover:enabled {
+  background: #f0fff4;
+}
+
+.track-map__rename-cancel {
+  color: #64748b;
+  font-size: 15px;
+}
+
+.track-map__rename-cancel:hover:enabled {
+  background: #f1f5f9;
+}
+
+.track-map__rename-save:disabled,
+.track-map__rename-cancel:disabled {
   cursor: progress;
   opacity: 0.6;
 }

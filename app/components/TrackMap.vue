@@ -73,6 +73,7 @@ const {
   isMigrating,
   uploadTracks,
   removeTrack,
+  renameTrack,
   selectTrack,
   migrateLegacyTracks
 } = useTracks()
@@ -112,6 +113,8 @@ let draftSeq = 0
 const errorMessage = ref('')
 // id трека, который сейчас удаляется: кнопка «×» на это время недоступна
 const removingId = ref(null)
+// id трека, у которого сейчас сохраняется новое название: его поле ввода заблокировано
+const renamingId = ref(null)
 // Вид карты (треки или тепловая карта) живёт в общем состоянии: переключатель
 // стоит над картой, а выбор переживает переход в 3D-обзор и обратно
 const { viewMode, isHeatMode, setViewMode, readStoredViewMode } = useMapViewMode()
@@ -1089,6 +1092,19 @@ async function onRemoveTrack(id) {
   }
 }
 
+// Переименование прямо в списке: имя сохраняет сервер (useTracks), в списке меняется
+// только строка — линия, выделение и вид карты остаются прежними, подписи обновит
+// syncLabels по labelSignature
+async function onRenameTrack({ id, name }) {
+  renamingId.value = id
+
+  try {
+    await renameTrack(id, name)
+  } finally {
+    renamingId.value = null
+  }
+}
+
 // Переносим треки, оставшиеся в localStorage от прошлой версии
 async function onMigrateLegacyTracks() {
   errorMessage.value = ''
@@ -1299,8 +1315,11 @@ onBeforeUnmount(() => {
         :active-id="activeListId"
         :removable="!isOtherUserActive"
         :removing-id="removingId"
+        :renameable="!isOtherUserActive"
+        :renaming-id="renamingId"
         @select="onTrackClick"
         @remove="onRemoveTrack"
+        @rename="onRenameTrack"
       >
         <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
         <template #footer>

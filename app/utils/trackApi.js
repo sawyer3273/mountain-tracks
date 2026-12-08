@@ -187,6 +187,17 @@ export async function fetchTrackSegments(trackId, userId = null) {
   return normalizeSegments(segments)
 }
 
+// Новое название своего трека: сервер меняет только запись в индексе, GPX и метрики
+// остаются прежними. Возвращаем метаданные из ответа — в них уже обрезанное имя
+export async function renameTrack(trackId, name) {
+  const { track } = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}`, {
+    method: 'PATCH',
+    body: { name }
+  })
+
+  return track
+}
+
 // Удаление своего трека: адрес один и для обычной карты, и для 3D-обзора.
 // Ошибку сервера отдаём исключением — сообщение для человека решает вызывающий
 export async function deleteTrack(trackId) {
