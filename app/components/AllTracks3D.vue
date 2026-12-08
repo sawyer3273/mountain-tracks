@@ -2,17 +2,22 @@
 // Режим «все треки в 3D»: обзор всех треков сразу на MapLibre GL с рельефом.
 // Стиль карты, высоты, рельеф, курсор и облёт берутся из общих модулей
 // (app/utils/map3d.js и app/composables/use*.js) — тех же, что у 3D-вида одного
-// трека. Здесь только своё: линии всех треков, легенда, список и карточка.
+// трека. Здесь только своё: линии всех треков, список и карточка.
 // Полные точки треков не грузятся: список приходит упрощённой геометрией
 // (/api/tracks/overview), а точки выбранного трека докачиваются по требованию.
-import { estimateCalories, naismithMinutes, roundKcal } from '#shared/utils/trackCalories'
 import {
   formatTrackDate,
   groupTracksByYear,
-  sortTracksByDate,
-  trackYearOf
+  sortTracksByDate
 } from '#shared/utils/trackDate'
-import { fetchTrackOverview, fetchTrackSegments, isUnauthorized, toMessage } from '~/utils/trackApi'
+import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
+import {
+  deleteTrack,
+  fetchTrackOverview,
+  fetchTrackSegments,
+  isUnauthorized,
+  toMessage
+} from '~/utils/trackApi'
 import {
   FLIGHT_PITCH,
   OVERVIEW_PADDING,
@@ -59,19 +64,9 @@ const router = useRouter()
 // Адрес плиток высот — тот же, что у 3D-вида одного трека
 const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
 
-// Палитра из 8 различимых цветов: по цвету на год, легенда — под картой
-const PALETTE = [
-  '#e8590c',
-  '#1c7ed6',
-  '#2f9e44',
-  '#ae3ec9',
-  '#f08c00',
-  '#0c8599',
-  '#e03131',
-  '#5f3dc4'
-]
-// Треки без даты — приглушённый, но всё ещё заметный серый: год им не назначить
-const NO_YEAR_COLOR = '#5c6773'
+// Все треки в 3D — одного цвета: цвет здесь ничего не кодирует, а разные цвета
+// только дробили общий план. Тот же оранжевый, что и у линий на обычной карте
+const TRACK_COLOR = '#d9480f'
 
 const SOURCE_ID = 'all-tracks'
 const GLOW_LAYER_ID = 'all-tracks-glow'
@@ -114,8 +109,8 @@ const isPanelOpen = ref(false)
 const isLoadingGeometry = ref(false)
 // Пролёт уже готовится: точки трека докачиваются, повторное нажатие игнорируем
 const isPreparingFlight = ref(false)
-
-const { weightKg } = useProfile()
+// id трека, который сейчас удаляется: его «×» в списке на это время заблокирована
+const removingId = ref(null)
 
 // 3D показывает те же треки, что и обычная карта: если в блоке справа выбран
 // другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
@@ -155,28 +150,8 @@ const geometryRequests = new Map()
 // Подписи треков на карте: id → { marker, element }
 const labels = new Map()
 
-// Треки с годом: по нему назначается цвет из палитры
-const sortedTracks = computed(() =>
-  sortTracksByDate(tracks.value).map((track) => ({ ...track, year: trackYearOf(track) }))
-)
-
-const yearColors = computed(() => {
-  const years = [...new Set(sortedTracks.value.map((track) => track.year).filter((year) => year !== null))]
-    .sort((a, b) => a - b)
-
-  return new Map(years.map((year, index) => [year, PALETTE[index % PALETTE.length]]))
-})
-
-const legend = computed(() =>
-  [...yearColors.value].map(([year, color]) => ({ year, color }))
-)
-
-// Треки без даты — отдельная строка легенды: им достаётся нейтральный серый
-const hasUndatedTracks = computed(() => sortedTracks.value.some((track) => track.year === null))
-
-function colorOf(track) {
-  return (track.year !== null && yearColors.value.get(track.year)) || NO_YEAR_COLOR
-}
+// Треки в порядке «новые сверху»: тот же порядок, что и в списке на обычной карте
+const sortedTracks = computed(() => sortTracksByDate(tracks.value))
 
 const selectedTrack = computed(
   () => tracks.value.find((track) => track.id === selectedId.value) ?? null
@@ -187,7 +162,7 @@ const trackFeatures = computed(() => ({
   type: 'FeatureCollection',
   features: sortedTracks.value.map((track) => ({
     type: 'Feature',
-    properties: { id: track.id, color: colorOf(track) },
+    properties: { id: track.id },
     geometry: track.lines.length > 1
       ? { type: 'MultiLineString', coordinates: track.lines }
       : { type: 'LineString', coordinates: track.lines[0] }
@@ -205,9 +180,25 @@ const visibleTracks = computed(() => {
   return sortedTracks.value.filter((track) => track.name.toLowerCase().includes(query))
 })
 
+// Список сбоку от карты: тот же блок, что и на обычной карте (components/TrackList.vue),
+// с той же группировкой по годам и кнопками удаления — в 3D список выглядит так же
 const trackGroups = computed(() => groupTracksByYear(visibleTracks.value))
 
-const showTrackYears = computed(() => trackGroups.value.length > 1)
+// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
+const showGroupTitles = computed(() => trackGroups.value.length > 1)
+
+// «×» удаления есть только у своих треков: чужие треки не удаляем, как и на карте
+const canRemove = computed(() => !viewedUser.value)
+
+// Заголовок панели: у чужих треков сразу видно, чьи они
+const panelTitle = computed(() => {
+  const name = viewedUser.value?.username
+
+  return name ? `Треки пользователя ${name}` : 'Загруженные треки'
+})
+
+// Поиск не нашёл ничего: подсказка вместо пустого списка
+const emptyListText = computed(() => (tracks.value.length ? 'Ничего не найдено' : ''))
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -227,23 +218,11 @@ function formatDate(track) {
   return track ? formatTrackDate(track) : ''
 }
 
-// Калории считаем по сохранённым метрикам и весу из профиля: без веса их не показать
-const KCAL_HINT =
-  'Оценка по формуле ACSM, точность ±20–30%, зависит от веса, рюкзака и рельефа'
+// Калории — общая оценка по метрикам трека и весу из профиля
+const { formatKcal } = useTrackKcal()
 
-function formatKcal(track) {
-  if (!track || !weightKg.value) return ''
-
-  const movingTimeMin = naismithMinutes({ distanceKm: track.distanceKm, ascentM: track.ascentM })
-  const estimate = estimateCalories({
-    distanceKm: track.distanceKm,
-    ascentM: track.ascentM,
-    movingTimeMin,
-    weightKg: weightKg.value
-  })
-
-  return estimate ? `≈ ${metersFormat.format(roundKcal(estimate.total))} ккал` : ''
-}
+// Вес из профиля: без него калории не считаются, и об этом говорит подсказка под списком
+const { weightKg } = useProfile()
 
 const selectedKcal = computed(() => formatKcal(selectedTrack.value))
 
@@ -510,7 +489,7 @@ function mapStyle() {
         source: SOURCE_ID,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['get', 'color'],
+          'line-color': TRACK_COLOR,
           'line-width': GLOW_WIDTH,
           'line-opacity': GLOW_OPACITY,
           'line-blur': 4
@@ -534,7 +513,7 @@ function mapStyle() {
         source: SOURCE_ID,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['get', 'color'],
+          'line-color': TRACK_COLOR,
           'line-width': LINE_WIDTH,
           'line-opacity': LINE_OPACITY
         }
@@ -662,14 +641,48 @@ async function reloadOverview() {
 }
 
 // Новые треки в источнике карты. Карта могла ещё не подняться — тогда данные
-// уже лежат в её стиле (см. mapStyle), и делать ничего не нужно
-function applyTracks() {
+// уже лежат в её стиле (см. mapStyle), и делать ничего не нужно.
+// Камеру трогаем только когда набор треков новый: после удаления вид не сбрасываем
+function applyTracks({ fit = true } = {}) {
   if (!map || !map.getSource(SOURCE_ID)) return
 
   map.getSource(SOURCE_ID).setData(trackFeatures.value)
   createLabels()
   applySelection()
-  fitAll(500)
+
+  if (fit) fitAll(500)
+}
+
+// Удаление своего трека прямо из 3D-обзора: та же кнопка «×», что и на обычной карте.
+// Сервер уже удалил трек, поэтому список правим локально — перезапрашивать весь обзор
+// ради одной строки не нужно, а линии и подписи обновляем сразу
+async function onRemoveTrack(id) {
+  if (removingId.value) return
+
+  removingId.value = id
+  loadError.value = ''
+
+  try {
+    await deleteTrack(id)
+  } catch (error) {
+    loadError.value = toMessage(error, 'Не удалось удалить трек')
+
+    return
+  } finally {
+    removingId.value = null
+  }
+
+  if (isUnmounted) return
+
+  tracks.value = tracks.value.filter((track) => track.id !== id)
+  // Докачанные точки удалённого трека больше не нужны
+  fullGeometry.delete(id)
+
+  // Удалили выбранный трек — выделение снимается, карточка закрывается
+  if (selectedId.value === id) selectTrack(null)
+
+  // Камеру не трогаем: удаление не должно сбрасывать текущий вид на общий план
+  applyTracks({ fit: false })
 }
 
 // Пока карта открыта, пользователь мог выбрать другого человека в блоке справа:
@@ -717,7 +730,6 @@ onBeforeUnmount(() => {
 })
 </script>
 
-
 <template>
   <div class="all-tracks-3d">
     <div class="all-tracks-3d__toolbar">
@@ -749,21 +761,7 @@ onBeforeUnmount(() => {
         </button>
       </p>
 
-      <!-- Легенда: цвет линии — год трека -->
-      <ul
-        v-if="legend.length || hasUndatedTracks"
-        class="all-tracks-3d__legend"
-        aria-label="Цвета треков по годам"
-      >
-        <li v-for="item in legend" :key="item.year" class="all-tracks-3d__legend-item">
-          <span class="all-tracks-3d__legend-dot" :style="{ background: item.color }" />
-          {{ item.year }}
-        </li>
-        <li v-if="hasUndatedTracks" class="all-tracks-3d__legend-item">
-          <span class="all-tracks-3d__legend-dot" :style="{ background: NO_YEAR_COLOR }" />
-          Без даты
-        </li>
-      </ul>
+      <!-- Легенды нет: все треки одного цвета, цвет здесь ничего не кодирует -->
 
       <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
       <MapViewModes
@@ -885,48 +883,47 @@ onBeforeUnmount(() => {
           Список треков ({{ tracks.length }})
         </button>
 
-        <div class="all-tracks-3d__panel-body">
+        <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
+             группы по годам, поиск и кнопки удаления — всё как в режимах
+             «Треки» и «Heatmap» -->
+        <TrackList
+          class="all-tracks-3d__panel-list"
+          :title="panelTitle"
+          :groups="trackGroups"
+          :show-group-titles="showGroupTitles"
+          :active-id="selectedId"
+          :removable="canRemove"
+          :removing-id="removingId"
+          :empty-text="emptyListText"
+          @select="focusTrack"
+          @remove="onRemoveTrack"
+        >
           <!-- Поиск нужен только длинному списку -->
-          <input
-            v-if="showSearch"
-            v-model="search"
-            class="all-tracks-3d__search"
-            type="search"
-            placeholder="Поиск по названию"
-            aria-label="Поиск по названию трека"
-          >
+          <template #top>
+            <input
+              v-if="showSearch"
+              v-model="search"
+              class="all-tracks-3d__search"
+              type="search"
+              placeholder="Поиск по названию"
+              aria-label="Поиск по названию трека"
+            >
+          </template>
 
-          <div v-for="group in trackGroups" :key="group.key" class="all-tracks-3d__group">
-            <h3 v-if="showTrackYears" class="all-tracks-3d__group-title">
-              {{ group.year ?? 'Без даты' }}
-            </h3>
-            <ul class="all-tracks-3d__list">
-              <li v-for="track in group.tracks" :key="track.id">
-                <button
-                  type="button"
-                  class="all-tracks-3d__item"
-                  :class="{ 'all-tracks-3d__item--active': track.id === selectedId }"
-                  @click="focusTrack(track)"
-                >
-                  <span class="all-tracks-3d__item-dot" :style="{ background: colorOf(track) }" />
-                  <span class="all-tracks-3d__item-name">{{ track.name }}</span>
-                  <span class="all-tracks-3d__item-meta">
-                    {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <p v-if="!visibleTracks.length && tracks.length" class="all-tracks-3d__panel-empty">
-            Ничего не найдено
-          </p>
-        </div>
+          <!-- Калорий нет ни у одной строки: без веса в профиле их не посчитать -->
+          <template #footer>
+            <p v-if="!weightKg" class="all-tracks-3d__kcal-hint">
+              Калории не считаются —
+              <NuxtLink class="all-tracks-3d__link" to="/profile">
+                Укажите вес в профиле
+              </NuxtLink>
+            </p>
+          </template>
+        </TrackList>
       </section>
     </div>
   </div>
 </template>
-
 
 <style scoped>
 /* Компонент занимает всё место, которое ему дали на странице: карта сверху,
@@ -1029,32 +1026,6 @@ onBeforeUnmount(() => {
 .all-tracks-3d__owner-reset:focus-visible {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
-}
-
-/* Легенда: цвет линии — год трека */
-.all-tracks-3d__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: #334155;
-  font-size: 12px;
-}
-
-.all-tracks-3d__legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.all-tracks-3d__legend-dot,
-.all-tracks-3d__item-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
 }
 
 .all-tracks-3d__body {
@@ -1197,16 +1168,20 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* Список треков: сбоку на широком экране */
+/* Список треков: сбоку на широком экране. Сам блок — общий с обычной картой
+   (components/TrackList.vue), здесь только место в раскладке и кнопка-переключатель
+   на мобильных */
 .all-tracks-3d__panel {
   display: flex;
-  flex: 0 0 264px;
+  flex: 0 0 370px;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  border-radius: 12px;
-  background: #f8fafc;
-  box-shadow: inset 0 0 0 1px #e2e8f0;
+}
+
+.all-tracks-3d__panel-list {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .all-tracks-3d__panel-toggle {
@@ -1214,6 +1189,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 10px 12px;
   border: none;
+  border-radius: 12px;
   background: #e2e8f0;
   color: #1e293b;
   font: inherit;
@@ -1221,15 +1197,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-}
-
-.all-tracks-3d__panel-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding: 10px;
-  overflow-y: auto;
 }
 
 .all-tracks-3d__search {
@@ -1240,75 +1207,12 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.all-tracks-3d__group-title {
-  margin: 0 0 4px;
-  color: #475569;
+/* Подсказка под списком: калории не считаются без веса в профиле */
+.all-tracks-3d__kcal-hint {
+  margin: 0;
+  color: #64748b;
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.all-tracks-3d__list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Пункт списка: цветная точка, название и метрики */
-.all-tracks-3d__item {
-  display: grid;
-  grid-template-areas:
-    'dot name'
-    'dot meta';
-  grid-template-columns: 10px minmax(0, 1fr);
-  align-items: center;
-  column-gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.all-tracks-3d__item:hover {
-  background: #e2e8f0;
-}
-
-.all-tracks-3d__item--active {
-  background: #dbeafe;
-  box-shadow: inset 0 0 0 1px #93c5fd;
-}
-
-.all-tracks-3d__item-dot {
-  grid-area: dot;
-}
-
-.all-tracks-3d__item-name {
-  grid-area: name;
-  overflow: hidden;
-  color: #0f172a;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.all-tracks-3d__item-meta {
-  grid-area: meta;
-  color: #64748b;
-  font-size: 11px;
-}
-
-.all-tracks-3d__panel-empty {
-  margin: 0;
-  color: #64748b;
-  font-size: 13px;
+  line-height: 1.4;
 }
 
 /* Подписи треков на карте создаются в JS: без :global scoped-стили до них не достанут */
@@ -1361,16 +1265,13 @@ onBeforeUnmount(() => {
     display: block;
   }
 
-  .all-tracks-3d__panel-body {
+  /* Список свёрнут: остаётся только кнопка со счётчиком треков */
+  .all-tracks-3d__panel .all-tracks-3d__panel-list {
     display: none;
   }
 
-  .all-tracks-3d__panel--open .all-tracks-3d__panel-body {
+  .all-tracks-3d__panel--open .all-tracks-3d__panel-list {
     display: flex;
-  }
-
-  .all-tracks-3d__legend {
-    margin-left: 0;
   }
 
   .all-tracks-3d__card {
@@ -1387,6 +1288,5 @@ onBeforeUnmount(() => {
     border-radius: 12px;
   }
 }
-
 
 </style>

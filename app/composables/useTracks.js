@@ -1,5 +1,11 @@
 import { buildGpx } from '~/utils/gpx'
-import { fetchTracks, isUnauthorized, toMessage, trackFromMeta } from '~/utils/trackApi'
+import {
+  deleteTrack,
+  fetchTracks,
+  isUnauthorized,
+  toMessage,
+  trackFromMeta
+} from '~/utils/trackApi'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 
 // Треки хранятся на сервере: список — метаданные из /api/tracks, точки для карты —
@@ -155,7 +161,7 @@ export function useTracks() {
     errorMessage.value = ''
 
     try {
-      await $fetch(`/api/tracks/${id}`, { method: 'DELETE' })
+      await deleteTrack(id)
     } catch (error) {
       errorMessage.value = toMessage(error, 'Не удалось удалить трек')
 

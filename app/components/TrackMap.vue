@@ -1,5 +1,5 @@
 <script setup>
-import { estimateCalories, naismithMinutes, roundKcal } from '#shared/utils/trackCalories'
+import { naismithMinutes } from '#shared/utils/trackCalories'
 import {
   dateInputValue,
   discoverStartDate,
@@ -9,6 +9,7 @@ import {
   sortTracksByDate,
   trackDateIso
 } from '#shared/utils/trackDate'
+import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
@@ -152,33 +153,9 @@ function formatAscent(ascentM) {
   return `${metersFormat.format(ascentM)} м`
 }
 
-// Калории — всегда оценка, поэтому и в интерфейсе «≈» и округление до 10 ккал
-const KCAL_HINT =
-  'Оценка по формуле ACSM, точность ±20–30%, зависит от веса, рюкзака и рельефа'
-
-// Калории трека считаем по сохранённым длине, набору высоты и времени в движении,
-// а вес берём из профиля: после смены веса оценка пересчитывается сама.
-// Формула аддитивна по участкам, поэтому пересчёт по суммарным метрикам даёт то же
-// значение, что и расчёт по каждому участку при загрузке трека на сервере
-function trackCalories(track) {
-  if (!weightKg.value || !track) return null
-
-  const estimate = estimateCalories({
-    distanceKm: track.distanceKm,
-    ascentM: track.ascentM,
-    movingTimeMin: track.movingTimeMin,
-    weightKg: weightKg.value
-  })
-
-  return estimate ? roundKcal(estimate.total) : null
-}
-
-// Готовая подпись «≈ 640 ккал»; пустая строка — калории показать нечем
-function formatKcal(track) {
-  const kcal = trackCalories(track)
-
-  return kcal === null ? '' : `≈ ${metersFormat.format(kcal)} ккал`
-}
+// Калории трека — общей подписи «≈ 640 ккал» достаточно и в списке, и в карточке.
+// Вес берётся из профиля, поэтому после его смены оценки пересчитываются сами
+const { formatKcal } = useTrackKcal()
 
 // Время в движении. Если в GPX не было отметок времени, метаданные содержат оценку
 // по правилу Нейсмита — так и подписываем
@@ -213,10 +190,6 @@ const displayedTrackGroups = computed(() => groupTracksByYear(displayedTracks.va
 // Заголовки годов нужны, только когда групп больше одной: иначе это просто список
 const showTrackYears = computed(() => displayedTrackGroups.value.length > 1)
 
-function trackGroupTitle(group) {
-  return group.year === null ? 'Без даты' : String(group.year)
-}
-
 // Заголовок списка: у чужих треков сразу видно, чьи они
 const displayedTracksTitle = computed(() => {
   if (!isOtherUserActive.value) return 'Загруженные треки'
@@ -228,6 +201,10 @@ const displayedTracksTitle = computed(() => {
 
 // Трек другого пользователя, к которому карту приблизили кликом в списке
 const otherTrackId = ref(null)
+
+// Строка списка, которую подсвечиваем: у своих треков — открытый, у чужих — тот,
+// к которому приблизились кликом
+const activeListId = computed(() => (isOtherUserActive.value ? otherTrackId.value : selectedId.value))
 
 // Открытый трек для графика высоты: свой выбранный, а пока на карте показан чужой
 // пользователь — тот его трек, на который кликнули в списке справа. Ничего не
@@ -296,13 +273,6 @@ function profileLineHandlers() {
     mousemove: (event) => profileEl.value?.highlightNearest(event.latlng),
     mouseout: () => profileEl.value?.clearHighlight()
   }
-}
-
-// Подсветка строки: у своих треков — выбранный, у чужих — тот, к которому приблизились
-function isTrackActive(track) {
-  const activeId = isOtherUserActive.value ? otherTrackId.value : selectedId.value
-
-  return track.id === activeId
 }
 
 // Текст кнопки загрузки: показываем, на каком шаге она сейчас
@@ -1317,69 +1287,32 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <!-- Список треков: вертикальной панелью сбоку от карты, как в 3D-обзоре.
-           На узких экранах уходит под карту и прокручивается сам -->
-      <section
+      <!-- Список треков: тот же блок, что и в 3D-обзоре (components/TrackList.vue),
+           вертикальной панелью сбоку от карты. На узких экранах уходит под карту
+           и прокручивается сам -->
+      <TrackList
         v-if="displayedTracks.length"
-        class="track-map__tracks"
-        :aria-label="displayedTracksTitle"
+        class="track-map__tracks-side"
+        :title="displayedTracksTitle"
+        :groups="displayedTrackGroups"
+        :show-group-titles="showTrackYears"
+        :active-id="activeListId"
+        :removable="!isOtherUserActive"
+        :removing-id="removingId"
+        @select="onTrackClick"
+        @remove="onRemoveTrack"
       >
-        <h2 class="track-map__tracks-title">{{ displayedTracksTitle }}</h2>
-        <!-- Группы по годам: новые треки сверху, треки без даты — отдельной группой в конце -->
-        <div class="track-map__groups">
-          <section
-            v-for="group in displayedTrackGroups"
-            :key="group.key"
-            class="track-map__group"
-          >
-            <h3 v-if="showTrackYears" class="track-map__group-title">
-              {{ trackGroupTitle(group) }}
-            </h3>
-            <ul class="track-map__list">
-              <li
-                v-for="track in group.tracks"
-                :key="track.id"
-                class="track-map__item"
-                :class="{ 'track-map__item--active': isTrackActive(track) }"
-              >
-                <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
-                  <span class="track-map__item-name">{{ track.name }}</span>
-                  <span class="track-map__item-meta">
-                    <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
-                    <template v-if="formatTrackDate(track)">
-                      <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
-                    </template>
-                    {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-                    <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
-                      · {{ formatKcal(track) }}
-                    </span>
-                  </span>
-                </button>
-                <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-                <button
-                  v-if="!isOtherUserActive"
-                  type="button"
-                  class="track-map__item-remove"
-                  :aria-label="`Удалить трек ${track.name}`"
-                  :disabled="removingId === track.id"
-                  @click="onRemoveTrack(track.id)"
-                >
-                  ×
-                </button>
-              </li>
-            </ul>
-          </section>
-        </div>
-
         <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
-        <p
-          v-if="!weightKg && !(selectedTrack && !isOtherUserActive)"
-          class="track-map__kcal-hint"
-        >
-          Калории не считаются —
-          <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
-        </p>
-      </section>
+        <template #footer>
+          <p
+            v-if="!weightKg && !(selectedTrack && !isOtherUserActive)"
+            class="track-map__kcal-hint"
+          >
+            Калории не считаются —
+            <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+          </p>
+        </template>
+      </TrackList>
     </div>
 
     <!-- 3D-вид: maplibre-gl грузится динамически, поэтому компонент — только на клиенте -->
@@ -1629,141 +1562,13 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
-/* Список треков: вертикальная панель сбоку от карты, как в 3D-обзоре.
-   Ширина фиксированная, но на узком экране панель уступает место карте */
-.track-map__tracks {
-  display: flex;
+/* Список треков: панель сбоку от карты. Сам блок (разметка и стили) живёт в
+   components/TrackList.vue — тот же, что в 3D-обзоре, поэтому здесь только место
+   в раскладке: фиксированная ширина, а на узком экране панель уступает место карте */
+.track-map__tracks-side {
   flex: 0 0 370px;
-  flex-direction: column;
-  gap: 6px;
-  box-sizing: border-box;
-  max-width: 40%;
-  min-height: 0;
-  padding: 10px;
-  overflow: hidden;
-  border-radius: 12px;
-  background: #f8fafc;
-  box-shadow: inset 0 0 0 1px #e2e8f0;
-}
-
-.track-map__tracks-title {
-  margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-/* Группы по годам: прокручивается весь список целиком, а не каждая группа отдельно.
-   Высоту задаёт панель, поэтому список забирает всё свободное место и скроллится сам */
-.track-map__groups {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.track-map__group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/* Год — как заголовок раздела, но мельче: липнет к верху прокручиваемого списка */
-.track-map__group-title {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0;
-  padding: 2px;
-  background: #f8fafc;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.track-map__list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.track-map__item {
-  display: flex;
-  gap: 4px;
-}
-
-.track-map__item-button {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.track-map__item-button:hover {
-  background: #f1f5f9;
-}
-
-.track-map__item--active .track-map__item-button {
-  border-color: #2b6cb0;
-  background: #ebf4ff;
-}
-
-.track-map__item-name {
-  max-width: 100%;
-  overflow: hidden;
-  color: #1e293b;
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.track-map__item-meta {
-  color: #64748b;
-  font-size: 13px;
-}
-
-/* Дата похода в карточке: чуть темнее метрик, чтобы строку было проще читать */
-.track-map__item-date {
-  color: #475569;
-}
-
-.track-map__item-remove {
-  flex: 0 0 auto;
-  width: 34px;
-  border: 1px solid #fed7d7;
-  border-radius: 10px;
-  background: #fff;
-  color: #c53030;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.track-map__item-remove:hover {
-  background: #fff5f5;
-}
-
-.track-map__item-remove:disabled {
-  cursor: progress;
-  opacity: 0.6;
+  max-width: 40%;
 }
 
 @media (max-width: 860px) {
@@ -1787,15 +1592,9 @@ onBeforeUnmount(() => {
     height: 300px;
   }
 
-  .track-map__tracks {
+  .track-map__tracks-side {
     flex: 0 0 auto;
     max-width: none;
-    max-height: none;
-  }
-
-  .track-map__groups {
-    flex: 0 0 auto;
-    overflow: visible;
   }
 }
 
