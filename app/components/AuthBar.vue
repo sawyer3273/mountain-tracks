@@ -5,6 +5,10 @@ const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' }
 const user = computed(() => data.value?.user ?? null)
 const isLoggingOut = ref(false)
 
+// Ссылка на вход сохраняет параметры адреса: открытый трек (?track=<id>,
+// у чужого трека ещё и ?user=<id>) должен открыться и после входа
+const route = useRoute()
+
 async function logout() {
   if (isLoggingOut.value) return
 
@@ -31,7 +35,9 @@ async function logout() {
         {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
       </button>
     </template>
-    <NuxtLink v-else class="auth-bar__link" to="/login">Войти</NuxtLink>
+    <NuxtLink v-else class="auth-bar__link" :to="{ path: '/login', query: route.query }">
+      Войти
+    </NuxtLink>
   </div>
 </template>
 

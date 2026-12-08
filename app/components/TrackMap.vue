@@ -26,6 +26,10 @@ const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
 const VIEW_TRACKS = 'tracks'
 const VIEW_HEAT = 'heat'
 const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
+// Открытый трек хранится в адресе страницы: /?track=<id> — свои треки, чужой трек
+// открывается ссылкой /?user=<id>&track=<id> (см. блок «Адрес страницы» ниже)
+const ROUTE_TRACK_KEY = 'track'
+const ROUTE_USER_KEY = 'user'
 
 // Подписи треков: постоянный tooltip с названием в середине линии. На мелком масштабе
 // они наезжают друг на друга, поэтому показываем их только при zoom >= LABELS_MIN_ZOOM —
@@ -56,7 +60,19 @@ const {
 
 // Треки пользователя, выбранного в блоке справа от карты. Пока показан другой человек,
 // свои треки на карте не рисуются — иначе линии и тепловая карта смешиваются
-const { activeTracks, activeUser, activeUserId, isOtherUserActive } = useUsers()
+const {
+  activeTracks,
+  activeUser,
+  activeUserId,
+  isOtherUserActive,
+  currentUserId,
+  showUserTracks,
+  clearActiveUser
+} = useUsers()
+
+// Адрес страницы: в нём живёт id открытого трека (см. блок «Адрес страницы» ниже)
+const route = useRoute()
+const router = useRouter()
 
 const mapEl = ref(null)
 const fileInputEl = ref(null)
@@ -87,9 +103,9 @@ let heatLayer = null
 // Подписи на карте: id трека → tooltip. Храним их, чтобы переименование и удаление
 // обновляли подпись без перерисовки линий и нового fitBounds
 const labelTooltips = new Map()
-// Клик по своему треку в списке просит приблизить карту именно к нему: ближайшая
-// перерисовка подгонит границы по выбранному треку, а не по всем линиям сразу
-let focusSelectedRequested = false
+// Приближение к треку могли попросить до создания карты (переход по ссылке
+// открывается раньше, чем загрузится Leaflet) — доводим его после инициализации
+let pendingFitTrack = null
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -243,15 +259,16 @@ function drawnTrackEntries() {
     .filter((entry) => entry.segments.length)
 }
 
+// Программное приближение — без анимации: иначе Leaflet отбрасывает следующее
+// приближение, попавшее в момент анимации, и карта остаётся на прежнем месте
+function fitBoundsNow(bounds) {
+  map.fitBounds(bounds, { padding: FIT_PADDING, animate: false })
+}
+
 // Линии на карте: все свои треки (выбранный — толще и поверх остальных) и все треки
 // пользователя из блока справа. Для каждой линии сразу ставим подпись с названием
 function renderTracks() {
   if (!map || !leaflet) return
-
-  // Запрос на приближение к выбранному треку разовый: снимаем флаг до перерисовки
-  const focusSelected = focusSelectedRequested
-
-  focusSelectedRequested = false
 
   clearLayers()
 
@@ -267,6 +284,8 @@ function renderTracks() {
   const mutedSegments = []
   const ownSegments = []
   const otherSegments = []
+  // Линии открытого чужого трека (ссылка или клик в списке): карта должна показывать его
+  const focusedOtherSegments = []
   const labelled = new Set()
 
   for (const entry of entries) {
@@ -279,6 +298,7 @@ function renderTracks() {
       }
     } else {
       otherSegments.push(...entry.segments)
+      if (entry.active) focusedOtherSegments.push(...entry.segments)
     }
 
     // Свои треки можно открыть и из блока справа — тогда трек попадает в список дважды,
@@ -305,10 +325,17 @@ function renderTracks() {
   // Все нарисованные отрезки: по ним карта вписывает треки целиком
   const lines = [...mutedSegments, ...otherSegments, ...ownSegments]
 
-  // Кликнули по треку в списке — показываем его крупно, иначе вписываем в карту все линии
-  const target = focusSelected && ownSegments.length ? ownSegments : lines
+  // Открытый трек показываем крупно: свой выбранный или чужой, к которому приблизились
+  // кликом или ссылкой. Если открытого трека нет — вписываем в карту все линии.
+  // Правило одинаковое для любой перерисовки: иначе повторная загрузка списков
+  // отменила бы приближение, которое просили кликом или ссылкой
+  const target = ownSegments.length
+    ? ownSegments
+    : focusedOtherSegments.length
+      ? focusedOtherSegments
+      : lines
 
-  map.fitBounds(leaflet.latLngBounds(target.flat()), { padding: FIT_PADDING })
+  fitBoundsNow(leaflet.latLngBounds(target.flat()))
 }
 
 // flush: 'post' — рисуем после того, как отрисованы список и статистика,
@@ -417,14 +444,15 @@ function fitHeatBounds(tracksToFit) {
   const points = buildHeatPoints(tracksToFit)
   if (!points.length) return
 
-  map.fitBounds(leaflet.latLngBounds(points), { padding: FIT_PADDING })
+  fitBoundsNow(leaflet.latLngBounds(points))
 }
 
-// Выбрали трек в списке — приближаем карту к нему, как это делают линии
+// Выбрали трек в списке — приближаем карту к нему, как это делают линии.
+// Если карта ещё не создана, fitToTrack запомнит приближение до инициализации
 watch(
   selectedTrack,
   (track) => {
-    if (track && isHeatMode()) fitHeatBounds([track])
+    if (track && isHeatMode()) fitToTrack(track)
   },
   { flush: 'post' }
 )
@@ -434,7 +462,13 @@ watch(
 watch(
   activeTracks,
   (list) => {
-    if (list.length && isHeatMode()) fitHeatBounds(list)
+    if (!list.length || !isHeatMode()) return
+
+    // Открытый чужой трек важнее общего вида: повторная загрузка списка не должна
+    // отменять приближение к треку из ссылки или из клика по строке
+    const focused = list.find((track) => track.id === otherTrackId.value)
+
+    fitHeatBounds(focused ? [focused] : list)
   },
   { flush: 'post' }
 )
@@ -455,10 +489,148 @@ watch(
   { flush: 'post' }
 )
 
-// Сменили или скрыли пользователя — подсвеченный трек из прежнего списка не актуален
-watch(activeUserId, () => {
+// Адрес страницы: открытый трек лежит в /?track=<id>, трек пользователя из блока справа —
+// в /?user=<id>&track=<id>. Ссылку можно сохранить в закладки или передать другому, и она
+// откроет то же самое: подсветку строки и подписи, приближение карты к открытому треку
+
+// Значение параметра из адреса страницы; пустая строка — параметра нет
+function routeParam(key) {
+  const value = route.query[key]
+  const id = Array.isArray(value) ? value[0] : value
+
+  return typeof id === 'string' ? id.trim() : ''
+}
+
+// Владелец трека из адреса: пустая строка — свои треки
+function routeOwnerId() {
+  const id = routeParam(ROUTE_USER_KEY)
+
+  return id && id !== currentUserId.value ? id : ''
+}
+
+// Чьи треки искать в адресе: свои или пользователя, выбранного в блоке справа
+function routeTracks(ownerId) {
+  return ownerId ? activeTracks.value : tracks.value
+}
+
+// Треки владельца из адреса просим один раз: битая ссылка не должна повторять запрос
+let requestedOwnerId = ''
+
+function requestRouteOwner(ownerId) {
+  if (requestedOwnerId === ownerId) return
+
+  requestedOwnerId = ownerId
+  showUserTracks({ id: ownerId })
+}
+
+// Открываем то, что записано в адресе. Треки приходят с сервера позже адреса,
+// поэтому функцию вызываем ещё и после загрузки списков. fromRoute — адрес только что
+// изменился: тогда он главный и может отменить показ чужого пользователя
+function applyRouteTrack({ fromRoute = false } = {}) {
+  const ownerId = routeOwnerId()
+  const trackId = routeParam(ROUTE_TRACK_KEY)
+
+  // Треки пользователя из адреса ещё грузятся — откроем трек, когда они придут
+  if (ownerId && activeUserId.value !== ownerId) {
+    requestRouteOwner(ownerId)
+
+    return
+  }
+
+  // В адресе своих треков, а на карте чужой пользователь — возвращаемся к своим
+  if (fromRoute && !ownerId && isOtherUserActive.value) clearActiveUser()
+
+  const track = trackId
+    ? routeTracks(ownerId).find((item) => item.id === trackId)
+    : null
+
+  // Трек удалён, чужой или список ещё не загрузился — ничего не меняем и ждём
+  if (trackId && !track) return
+
+  // Параметр убрали — открытых треков больше нет (адрес здесь главный)
+  if (!track) {
+    if (selectedId.value) selectTrack(null)
+    if (otherTrackId.value) otherTrackId.value = null
+
+    return
+  }
+
+  if (ownerId) {
+    if (otherTrackId.value !== track.id) focusOtherTrack(track)
+
+    return
+  }
+
+  if (selectedId.value === track.id) return
+
+  // Приближение выполнит renderTracks (линии) или подписка на выбранный трек (Heatmap):
+  // и в том, и в другом случае карта показывает открытый трек крупно
+  selectTrack(track.id)
+}
+
+// Что открыто сейчас: свой трек или треки пользователя из блока справа
+function openedState() {
+  if (isOtherUserActive.value) {
+    return { ownerId: activeUserId.value ?? '', trackId: otherTrackId.value ?? '' }
+  }
+
+  return { ownerId: '', trackId: selectedId.value ?? '' }
+}
+
+// Переносим открытое в адрес, чтобы ссылка вела на него. replace: перебор треков
+// не должен забивать историю браузера записями на каждый клик
+function syncRoute() {
+  const { ownerId, trackId } = openedState()
+  const query = { ...route.query }
+
+  if (ownerId) query[ROUTE_USER_KEY] = ownerId
+  else delete query[ROUTE_USER_KEY]
+
+  if (trackId) query[ROUTE_TRACK_KEY] = trackId
+  else delete query[ROUTE_TRACK_KEY]
+
+  const sameState =
+    (query[ROUTE_USER_KEY] ?? '') === routeParam(ROUTE_USER_KEY) &&
+    (query[ROUTE_TRACK_KEY] ?? '') === routeParam(ROUTE_TRACK_KEY)
+
+  if (sameState) return
+
+  router.replace({ query })
+}
+
+// Сменили или скрыли пользователя в блоке справа — подсвеченный трек из прежнего списка
+// не актуален. Клик по имени показывает весь список треков, а не один трек, поэтому трек
+// прежнего владельца (или свой открытый) из адреса убираем: остаётся только владелец
+// (/?user=<id>), а возврат к своим трекам чистит адрес целиком. Запрос из самого адреса
+// (/?user=<id>&track=<id>) адрес не трогает — иначе трек из ссылки не открылся бы
+watch(activeUserId, (id) => {
   otherTrackId.value = null
+
+  if (id !== routeOwnerId()) syncRoute()
 })
+
+// Адрес поправили вручную или вернулись кнопкой «назад» — открываем трек оттуда
+watch(
+  () => [routeOwnerId(), routeParam(ROUTE_TRACK_KEY)].join('|'),
+  () => applyRouteTrack({ fromRoute: true }),
+  { flush: 'post' }
+)
+
+// Свои треки загрузились позже адреса. flush: 'post' — renderTracks, подписанный выше,
+// отработает первым, и приближение к треку из ссылки не потеряется
+watch(tracks, () => applyRouteTrack(), { flush: 'post' })
+
+// Пришли треки пользователя из адреса (или их не отдали) — пробуем открыть трек снова
+watch(activeTracks, () => applyRouteTrack(), { flush: 'post' })
+
+// Вошли или вышли — id в адресе мог стать «своим», а неудачный запрос стоит повторить
+watch(currentUserId, () => {
+  requestedOwnerId = ''
+  applyRouteTrack()
+})
+
+// Треки могли быть уже загружены (возврат на страницу) — открываем трек из адреса сразу
+applyRouteTrack()
 
 function isHeatMode() {
   return viewMode.value === VIEW_HEAT
@@ -654,6 +826,9 @@ async function onDraftsSave() {
       ? `Загружено ${added.length} из ${payloads.length}. Не удалось: ${failed.join('; ')}`
       : `Не удалось загрузить: ${failed.join('; ')}`
   }
+
+  // Загруженный трек сразу открывается — пусть ссылка в адресе ведёт на него
+  syncRoute()
 }
 
 // Отмена: разобранные файлы выбрасываем, на сервер ничего не уходит
@@ -663,7 +838,12 @@ function onDraftsCancel() {
 
 // Приближаем карту к одному треку: в режиме линий по сегментам, в Heatmap по точкам
 function fitToTrack(track) {
-  if (!map || !leaflet) return
+  // Карта ещё не создана — приблизимся сразу после инициализации (см. onMounted)
+  if (!map || !leaflet) {
+    pendingFitTrack = track
+
+    return
+  }
 
   if (isHeatMode()) {
     fitHeatBounds([track])
@@ -674,7 +854,7 @@ function fitToTrack(track) {
   const latLngs = toLatLngSegments(track.segments).flat()
   if (!latLngs.length) return
 
-  map.fitBounds(leaflet.latLngBounds(latLngs), { padding: FIT_PADDING })
+  fitBoundsNow(leaflet.latLngBounds(latLngs))
 }
 
 // Другой пользователь: все его треки уже на карте, поэтому клик по строке просто
@@ -688,6 +868,7 @@ function focusOtherTrack(track) {
 function onTrackClick(track) {
   if (isOtherUserActive.value) {
     focusOtherTrack(track)
+    syncRoute()
 
     return
   }
@@ -698,16 +879,12 @@ function onTrackClick(track) {
 
   if (selectedId.value !== track.id) return
 
-  // Повторный клик по уже выбранному треку состояние не меняет, поэтому перерисовки
-  // не будет и приблизить карту нужно здесь
-  if (alreadySelected) {
-    fitToTrack(track)
+  // Открытый трек попадает в адрес страницы: ссылкой можно поделиться
+  syncRoute()
 
-    return
-  }
-
-  // Иначе приближение выполнит renderTracks, которому оставляем запрос
-  focusSelectedRequested = true
+  // При смене трека карту приблизит renderTracks (он показывает открытый трек крупно).
+  // Повторный клик по уже выбранному треку состояние не меняет — приближаем здесь
+  if (alreadySelected) fitToTrack(track)
 }
 
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
@@ -716,6 +893,8 @@ async function onRemoveTrack(id) {
 
   try {
     await removeTrack(id)
+    // Удалили открытый трек — адрес страницы больше на него не ссылается
+    syncRoute()
   } finally {
     removingId.value = null
   }
@@ -730,6 +909,9 @@ async function onMigrateLegacyTracks() {
   if (failed) {
     errorMessage.value = `Перенесено ${added}, осталось в браузере: ${failed}`
   }
+
+  // Перенесённые треки могли выбраться на карте — адрес страницы догоняет
+  syncRoute()
 }
 
 onMounted(async () => {
@@ -766,6 +948,14 @@ onMounted(async () => {
 
   // Рисуем то, что выбрано переключателем: линии трека или тепловую карту
   applyViewMode()
+
+  // Ссылка на трек могла открыться раньше карты: приближаемся к нему уже на готовой
+  if (pendingFitTrack) {
+    const track = pendingFitTrack
+
+    pendingFitTrack = null
+    fitToTrack(track)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -839,7 +1029,9 @@ onBeforeUnmount(() => {
 
     <p v-if="authRequired" class="track-map__notice">
       Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.
-      <NuxtLink class="track-map__link" to="/login">Войти</NuxtLink>
+      <NuxtLink class="track-map__link" :to="{ path: '/login', query: route.query }">
+        Войти
+      </NuxtLink>
     </p>
     <p v-else-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
 

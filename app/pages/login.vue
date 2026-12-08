@@ -15,6 +15,8 @@ useSeoMeta({ title: 'Вход — Mountain Tracks' })
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
+const route = useRoute()
+
 // Регистрация открыта всегда, но большинство приходит уже со своим аккаунтом
 const mode = ref('login')
 const username = ref('')
@@ -52,9 +54,16 @@ const canSubmit = computed(() => {
   )
 })
 
+// Адрес главной сохраняет параметры: открытый трек (?track=<id> или
+// ?user=<id>&track=<id> у чужого) должен открыться и после входа —
+// ссылку на трек можно дать и незалогиненному
+function homeRoute() {
+  return { path: '/', query: { ...route.query } }
+}
+
 // Уже авторизованы — форма не нужна
 if (data.value?.user) {
-  await navigateTo('/')
+  await navigateTo(homeRoute())
 }
 
 function switchMode(nextMode) {
@@ -87,7 +96,7 @@ async function submit() {
     })
 
     await refresh()
-    await navigateTo('/')
+    await navigateTo(homeRoute())
   } catch (error) {
     // Сервер кладёт текст ошибки в тело ответа
     errorMessage.value = error?.data?.message || 'Не удалось выполнить запрос, попробуйте ещё раз'
