@@ -1,4 +1,5 @@
 import { fetchTracks, isUnauthorized, toMessage } from '~/utils/trackApi'
+import { trackPointStep } from '~/utils/trackPoints'
 
 // Пользователи сервера и их треки: по клику на имя в блоке справа
 // все треки этого человека загружаются на карту.
@@ -18,6 +19,9 @@ export function useUsers() {
   // Ключ кэша общий с AuthBar: лишнего запроса не будет
   const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
   const currentUserId = computed(() => session.value?.user?.id ?? null)
+
+  // Тот же шаг прореживания точек, что и у своих треков (см. useTracks)
+  const pointStep = trackPointStep()
 
   const activeUser = computed(
     () => users.value.find((user) => user.id === activeUserId.value) ?? null
@@ -62,7 +66,8 @@ export function useUsers() {
     try {
       activeTracks.value = await fetchTracks(
         `/api/users/${userId}/tracks`,
-        (meta) => `/api/users/${userId}/tracks/${meta.id}`
+        (meta) => `/api/users/${userId}/tracks/${meta.id}`,
+        pointStep
       )
 
       return true

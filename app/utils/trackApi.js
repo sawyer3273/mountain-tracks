@@ -1,4 +1,5 @@
 import { parseGpx } from '~/utils/gpx'
+import { decimateSegments, DEFAULT_TRACK_POINT_STEP } from '~/utils/trackPoints'
 
 // Общая загрузка треков на клиенте: свои треки и треки других пользователей
 // приходят одинаково — метаданные списком плюс исходный GPX на каждый трек.
@@ -17,8 +18,10 @@ export function toMessage(error, fallback) {
   return typeof message === 'string' && message ? message : fallback
 }
 
-// Метаданные с сервера + разобранный GPX: карте и тепловому слою нужны именно сегменты
-export async function hydrateTrack(meta, gpxUrl) {
+// Метаданные с сервера + разобранный GPX: карте и тепловому слою нужны именно сегменты.
+// pointStep прореживает сегменты для отрисовки — длина и набор высоты считаются
+// по всем точкам трека, поэтому цифры в списке не меняются
+export async function hydrateTrack(meta, gpxUrl, pointStep = DEFAULT_TRACK_POINT_STEP) {
   try {
     const gpx = await $fetch(gpxUrl, { responseType: 'text' })
     const { segments, distanceKm, ascentM } = parseGpx(gpx)
@@ -29,7 +32,7 @@ export async function hydrateTrack(meta, gpxUrl) {
       createdAt: meta.createdAt,
       distanceKm,
       ascentM,
-      segments
+      segments: decimateSegments(segments, pointStep)
     }
   } catch {
     // Файл мог не сохраниться или не разобраться: трек остаётся в списке, но без линии
@@ -45,7 +48,7 @@ export async function hydrateTrack(meta, gpxUrl) {
 }
 
 // Список метаданных + GPX небольшими пачками, чтобы не забивать разом сеть и память
-export async function fetchTracks(listUrl, gpxUrlFor) {
+export async function fetchTracks(listUrl, gpxUrlFor, pointStep = DEFAULT_TRACK_POINT_STEP) {
   const { tracks: metas } = await $fetch(listUrl)
   const list = Array.isArray(metas) ? metas : []
   const hydrated = new Array(list.length)
@@ -54,7 +57,7 @@ export async function fetchTracks(listUrl, gpxUrlFor) {
   async function worker() {
     while (cursor < list.length) {
       const index = cursor++
-      hydrated[index] = await hydrateTrack(list[index], gpxUrlFor(list[index]))
+      hydrated[index] = await hydrateTrack(list[index], gpxUrlFor(list[index]), pointStep)
     }
   }
 

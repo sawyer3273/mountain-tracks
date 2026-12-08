@@ -1,6 +1,7 @@
 <script setup>
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
+import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -56,6 +57,9 @@ const errorMessage = ref('')
 const removingId = ref(null)
 // По умолчанию открываем тепловую карту: по ней сразу видно, где хожено чаще
 const viewMode = ref(VIEW_HEAT)
+// Шаг прореживания точек при отрисовке: NUXT_PUBLIC_TRACK_POINT_STEP,
+// по умолчанию каждая пятая точка — см. app/utils/trackPoints.js
+const pointStep = trackPointStep()
 
 let map = null
 let leaflet = null
@@ -314,12 +318,14 @@ function baseNameOf(fileName) {
 }
 
 // Разбираем один GPX-файл в черновик: текст уйдёт на сервер после подтверждения названия,
-// сегменты нужны карте
+// точки для карты берём прореженными — как и у треков, загруженных с сервера
 async function readDraft(file) {
   const gpx = await file.text()
 
   // parseGpx бросает ошибку с текстом для пользователя, если файл не разобрался
   const { segments, distanceKm, ascentM, name: gpxName } = parseGpx(gpx)
+  // Название подбираем по всем точкам, а не по прореженным: вершина может попасть
+  // между ними
   const { start, highest } = findKeyPoints(segments)
 
   return {
@@ -327,7 +333,7 @@ async function readDraft(file) {
     fileName: file.name,
     gpx,
     gpxName,
-    segments,
+    segments: decimateSegments(segments, pointStep),
     distanceKm,
     ascentM,
     start,

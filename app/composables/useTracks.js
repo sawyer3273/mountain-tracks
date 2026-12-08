@@ -1,5 +1,6 @@
 import { buildGpx } from '~/utils/gpx'
 import { fetchTracks, isUnauthorized, toMessage } from '~/utils/trackApi'
+import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 
 // Треки хранятся на сервере: список — метаданные из /api/tracks, сами треки — исходный GPX.
 // На клиенте к метаданным добавляются разобранные сегменты, чтобы карта и тепловой слой
@@ -67,6 +68,10 @@ export function useTracks() {
     () => tracks.value.find((track) => track.id === selectedId.value) ?? null
   )
 
+  // Шаг прореживания точек для карты читаем один раз в setup: настройка приходит
+  // из runtimeConfig и на ходу не меняется
+  const pointStep = trackPointStep()
+
   function resetTracks() {
     tracks.value = []
     selectedId.value = null
@@ -80,7 +85,11 @@ export function useTracks() {
     errorMessage.value = ''
 
     try {
-      tracks.value = await fetchTracks('/api/tracks', (meta) => `/api/tracks/${meta.id}`)
+      tracks.value = await fetchTracks(
+        '/api/tracks',
+        (meta) => `/api/tracks/${meta.id}`,
+        pointStep
+      )
       authRequired.value = false
 
       if (selectedId.value && !tracks.value.some((track) => track.id === selectedId.value)) {
@@ -205,7 +214,9 @@ export function useTracks() {
             createdAt: track.createdAt,
             distanceKm: legacy.distanceKm,
             ascentM: legacy.ascentM,
-            segments: legacy.segments
+            // В localStorage точки хранились все — на карту отдаём прореженные,
+            // как и у треков, загруженных с сервера
+            segments: decimateSegments(legacy.segments, pointStep)
           })
         } catch (error) {
           remaining.push(legacy)
