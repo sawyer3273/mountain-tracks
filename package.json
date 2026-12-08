@@ -13,6 +13,7 @@
     "@tmcw/togeojson": "^7.1.4",
     "leaflet": "^1.9.4",
     "leaflet.heat": "^1.0.1",
+    "maplibre-gl": "^6.21.0",
     "nodemailer": "^10.6.4",
     "nuxt": "^4.7.1",
     "vue": "^3.5.46",

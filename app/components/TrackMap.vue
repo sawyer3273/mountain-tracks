@@ -272,6 +272,22 @@ function clearProfileMarker() {
   profileMarker = null
 }
 
+// 3D-вид открытого трека: своя карта на MapLibre в модальном окне, Leaflet не трогаем
+const is3dOpen = ref(false)
+
+// Трек под 3D-видом — тот же, что у профиля высоты: свой или чужой открытый
+const track3dId = computed(() => profileTrack.value?.id ?? null)
+
+function open3dView() {
+  clearProfileMarker()
+  is3dOpen.value = true
+}
+
+// Открыли другой трек, пока 3D-вид был открыт, — окно закрываем: в нём старый трек
+watch(track3dId, () => {
+  is3dOpen.value = false
+})
+
 // Наведение на линию открытого трека подсвечивает ближайшую точку графика —
 // обратная связь к маркеру, который двигается по наведению на сам график
 function profileLineHandlers() {
@@ -1238,6 +1254,13 @@ onBeforeUnmount(() => {
 
     <div ref="mapEl" class="track-map__canvas" />
 
+    <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
+    <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
+      <button type="button" class="track-map__button track-map__button--3d" @click="open3dView">
+        3D
+      </button>
+    </div>
+
     <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
          точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
          «нет высоты») -->
@@ -1308,7 +1331,7 @@ onBeforeUnmount(() => {
           </dd>
         </div>
       </dl>
-      <p v-if="formatKcal(selectedTrack)" class="track-map__kcal-hint">{{ KCAL_HINT }}</p>
+      
     </template>
 
     <section
@@ -1372,6 +1395,16 @@ onBeforeUnmount(() => {
       Калории не считаются —
       <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
     </p>
+
+    <!-- 3D-вид: maplibre-gl грузится динамически, поэтому компонент — только на клиенте -->
+    <ClientOnly>
+      <Track3D
+        v-if="is3dOpen && profileTrack"
+        :segments="profileTrack.segments ?? []"
+        :name="profileTrack.name"
+        @close="is3dOpen = false"
+      />
+    </ClientOnly>
   </div>
 </template>
 
@@ -1412,6 +1445,23 @@ onBeforeUnmount(() => {
 .track-map__button:disabled {
   cursor: progress;
   opacity: 0.7;
+}
+
+/* Кнопка 3D-вида над профилем высоты: относится к открытому треку, а не к загрузке */
+.track-map__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.track-map__button--3d {
+  padding: 6px 14px;
+  font-size: 13px;
+  background: #1e293b;
+}
+
+.track-map__button--3d:hover:not(:disabled) {
+  background: #0f172a;
 }
 
 .track-map__input {
