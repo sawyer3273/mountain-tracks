@@ -32,17 +32,36 @@ function normalizeSegments(value) {
     .filter((segment) => segment.length > 1)
 }
 
-// Метаданные с сервера + точки для карты. Длина и набор высоты берутся из метаданных:
-// их посчитал при загрузке трека parseGpx по всем точкам, прореживание их не касается
-export async function hydrateTrack(meta, pointsUrl) {
-  const track = {
+// Число из метаданных или null: у треков прошлой версии новых полей ещё нет
+function numberOrNull(value) {
+  const number = Number(value)
+
+  return value === null || value === undefined || !Number.isFinite(number) ? null : number
+}
+
+// Метаданные сервера → трек для карты. Длину, набор высоты, время в движении и
+// калории считает сервер при загрузке (см. server/utils/trackMetrics.js).
+// У треков прошлой версии длина лежит в lengthKm, а метрик калорий нет —
+// оценку тогда считает карточка по сохранённым длине и набору высоты
+export function trackFromMeta(meta) {
+  return {
     id: meta.id,
     name: meta.name,
     createdAt: meta.createdAt,
-    distanceKm: Number(meta.lengthKm) || 0,
-    ascentM: Number(meta.ascentM) || 0,
+    distanceKm: numberOrNull(meta.distanceKm ?? meta.lengthKm) ?? 0,
+    ascentM: numberOrNull(meta.ascentM) ?? 0,
+    movingTimeMin: numberOrNull(meta.movingTimeMin),
+    kcal: numberOrNull(meta.kcal),
+    kcalActive: numberOrNull(meta.kcalActive),
+    timeEstimated: meta.timeEstimated === true,
     segments: []
   }
+}
+
+// Метаданные с сервера + точки для карты. Длина и набор высоты берутся из метаданных:
+// их посчитал при загрузке трека parseGpx по всем точкам, прореживание их не касается
+export async function hydrateTrack(meta, pointsUrl) {
+  const track = trackFromMeta(meta)
 
   try {
     const { segments } = await $fetch(pointsUrl)

@@ -1,6 +1,8 @@
 import { defineEventHandler, getHeader, readBody, setResponseStatus } from 'h3'
+import { profileWeightKg } from '#shared/utils/profile'
 import { fail } from '../../utils/apiResponse'
 import { getSessionUser } from '../../utils/session'
+import { computeTrackMetrics } from '../../utils/trackMetrics'
 import { MAX_GPX_BYTES, save } from '../../utils/trackStorage'
 
 // JSON-обёртка вокруг GPX добавляет немного служебных байт — даём запас на них,
@@ -27,12 +29,10 @@ export default defineEventHandler(async (event) => {
   if (size > MAX_GPX_BYTES) return fail(event, 413, TOO_BIG_MESSAGE)
   if (!/<gpx[\s>]/i.test(gpx)) return fail(event, 400, 'Файл не похож на GPX')
 
-  const track = await save(user.id, {
-    name: body?.name,
-    gpx,
-    lengthKm: body?.lengthKm,
-    ascentM: body?.ascentM
-  })
+  // Дистанцию, набор высоты, время в движении и калории считает сервер по GPX:
+  // длины, присланной клиентом, не доверяем
+  const metrics = computeTrackMetrics(gpx, profileWeightKg(user.weightKg))
+  const track = await save(user.id, { name: body?.name, gpx, metrics })
 
   setResponseStatus(event, 201)
 

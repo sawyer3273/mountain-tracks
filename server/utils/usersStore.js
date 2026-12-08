@@ -155,6 +155,26 @@ export function updateUserEmail(userId, email) {
   })
 }
 
+// Указать, изменить или убрать (weightKg = null) вес для оценки калорий.
+// Проверку диапазона делает вызывающий код: здесь только запись
+export function updateUserWeight(userId, weightKg) {
+  return withWriteLock(async () => {
+    const users = await readUsers()
+    const index = users.findIndex((user) => user.id === userId)
+
+    if (index === -1) return { status: 'not-found' }
+
+    // Поле появляется, только когда вес указан: пустых значений в файле не держим
+    const { weightKg: _previous, ...rest } = users[index]
+    const user = Number.isFinite(weightKg) ? { ...rest, weightKg } : rest
+
+    users[index] = user
+    await writeUsers(users)
+
+    return { status: 'ok', user }
+  })
+}
+
 // Меняем пароль и поднимаем версию сессий: все выданные ранее cookie станут недействительны
 export function updateUserPassword(userId, { salt, hash }) {
   return withWriteLock(async () => {

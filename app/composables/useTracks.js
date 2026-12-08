@@ -1,5 +1,5 @@
 import { buildGpx } from '~/utils/gpx'
-import { fetchTracks, isUnauthorized, toMessage } from '~/utils/trackApi'
+import { fetchTracks, isUnauthorized, toMessage, trackFromMeta } from '~/utils/trackApi'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 
 // Треки хранятся на сервере: список — метаданные из /api/tracks, точки для карты —
@@ -122,22 +122,13 @@ export function useTracks() {
         try {
           const { track } = await $fetch('/api/tracks', {
             method: 'POST',
-            body: {
-              name: payload.name,
-              gpx: payload.gpx,
-              lengthKm: payload.distanceKm,
-              ascentM: payload.ascentM
-            }
+            // Метрики (длина, набор высоты, время, калории) сервер считает сам по GPX
+            body: { name: payload.name, gpx: payload.gpx }
           })
 
-          added.push({
-            id: track.id,
-            name: track.name,
-            createdAt: track.createdAt,
-            distanceKm: payload.distanceKm,
-            ascentM: payload.ascentM,
-            segments: payload.segments
-          })
+          // Длину и набор высоты берём из ответа сервера, а не из браузера:
+          // в карточке трека должны быть те же числа, что и после перезагрузки
+          added.push({ ...trackFromMeta(track), segments: payload.segments })
         } catch (error) {
           if (isUnauthorized(error)) authRequired.value = true
 
@@ -202,18 +193,12 @@ export function useTracks() {
             body: {
               name: legacy.name,
               // В localStorage лежали только сегменты — собираем из них GPX обратно
-              gpx: buildGpx(legacy),
-              lengthKm: legacy.distanceKm,
-              ascentM: legacy.ascentM
+              gpx: buildGpx(legacy)
             }
           })
 
           moved.push({
-            id: track.id,
-            name: track.name,
-            createdAt: track.createdAt,
-            distanceKm: legacy.distanceKm,
-            ascentM: legacy.ascentM,
+            ...trackFromMeta(track),
             // В localStorage точки хранились все — на карту отдаём прореженные,
             // как и у треков, загруженных с сервера
             segments: decimateSegments(legacy.segments, pointStep)

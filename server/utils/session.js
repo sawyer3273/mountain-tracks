@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
+import { profileWeightKg } from '#shared/utils/profile'
 import { findUserById } from './usersStore'
 
 export const SESSION_COOKIE = 'mt_session'
@@ -106,10 +107,16 @@ export function toPublicUser(user) {
   return { id: user.id, username: user.username, createdAt: user.createdAt }
 }
 
-// Свои данные: email показываем только владельцу аккаунта, в списках пользователей его нет
+// Свои данные: email и вес показываем только владельцу аккаунта, в списках
+// пользователей их нет
 export function toOwnUser(user) {
   const publicUser = toPublicUser(user)
   if (!publicUser) return null
 
-  return { ...publicUser, email: user.email ?? null }
+  return {
+    ...publicUser,
+    email: user.email ?? null,
+    // Вес необязателен: без него калории в карточках треков не считаются
+    weightKg: profileWeightKg(user.weightKg)
+  }
 }

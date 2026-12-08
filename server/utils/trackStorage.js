@@ -53,6 +53,32 @@ function trackFile(userId, trackId) {
   return join(userDir(userId), `${trackId}.gpx`)
 }
 
+// Метаданные трека: длина лежит в distanceKm, у треков прошлой версии — в lengthKm.
+// Метрики калорий необязательны: у старых треков их нет, карточка считает оценку сама
+function normalizeTrackMeta(value) {
+  const distanceKm = finiteOrNull(value.distanceKm ?? value.lengthKm)
+
+  return {
+    id: value.id,
+    name: value.name,
+    createdAt: value.createdAt,
+    distanceKm: distanceKm ?? 0,
+    ascentM: finiteOrNull(value.ascentM) ?? 0,
+    // Время в движении: null, если оно не посчитано (треки до появления метрик)
+    movingTimeMin: finiteOrNull(value.movingTimeMin),
+    // kcal — «всего» (с обменом покоя), kcalActive — без него
+    kcal: finiteOrNull(value.kcal),
+    kcalActive: finiteOrNull(value.kcalActive),
+    timeEstimated: value.timeEstimated === true
+  }
+}
+
+function finiteOrNull(value) {
+  const number = Number(value)
+
+  return value === null || value === undefined || !Number.isFinite(number) ? null : number
+}
+
 function isTrackMeta(value) {
   return (
     value !== null &&
@@ -60,9 +86,7 @@ function isTrackMeta(value) {
     typeof value.id === 'string' &&
     ID_RE.test(value.id) &&
     typeof value.name === 'string' &&
-    typeof value.createdAt === 'string' &&
-    Number.isFinite(value.lengthKm) &&
-    Number.isFinite(value.ascentM)
+    typeof value.createdAt === 'string'
   )
 }
 
@@ -73,7 +97,9 @@ async function readIndex(dir) {
 
     const parsed = JSON.parse(raw)
 
-    return Array.isArray(parsed) ? parsed.filter(isTrackMeta) : []
+    // Приводим к одному виду: у треков прошлой версии длина лежит в lengthKm,
+    // а метрик калорий нет вовсе
+    return Array.isArray(parsed) ? parsed.filter(isTrackMeta).map(normalizeTrackMeta) : []
   } catch (error) {
     // Индекса ещё нет — у пользователя просто нет треков
     if (error?.code === 'ENOENT') return []
@@ -104,11 +130,25 @@ function normalizeName(value) {
   return name.length > NAME_MAX_LENGTH ? name.slice(0, NAME_MAX_LENGTH) : name
 }
 
-// Метрики не обязательны: если пришло что-то нечисловое, пишем 0
-function normalizeMetric(value) {
+// Метрики считает сервер (computeTrackMetrics), поэтому здесь только страховка
+// от нечисловых значений: длина — с точностью до 10 м, остальное — целыми
+function normalizeDistance(value) {
   const number = Number(value)
 
   return Number.isFinite(number) && number > 0 ? Math.round(number * 100) / 100 : 0
+}
+
+function normalizeWhole(value) {
+  const number = Number(value)
+
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : 0
+}
+
+// Калорий может не быть: в профиле не указан вес — тогда пишем null
+function normalizeKcal(value) {
+  const number = Number(value)
+
+  return Number.isFinite(number) && number > 0 ? Math.round(number / 10) * 10 : null
 }
 
 // Сколько треков у пользователя: для списка пользователей GPX читать не нужно
@@ -143,8 +183,9 @@ export async function get(userId, trackId) {
   }
 }
 
-// Сохраняем исходный GPX и метаданные; id и createdAt генерирует сервер
-export async function save(userId, { name, gpx, lengthKm, ascentM } = {}) {
+// Сохраняем исходный GPX и метаданные; id и createdAt генерирует сервер.
+// metrics приходят из computeTrackMetrics: клиент их не присылает
+export async function save(userId, { name, gpx, metrics } = {}) {
   const dir = userDir(userId)
 
   if (typeof gpx !== 'string' || !gpx.length) {
@@ -163,8 +204,12 @@ export async function save(userId, { name, gpx, lengthKm, ascentM } = {}) {
     id,
     name: normalizeName(name),
     createdAt: new Date().toISOString(),
-    lengthKm: normalizeMetric(lengthKm),
-    ascentM: normalizeMetric(ascentM)
+    distanceKm: normalizeDistance(metrics?.distanceKm),
+    ascentM: normalizeWhole(metrics?.ascentM),
+    movingTimeMin: normalizeWhole(metrics?.movingTimeMin),
+    kcal: normalizeKcal(metrics?.kcal),
+    kcalActive: normalizeKcal(metrics?.kcalActive),
+    timeEstimated: metrics?.timeEstimated === true
   }
 
   const file = join(dir, `${id}.gpx`)

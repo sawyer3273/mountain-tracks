@@ -1,4 +1,5 @@
 <script setup>
+import { estimateCalories, naismithMinutes, roundKcal } from '#shared/utils/trackCalories'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
@@ -70,6 +71,9 @@ const {
   clearActiveUser
 } = useUsers()
 
+// Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
+const { weightKg } = useProfile()
+
 // Адрес страницы: в нём живёт id открытого трека (см. блок «Адрес страницы» ниже)
 const route = useRoute()
 const router = useRouter()
@@ -119,6 +123,53 @@ function formatDistance(distanceKm) {
 
 function formatAscent(ascentM) {
   return `${metersFormat.format(ascentM)} м`
+}
+
+// Калории — всегда оценка, поэтому и в интерфейсе «≈» и округление до 10 ккал
+const KCAL_HINT =
+  'Оценка по формуле ACSM, точность ±20–30%, зависит от веса, рюкзака и рельефа'
+
+// Калории трека считаем по сохранённым длине, набору высоты и времени в движении,
+// а вес берём из профиля: после смены веса оценка пересчитывается сама.
+// Формула аддитивна по участкам, поэтому пересчёт по суммарным метрикам даёт то же
+// значение, что и расчёт по каждому участку при загрузке трека на сервере
+function trackCalories(track) {
+  if (!weightKg.value || !track) return null
+
+  const estimate = estimateCalories({
+    distanceKm: track.distanceKm,
+    ascentM: track.ascentM,
+    movingTimeMin: track.movingTimeMin,
+    weightKg: weightKg.value
+  })
+
+  return estimate ? roundKcal(estimate.total) : null
+}
+
+// Готовая подпись «≈ 640 ккал»; пустая строка — калории показать нечем
+function formatKcal(track) {
+  const kcal = trackCalories(track)
+
+  return kcal === null ? '' : `≈ ${metersFormat.format(kcal)} ккал`
+}
+
+// Время в движении. Если в GPX не было отметок времени, метаданные содержат оценку
+// по правилу Нейсмита — так и подписываем
+function formatMovingTime(track) {
+  const minutes =
+    Number(track?.movingTimeMin) > 0
+      ? Number(track.movingTimeMin)
+      : naismithMinutes({ distanceKm: track?.distanceKm, ascentM: track?.ascentM })
+
+  const total = Math.round(minutes)
+  if (!(total > 0)) return '—'
+
+  const hours = Math.floor(total / 60)
+  const rest = total % 60
+  const text = hours ? `${hours} ч${rest ? ` ${rest} мин` : ''}` : `${rest} мин`
+  const estimated = track?.timeEstimated === true || !(Number(track?.movingTimeMin) > 0)
+
+  return estimated ? `${text} (оценка)` : text
 }
 
 // Список под картой показывает то, что сейчас на карте: свои треки или треки
@@ -1054,16 +1105,33 @@ onBeforeUnmount(() => {
     <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
 
     <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
-    <dl v-if="selectedTrack && !isOtherUserActive" class="track-map__stats">
-      <div class="track-map__stat">
-        <dt>Длина трека</dt>
-        <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
-      </div>
-      <div class="track-map__stat">
-        <dt>Набор высоты</dt>
-        <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
-      </div>
-    </dl>
+    <template v-if="selectedTrack && !isOtherUserActive">
+      <dl class="track-map__stats">
+        <div class="track-map__stat">
+          <dt>Длина трека</dt>
+          <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
+        </div>
+        <div class="track-map__stat">
+          <dt>Набор высоты</dt>
+          <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
+        </div>
+        <div class="track-map__stat">
+          <dt>Время в движении</dt>
+          <dd>{{ formatMovingTime(selectedTrack) }}</dd>
+        </div>
+        <div class="track-map__stat">
+          <dt>Калории</dt>
+          <!-- Без веса в профиле калории не считаются: вместо числа — ссылка на профиль -->
+          <dd v-if="formatKcal(selectedTrack)" class="track-map__kcal" :title="KCAL_HINT">
+            {{ formatKcal(selectedTrack) }}
+          </dd>
+          <dd v-else>
+            <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+          </dd>
+        </div>
+      </dl>
+      <p v-if="formatKcal(selectedTrack)" class="track-map__kcal-hint">{{ KCAL_HINT }}</p>
+    </template>
 
     <section
       v-if="displayedTracks.length"
@@ -1082,6 +1150,9 @@ onBeforeUnmount(() => {
             <span class="track-map__item-name">{{ track.name }}</span>
             <span class="track-map__item-meta">
               {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+              <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
+                · {{ formatKcal(track) }}
+              </span>
             </span>
           </button>
           <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
@@ -1098,6 +1169,15 @@ onBeforeUnmount(() => {
         </li>
       </ul>
     </section>
+
+    <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
+    <p
+      v-if="!weightKg && displayedTracks.length && !(selectedTrack && !isOtherUserActive)"
+      class="track-map__kcal-hint"
+    >
+      Калории не считаются —
+      <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+    </p>
   </div>
 </template>
 
@@ -1317,6 +1397,22 @@ onBeforeUnmount(() => {
   color: #1e293b;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* Калории — оценка, поэтому подчёркиваем пунктиром: по наведению видна подсказка */
+.track-map__kcal {
+  color: #2f855a;
+  text-decoration: underline dotted #94a3b8;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.track-map__kcal-hint {
+  margin: 0;
+  padding: 0 14px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .track-map__tracks {
