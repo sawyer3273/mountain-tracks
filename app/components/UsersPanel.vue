@@ -8,6 +8,7 @@ const {
   activeTracks,
   activeUser,
   activeUserId,
+  isOtherUserActive,
   isLoadingTracks,
   activeTracksError,
   currentUserId,
@@ -81,6 +82,10 @@ function tracksCountLabel(count) {
         >
           Скрыть
         </button>
+        <!-- Свои треки возвращаются на карту вместе с «Скрыть» или повторным кликом -->
+        <p v-if="isOtherUserActive && !isLoadingTracks" class="users-panel__hint">
+          Свои треки на карте скрыты.
+        </p>
       </div>
 
       <p v-if="activeTracksError" class="users-panel__error" role="alert">
@@ -207,6 +212,14 @@ function tracksCountLabel(count) {
 
 .users-panel__clear:hover {
   background: #f1f5f9;
+}
+
+/* Пояснение, почему свои треки пропали с карты */
+.users-panel__hint {
+  flex: 1 1 100%;
+  margin: 0;
+  color: #2c5282;
+  font-size: 12px;
 }
 
 .users-panel__notice {

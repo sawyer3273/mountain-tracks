@@ -39,8 +39,9 @@ const {
   migrateLegacyTracks
 } = useTracks()
 
-// Треки пользователя, выбранного в блоке справа от карты
-const { activeTracks } = useUsers()
+// Треки пользователя, выбранного в блоке справа от карты. Пока показан другой человек,
+// свои треки на карте не рисуются — иначе линии и тепловая карта смешиваются
+const { activeTracks, activeUser, activeUserId, isOtherUserActive } = useUsers()
 
 const mapEl = ref(null)
 const fileInputEl = ref(null)
@@ -76,6 +77,31 @@ function formatDistance(distanceKm) {
 
 function formatAscent(ascentM) {
   return `${metersFormat.format(ascentM)} м`
+}
+
+// Список под картой показывает то, что сейчас на карте: свои треки или треки
+// выбранного пользователя
+const displayedTracks = computed(() =>
+  isOtherUserActive.value ? activeTracks.value : tracks.value
+)
+
+// Заголовок списка: у чужих треков сразу видно, чьи они
+const displayedTracksTitle = computed(() => {
+  if (!isOtherUserActive.value) return 'Загруженные треки'
+
+  const name = activeUser.value?.username
+
+  return name ? `Треки пользователя ${name}` : 'Треки другого пользователя'
+})
+
+// Трек другого пользователя, к которому карту приблизили кликом в списке
+const otherTrackId = ref(null)
+
+// Подсветка строки: у своих треков — выбранный, у чужих — тот, к которому приблизились
+function isTrackActive(track) {
+  const activeId = isOtherUserActive.value ? otherTrackId.value : selectedId.value
+
+  return track.id === activeId
 }
 
 // Текст кнопки загрузки: показываем, на каком шаге она сейчас
@@ -126,7 +152,11 @@ function renderTracks() {
 
   const lines = []
 
-  const ownSegments = selectedTrack.value ? toLatLngSegments(selectedTrack.value.segments) : []
+  // Свой трек рисуем, только если на карте не показывают другого пользователя
+  const ownSegments =
+    !isOtherUserActive.value && selectedTrack.value
+      ? toLatLngSegments(selectedTrack.value.segments)
+      : []
   if (ownSegments.length) {
     trackLayer = layerFromSegments(ownSegments, TRACK_STYLE).addTo(map)
     lines.push(...ownSegments)
@@ -158,7 +188,12 @@ function updateHeatLayer() {
   // В режиме линий тепловой слой скрыт — не тратим время на пересчёт точек
   if (!heatLayer || !isHeatMode()) return
 
-  const ownTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
+  // Пока на карте треки другого пользователя, свои точки в тепловой слой не подмешиваем
+  const ownTracks = isOtherUserActive.value
+    ? []
+    : tracks.value.length
+      ? tracks.value
+      : [selectedTrack.value].filter(Boolean)
 
   heatLayer.setLatLngs(buildHeatPoints([...ownTracks, ...activeTracks.value]))
 }
@@ -204,6 +239,27 @@ watch(
   },
   { flush: 'post' }
 )
+
+// Выбрали или скрыли другого пользователя — свои треки уходят с карты и возвращаются.
+// applyViewMode умеет и перерисовать линии, и пересобрать тепловой слой
+watch(isOtherUserActive, applyViewMode, { flush: 'post' })
+
+// Вернулись к своим трекам — в режиме Heatmap снова показываем свои точки
+watch(
+  isOtherUserActive,
+  (activeOtherUser) => {
+    if (activeOtherUser || !isHeatMode()) return
+
+    const ownTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
+    fitHeatBounds(ownTracks)
+  },
+  { flush: 'post' }
+)
+
+// Сменили или скрыли пользователя — подсвеченный трек из прежнего списка не актуален
+watch(activeUserId, () => {
+  otherTrackId.value = null
+})
 
 function isHeatMode() {
   return viewMode.value === VIEW_HEAT
@@ -404,6 +460,36 @@ function onDraftsCancel() {
   drafts.value = []
 }
 
+// Другой пользователь: все его треки уже на карте, поэтому клик по строке просто
+// приближает карту к выбранному — в режиме линий по сегментам, в Heatmap по точкам
+function focusOtherTrack(track) {
+  otherTrackId.value = track.id
+
+  if (!map || !leaflet) return
+
+  if (isHeatMode()) {
+    fitHeatBounds([track])
+
+    return
+  }
+
+  const latLngs = toLatLngSegments(track.segments).flat()
+  if (!latLngs.length) return
+
+  map.fitBounds(leaflet.latLngBounds(latLngs), { padding: FIT_PADDING })
+}
+
+// Клик по строке списка: свой трек выбираем, к чужому приближаем карту
+function onTrackClick(track) {
+  if (isOtherUserActive.value) {
+    focusOtherTrack(track)
+
+    return
+  }
+
+  selectTrack(track.id)
+}
+
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
 async function onRemoveTrack(id) {
   removingId.value = id
@@ -551,7 +637,8 @@ onBeforeUnmount(() => {
     <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
     <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
 
-    <dl v-if="selectedTrack" class="track-map__stats">
+    <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
+    <dl v-if="selectedTrack && !isOtherUserActive" class="track-map__stats">
       <div class="track-map__stat">
         <dt>Длина трека</dt>
         <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
@@ -562,22 +649,28 @@ onBeforeUnmount(() => {
       </div>
     </dl>
 
-    <section v-if="tracks.length" class="track-map__tracks" aria-label="Загруженные треки">
-      <h2 class="track-map__tracks-title">Загруженные треки</h2>
+    <section
+      v-if="displayedTracks.length"
+      class="track-map__tracks"
+      :aria-label="displayedTracksTitle"
+    >
+      <h2 class="track-map__tracks-title">{{ displayedTracksTitle }}</h2>
       <ul class="track-map__list">
         <li
-          v-for="track in tracks"
+          v-for="track in displayedTracks"
           :key="track.id"
           class="track-map__item"
-          :class="{ 'track-map__item--active': track.id === selectedId }"
+          :class="{ 'track-map__item--active': isTrackActive(track) }"
         >
-          <button type="button" class="track-map__item-button" @click="selectTrack(track.id)">
+          <button type="button" class="track-map__item-button" @click="onTrackClick(track)">
             <span class="track-map__item-name">{{ track.name }}</span>
             <span class="track-map__item-meta">
               {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
             </span>
           </button>
+          <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
           <button
+            v-if="!isOtherUserActive"
             type="button"
             class="track-map__item-remove"
             :aria-label="`Удалить трек ${track.name}`"

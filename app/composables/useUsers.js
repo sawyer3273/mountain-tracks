@@ -23,6 +23,12 @@ export function useUsers() {
     () => users.value.find((user) => user.id === activeUserId.value) ?? null
   )
 
+  // На карте показан другой человек: его треки не должны смешиваться со своими,
+  // поэтому на это время свои линии и свои точки теплового слоя прячутся
+  const isOtherUserActive = computed(
+    () => Boolean(activeUserId.value) && activeUserId.value !== currentUserId.value
+  )
+
   // Свои треки: их число показываем в списке и обновляем после загрузки и удаления
   const ownTracks = useState('tracks:list', () => [])
 
@@ -138,6 +144,7 @@ export function useUsers() {
     hasLoadedUsers: readonly(hasLoadedUsers),
     usersError: readonly(usersError),
     activeUser,
+    isOtherUserActive,
     activeUserId: readonly(activeUserId),
     activeTracks: readonly(activeTracks),
     isLoadingTracks: readonly(isLoadingTracks),
