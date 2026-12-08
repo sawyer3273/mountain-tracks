@@ -11,6 +11,7 @@ import {
 } from '#shared/utils/trackDate'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
+import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
@@ -43,10 +44,6 @@ const PROFILE_POINT_STYLE = {
 }
 // Параметры теплового слоя leaflet.heat
 const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
-// Режимы отображения карты: линии треков или тепловая карта
-const VIEW_TRACKS = 'tracks'
-const VIEW_HEAT = 'heat'
-const VIEW_MODE_STORAGE_KEY = 'mountain-tracks.view-mode'
 // Открытый трек хранится в адресе страницы: /?track=<id> — свои треки, чужой трек
 // открывается ссылкой /?user=<id>&track=<id> (см. блок «Адрес страницы» ниже)
 const ROUTE_TRACK_KEY = 'track'
@@ -98,6 +95,9 @@ const { weightKg } = useProfile()
 const route = useRoute()
 const router = useRouter()
 
+// Переключатель видов может попросить режим «все треки в 3D» — решает страница
+const emit = defineEmits(['open-3d'])
+
 const mapEl = ref(null)
 const fileInputEl = ref(null)
 // График высоты: его методы нужны, чтобы подсвечивать точку при наведении на линию
@@ -111,8 +111,9 @@ let draftSeq = 0
 const errorMessage = ref('')
 // id трека, который сейчас удаляется: кнопка «×» на это время недоступна
 const removingId = ref(null)
-// По умолчанию открываем тепловую карту: по ней сразу видно, где хожено чаще
-const viewMode = ref(VIEW_HEAT)
+// Вид карты (треки или тепловая карта) живёт в общем состоянии: переключатель
+// стоит над картой, а выбор переживает переход в 3D-обзор и обратно
+const { viewMode, isHeatMode, setViewMode, readStoredViewMode } = useMapViewMode()
 // Шаг прореживания точек при отрисовке: NUXT_PUBLIC_TRACK_POINT_STEP,
 // по умолчанию каждая пятая точка — см. app/utils/trackPoints.js
 const pointStep = trackPointStep()
@@ -443,7 +444,7 @@ function renderTracks() {
   map.invalidateSize()
 
   // В режиме тепловой карты линии треков не рисуем и подписывать нечего
-  if (isHeatMode()) return
+  if (isHeatMode.value) return
 
   const entries = drawnTrackEntries()
   if (!entries.length) return
@@ -533,7 +534,7 @@ watch(otherTrackId, renderTracks, { flush: 'post' })
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
 function syncLabels() {
-  if (!map || !leaflet || isHeatMode()) return
+  if (!map || !leaflet || isHeatMode.value) return
 
   const entries = drawnTrackEntries()
   const seen = new Set()
@@ -596,7 +597,7 @@ function updateLabelsVisibility() {
 // если своих треков ещё нет — по показанному треку
 function updateHeatLayer() {
   // В режиме линий тепловой слой скрыт — не тратим время на пересчёт точек
-  if (!heatLayer || !isHeatMode()) return
+  if (!heatLayer || !isHeatMode.value) return
 
   // Пока на карте треки другого пользователя, свои точки в тепловой слой не подмешиваем
   const ownTracks = isOtherUserActive.value
@@ -636,7 +637,7 @@ function fitHeatBounds(tracksToFit) {
 watch(
   selectedTrack,
   (track) => {
-    if (track && isHeatMode()) fitToTrack(track)
+    if (track && isHeatMode.value) fitToTrack(track)
   },
   { flush: 'post' }
 )
@@ -646,7 +647,7 @@ watch(
 watch(
   activeTracks,
   (list) => {
-    if (!list.length || !isHeatMode()) return
+    if (!list.length || !isHeatMode.value) return
 
     // Открытый чужой трек важнее общего вида: повторная загрузка списка не должна
     // отменять приближение к треку из ссылки или из клика по строке
@@ -665,7 +666,7 @@ watch(isOtherUserActive, applyViewMode, { flush: 'post' })
 watch(
   isOtherUserActive,
   (activeOtherUser) => {
-    if (activeOtherUser || !isHeatMode()) return
+    if (activeOtherUser || !isHeatMode.value) return
 
     const ownTracks = tracks.value.length ? tracks.value : [selectedTrack.value].filter(Boolean)
     fitHeatBounds(ownTracks)
@@ -816,33 +817,16 @@ watch(currentUserId, () => {
 // Треки могли быть уже загружены (возврат на страницу) — открываем трек из адреса сразу
 applyRouteTrack()
 
-function isHeatMode() {
-  return viewMode.value === VIEW_HEAT
-}
-
-// Сохранённый режим читаем только на клиенте: localStorage недоступен на сервере
+// Сохранённый вид читаем только на клиенте: localStorage недоступен на сервере
 function readViewMode() {
-  try {
-    const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)
-    if (saved === VIEW_TRACKS || saved === VIEW_HEAT) viewMode.value = saved
-  } catch {
-    // Приватный режим или отключённое хранилище — остаёмся на режиме по умолчанию
-  }
-}
-
-function persistViewMode() {
-  try {
-    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode.value)
-  } catch {
-    // Не критично: переключатель работает, просто выбор не запомнится
-  }
+  readStoredViewMode()
 }
 
 // Показываем либо линии треков, либо тепловую карту
 function applyViewMode() {
   if (!map || !leaflet) return
 
-  if (isHeatMode()) {
+  if (isHeatMode.value) {
     clearLayers()
     if (heatLayer && !map.hasLayer(heatLayer)) heatLayer.addTo(map)
     updateHeatLayer()
@@ -855,12 +839,21 @@ function applyViewMode() {
   map.invalidateSize()
 }
 
-function setViewMode(mode) {
-  if (viewMode.value === mode) return
+// Вид могли сменить не только на этой карте, но и в 3D-обзоре — следуем за состоянием
+watch(viewMode, () => applyViewMode(), { flush: 'post' })
 
-  viewMode.value = mode
-  persistViewMode()
-  applyViewMode()
+// Переключатель видов: он же третий пункт «3D все треки» — это уже другой режим
+// страницы, поэтому о нём сообщаем наверх событием, а не меняем вид карты
+const switcherMode = computed(() => (isHeatMode.value ? VIEW_HEAT : VIEW_TRACKS))
+
+function onViewModeChange(next) {
+  if (next === VIEW_3D_TRACKS) {
+    emit('open-3d')
+
+    return
+  }
+
+  setViewMode(next)
 }
 
 // Название из имени файла: запасной вариант, пока карта не подсказала своё
@@ -1071,7 +1064,7 @@ function fitToTrack(track) {
     return
   }
 
-  if (isHeatMode()) {
+  if (isHeatMode.value) {
     fitHeatBounds([track])
 
     return
@@ -1220,26 +1213,12 @@ onBeforeUnmount(() => {
         multiple
         @change="onFileChange"
       >
-      <div class="track-map__modes" role="group" aria-label="Режим отображения карты">
-        <button
-          type="button"
-          class="track-map__mode"
-          :class="{ 'track-map__mode--active': !isHeatMode() }"
-          :aria-pressed="!isHeatMode()"
-          @click="setViewMode(VIEW_TRACKS)"
-        >
-          Треки
-        </button>
-        <button
-          type="button"
-          class="track-map__mode"
-          :class="{ 'track-map__mode--active': isHeatMode() }"
-          :aria-pressed="isHeatMode()"
-          @click="setViewMode(VIEW_HEAT)"
-        >
-          Heatmap
-        </button>
-      </div>
+      <!-- Вид карты: линии треков, тепловая карта или обзор всех треков в 3D -->
+      <MapViewModes
+        class="track-map__modes"
+        :mode="switcherMode"
+        @change="onViewModeChange"
+      />
     </div>
 
     <TrackDrafts
@@ -1468,43 +1447,10 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* Переключатель «Треки / Heatmap» над картой */
+/* Переключатель видов над картой: треки, тепловая карта, все треки в 3D.
+   Сам вид переключателя — в components/MapViewModes.vue, здесь только его место */
 .track-map__modes {
-  display: inline-flex;
-  gap: 2px;
   margin-left: auto;
-  padding: 2px;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
-  background: #f1f5f9;
-}
-
-.track-map__mode {
-  padding: 6px 16px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: #475569;
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.track-map__mode:hover:not(.track-map__mode--active) {
-  color: #1e293b;
-}
-
-.track-map__mode--active {
-  background: #fff;
-  color: #1e293b;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
-}
-
-.track-map__mode:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
 }
 
 .track-map__canvas {
@@ -1785,15 +1731,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
-  /* Переключатель режима занимает отдельную строку во всю ширину */
+  /* Переключатель видов занимает отдельную строку во всю ширину */
   .track-map__modes {
     flex: 1 1 100%;
     margin-left: 0;
-  }
-
-  .track-map__mode {
-    flex: 1 1 0;
-    padding: 8px 12px;
   }
 
   .track-map__stats {

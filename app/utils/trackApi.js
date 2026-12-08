@@ -98,3 +98,92 @@ export async function fetchTracks(listUrl, pointsUrlFor) {
   return hydrated
 }
 
+// Одна линия упрощённой геометрии: [lon, lat] без высоты
+function normalizeLine(value) {
+  if (!Array.isArray(value)) return []
+
+  return value.filter(
+    (point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])
+  )
+}
+
+// Границы по линиям: страховка на случай, если сервер bbox не прислал
+function boundsOfLines(lines) {
+  let minLon = Infinity
+  let minLat = Infinity
+  let maxLon = -Infinity
+  let maxLat = -Infinity
+
+  for (const line of lines) {
+    for (const [lon, lat] of line) {
+      if (lon < minLon) minLon = lon
+      if (lon > maxLon) maxLon = lon
+      if (lat < minLat) minLat = lat
+      if (lat > maxLat) maxLat = lat
+    }
+  }
+
+  return Number.isFinite(minLon) ? [[minLon, minLat], [maxLon, maxLat]] : null
+}
+
+function normalizeBbox(value, lines) {
+  if (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every(
+      (corner) =>
+        Array.isArray(corner) && Number.isFinite(corner[0]) && Number.isFinite(corner[1])
+    )
+  ) {
+    return value
+  }
+
+  return boundsOfLines(lines)
+}
+
+// Один трек обзора: сервер отдаёт упрощённую линию (coords) и bbox.
+// Треки без линии (файл потерялся) на карту не попадают
+function overviewFromServer(value) {
+  if (value === null || typeof value !== 'object') return null
+  if (typeof value.id !== 'string' || typeof value.name !== 'string') return null
+
+  const lines = (Array.isArray(value.coords) ? value.coords : [])
+    .map(normalizeLine)
+    .filter((line) => line.length > 1)
+
+  if (!lines.length) return null
+
+  return {
+    id: value.id,
+    name: value.name,
+    startedAt: typeof value.startedAt === 'string' ? value.startedAt : null,
+    distanceKm: numberOrNull(value.distanceKm) ?? 0,
+    ascentM: numberOrNull(value.ascentM) ?? 0,
+    lines,
+    bbox: normalizeBbox(value.bbox, lines)
+  }
+}
+
+// Обзор треков для режима «все треки в 3D»: лёгкая геометрия вместо полных
+// точек, поэтому список рисуется сразу, а тяжёлые точки докачиваются по выбору.
+// С userId приходят треки другого пользователя — их в 3D показывает тот же режим
+export async function fetchTrackOverview(userId = null) {
+  const url = userId
+    ? `/api/tracks/overview?user=${encodeURIComponent(userId)}`
+    : '/api/tracks/overview'
+  const { tracks } = await $fetch(url)
+
+  return (Array.isArray(tracks) ? tracks : []).map(overviewFromServer).filter(Boolean)
+}
+
+// Полная геометрия одного трека — только для выбранного трека (пролёт по линии).
+// Чужой трек живёт по другому адресу — с id владельца
+export async function fetchTrackSegments(trackId, userId = null) {
+  const base = userId
+    ? `/api/users/${encodeURIComponent(userId)}/tracks/${encodeURIComponent(trackId)}`
+    : `/api/tracks/${encodeURIComponent(trackId)}`
+  const { segments } = await $fetch(`${base}/points`)
+
+  return normalizeSegments(segments)
+}
+

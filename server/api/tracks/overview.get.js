@@ -1,0 +1,23 @@
+import { defineEventHandler, getQuery } from 'h3'
+import { fail } from '../../utils/apiResponse'
+import { getSessionUser, toPublicUser } from '../../utils/session'
+import { overview as listOverview } from '../../utils/trackStorage'
+import { findUserById } from '../../utils/usersStore'
+
+// Обзор треков для режима «все треки в 3D»: метаданные плюс упрощённая линия и bbox.
+// Полные точки не отдаём — их докачивает /api/tracks/:id/points, когда трек выбран.
+// С ?user=<id> отдаём треки выбранного пользователя: в 3D видно то же, что и на карте,
+// где чужой пользователь показан вместо своих треков
+export default defineEventHandler(async (event) => {
+  const viewer = await getSessionUser(event)
+  if (!viewer) return fail(event, 401, 'Требуется вход')
+
+  const userParam = getQuery(event).user
+
+  if (!userParam) return { tracks: await listOverview(viewer.id) }
+
+  const owner = await findUserById(typeof userParam === 'string' ? userParam : '')
+  if (!owner) return fail(event, 404, 'Пользователь не найден')
+
+  return { user: toPublicUser(owner), tracks: await listOverview(owner.id) }
+})

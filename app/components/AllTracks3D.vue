@@ -1,0 +1,1368 @@
+<script setup>
+// Режим «все треки в 3D»: обзор всех треков сразу на MapLibre GL с рельефом.
+// Стиль карты, высоты, рельеф, курсор и облёт берутся из общих модулей
+// (app/utils/map3d.js и app/composables/use*.js) — тех же, что у 3D-вида одного
+// трека. Здесь только своё: линии всех треков, легенда, список и карточка.
+// Полные точки треков не грузятся: список приходит упрощённой геометрией
+// (/api/tracks/overview), а точки выбранного трека докачиваются по требованию.
+import { estimateCalories, naismithMinutes, roundKcal } from '#shared/utils/trackCalories'
+import {
+  formatTrackDate,
+  groupTracksByYear,
+  sortTracksByDate,
+  trackYearOf
+} from '#shared/utils/trackDate'
+import { fetchTrackOverview, fetchTrackSegments, isUnauthorized, toMessage } from '~/utils/trackApi'
+import {
+  FLIGHT_PITCH,
+  OVERVIEW_PADDING,
+  OVERVIEW_PITCH,
+  START_PITCH,
+  addFlightCursorImage,
+  elevationTilesUrl,
+  map3dStyle,
+  unionBounds
+} from '~/utils/map3d'
+import { VIEW_3D_TRACKS } from '~/utils/mapViews'
+
+const emit = defineEmits(['open-track', 'show-map'])
+
+// «Открыть трек» на обычной карте: чужой трек открывается по ссылке с id владельца
+function openTrack(track) {
+  emit('open-track', { id: track.id, ownerId: viewedUserId.value })
+}
+
+// Возврат к своим трекам прямо из 3D. Адрес мог указывать на чужого пользователя
+// (?user=<id>) — его убираем, иначе карта снова откроет его треки по ссылке
+function showOwnTracks() {
+  clearActiveUser()
+
+  if (!route.query.user) return
+
+  const query = { ...route.query }
+
+  delete query.user
+  router.replace({ query })
+}
+
+// Переключатель видов над картой: «Треки» и «Heatmap» — это возврат на обычную карту
+// с выбранным видом, третий пункт (3D) — текущий режим, на него не реагируем
+function onViewModeChange(next) {
+  if (next === VIEW_3D_TRACKS) return
+
+  emit('show-map', next)
+}
+
+const config = useRuntimeConfig()
+const route = useRoute()
+const router = useRouter()
+// Адрес плиток высот — тот же, что у 3D-вида одного трека
+const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
+
+// Палитра из 8 различимых цветов: по цвету на год, легенда — под картой
+const PALETTE = [
+  '#e8590c',
+  '#1c7ed6',
+  '#2f9e44',
+  '#ae3ec9',
+  '#f08c00',
+  '#0c8599',
+  '#e03131',
+  '#5f3dc4'
+]
+// Треки без даты — нейтральный серый: год им не назначить
+const NO_YEAR_COLOR = '#868e96'
+
+const SOURCE_ID = 'all-tracks'
+const CASING_LAYER_ID = 'all-tracks-casing'
+const LINE_LAYER_ID = 'all-tracks-line'
+const LINE_LAYERS = [CASING_LAYER_ID, LINE_LAYER_ID]
+// Ширины и прозрачность: выбранный трек толще и ярче, остальные приглушены
+const CASING_WIDTH = 6
+const CASING_WIDTH_ACTIVE = 9
+const LINE_WIDTH = 3
+const LINE_WIDTH_ACTIVE = 5
+const LINE_OPACITY = 0.6
+const CASING_OPACITY = 0.75
+// Подписи названий в 3D — только на близком масштабе, иначе они наезжают друг на друга
+const LABELS_MIN_ZOOM = 11
+// Поиск по названию нужен только длинному списку
+const SEARCH_MIN_TRACKS = 50
+// Дальше этого приближаться к одному треку не нужно: линия и так во весь экран
+const MAX_TRACK_ZOOM = 15
+
+const containerEl = ref(null)
+// Список треков грузится с сервера, 3D-карта поднимается следом
+const isLoading = ref(true)
+const loadError = ref('')
+const authRequired = ref(false)
+const mapError = ref('')
+const isMapReady = ref(false)
+const tracks = ref([])
+const selectedId = ref(null)
+const search = ref('')
+// На мобильных список свёрнут: карта и карточка важнее
+const isPanelOpen = ref(false)
+const isLoadingGeometry = ref(false)
+// Пролёт уже готовится: точки трека докачиваются, повторное нажатие игнорируем
+const isPreparingFlight = ref(false)
+
+const { weightKg } = useProfile()
+
+// 3D показывает те же треки, что и обычная карта: если в блоке справа выбран
+// другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
+// и для точек, которые докачиваются под пролёт
+const { activeUserId, activeUser, isOtherUserActive, clearActiveUser } = useUsers()
+const viewedUserId = computed(() => (isOtherUserActive.value ? activeUserId.value : null))
+const viewedUser = computed(() => (isOtherUserActive.value ? activeUser.value : null))
+
+// Рельеф не загрузился: сообщение и плоская карта с треками
+const {
+  reliefError,
+  startTimer: startReliefTimer,
+  attach: attachRelief
+} = useMap3dRelief({ elevationUrl: ELEVATION_URL, onFail: onReliefFail })
+
+// Облёт выбранного трека: камера, курс и курсор-шарик — общий композабл
+const {
+  isFlying,
+  stop: stopFlightAnim,
+  toggle: toggleFlightAnim
+} = useTrack3dFlight({
+  getMap: () => map,
+  getPoints: () => selectedPoints(),
+  getPitch: () => (reliefError.value ? 0 : FLIGHT_PITCH)
+})
+
+let maplibregl = null
+let map = null
+let detachRelief = null
+let hoverPopup = null
+let viewPrepared = false
+let isUnmounted = false
+// Полная геометрия выбранных треков: id → сегменты. Тянем только по требованию
+const fullGeometry = new Map()
+// Запросы в полёте: выбор трека и кнопка «Пролёт» не должны качать одно и то же дважды
+const geometryRequests = new Map()
+// Подписи треков на карте: id → { marker, element }
+const labels = new Map()
+
+// Треки с годом: по нему назначается цвет из палитры
+const sortedTracks = computed(() =>
+  sortTracksByDate(tracks.value).map((track) => ({ ...track, year: trackYearOf(track) }))
+)
+
+const yearColors = computed(() => {
+  const years = [...new Set(sortedTracks.value.map((track) => track.year).filter((year) => year !== null))]
+    .sort((a, b) => a - b)
+
+  return new Map(years.map((year, index) => [year, PALETTE[index % PALETTE.length]]))
+})
+
+const legend = computed(() =>
+  [...yearColors.value].map(([year, color]) => ({ year, color }))
+)
+
+// Треки без даты — отдельная строка легенды: им достаётся нейтральный серый
+const hasUndatedTracks = computed(() => sortedTracks.value.some((track) => track.year === null))
+
+function colorOf(track) {
+  return (track.year !== null && yearColors.value.get(track.year)) || NO_YEAR_COLOR
+}
+
+const selectedTrack = computed(
+  () => tracks.value.find((track) => track.id === selectedId.value) ?? null
+)
+
+// Один источник и один FeatureCollection: линии всех треков рисуются двумя слоями
+const trackFeatures = computed(() => ({
+  type: 'FeatureCollection',
+  features: sortedTracks.value.map((track) => ({
+    type: 'Feature',
+    properties: { id: track.id, color: colorOf(track) },
+    geometry: track.lines.length > 1
+      ? { type: 'MultiLineString', coordinates: track.lines }
+      : { type: 'LineString', coordinates: track.lines[0] }
+  }))
+}))
+
+// Список под картой: поиск по названию включается только на большом числе треков
+const showSearch = computed(() => tracks.value.length > SEARCH_MIN_TRACKS)
+
+const visibleTracks = computed(() => {
+  const query = search.value.trim().toLowerCase()
+
+  if (!query) return sortedTracks.value
+
+  return sortedTracks.value.filter((track) => track.name.toLowerCase().includes(query))
+})
+
+const trackGroups = computed(() => groupTracksByYear(visibleTracks.value))
+
+const showTrackYears = computed(() => trackGroups.value.length > 1)
+
+const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+const kilometersFormat = new Intl.NumberFormat('ru-RU', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1
+})
+
+function formatDistance(distanceKm) {
+  return `${kilometersFormat.format(distanceKm)} км`
+}
+
+function formatAscent(ascentM) {
+  return `${metersFormat.format(ascentM)} м`
+}
+
+function formatDate(track) {
+  return track ? formatTrackDate(track) : ''
+}
+
+// Калории считаем по сохранённым метрикам и весу из профиля: без веса их не показать
+const KCAL_HINT =
+  'Оценка по формуле ACSM, точность ±20–30%, зависит от веса, рюкзака и рельефа'
+
+function formatKcal(track) {
+  if (!track || !weightKg.value) return ''
+
+  const movingTimeMin = naismithMinutes({ distanceKm: track.distanceKm, ascentM: track.ascentM })
+  const estimate = estimateCalories({
+    distanceKm: track.distanceKm,
+    ascentM: track.ascentM,
+    movingTimeMin,
+    weightKg: weightKg.value
+  })
+
+  return estimate ? `≈ ${metersFormat.format(roundKcal(estimate.total))} ккал` : ''
+}
+
+const selectedKcal = computed(() => formatKcal(selectedTrack.value))
+
+// Полная геометрия трека: грузим один раз и запоминаем. Пустой массив — попытка
+// уже была, второй раз сеть не дёргаем. Параллельные вызовы ждут один запрос
+async function ensureGeometry(trackId) {
+  if (fullGeometry.has(trackId)) return fullGeometry.get(trackId)
+
+  const pending = geometryRequests.get(trackId)
+
+  if (pending) return pending
+
+  isLoadingGeometry.value = true
+
+  const request = (async () => {
+    try {
+      const segments = await fetchTrackSegments(trackId, viewedUserId.value)
+
+      fullGeometry.set(trackId, segments)
+
+      return segments
+    } catch {
+      fullGeometry.set(trackId, [])
+
+      return []
+    } finally {
+      geometryRequests.delete(trackId)
+      isLoadingGeometry.value = false
+    }
+  })()
+
+  geometryRequests.set(trackId, request)
+
+  return request
+}
+
+// Точки выбранного трека для облёта: линия без высоты, MapLibre кладёт её на рельеф
+function selectedPoints() {
+  const segments = fullGeometry.get(selectedId.value) ?? []
+
+  return segments.filter((segment) => segment.length > 1).map((segment) => segment.map(([lon, lat]) => [lon, lat])).flat()
+}
+
+// Выделение: выбранный трек толще и ярче, остальные полупрозрачные
+function applySelection() {
+  if (!map?.getLayer(LINE_LAYER_ID)) return
+
+  const isSelected = ['==', ['get', 'id'], selectedId.value ?? '']
+
+  map.setPaintProperty(CASING_LAYER_ID, 'line-width', ['case', isSelected, CASING_WIDTH_ACTIVE, CASING_WIDTH])
+  map.setPaintProperty(CASING_LAYER_ID, 'line-opacity', ['case', isSelected, 1, CASING_OPACITY])
+  map.setPaintProperty(LINE_LAYER_ID, 'line-width', ['case', isSelected, LINE_WIDTH_ACTIVE, LINE_WIDTH])
+  map.setPaintProperty(LINE_LAYER_ID, 'line-opacity', ['case', isSelected, 1, LINE_OPACITY])
+  updateLabels()
+}
+
+function selectTrack(id) {
+  const next = id && tracks.value.some((track) => track.id === id) ? id : null
+
+  if (selectedId.value === next) return
+
+  selectedId.value = next
+  stopFlightAnim()
+  applySelection()
+
+  // Полную геометрию тянем только для выбранного трека — под пролёт
+  if (next) ensureGeometry(next)
+}
+
+// Снятие выделения: клик по пустому месту карты
+function clearSelection() {
+  if (!selectedId.value) return
+
+  selectTrack(null)
+}
+
+// "Показать все" и первый вид: объединённый bbox всех треков и наклон камеры
+function fitAll(duration = 0) {
+  if (!map) return
+
+  const bounds = unionBounds(tracks.value.map((track) => track.bbox))
+
+  if (!bounds) return
+
+  map.fitBounds(bounds, {
+    padding: OVERVIEW_PADDING,
+    pitch: reliefError.value ? 0 : OVERVIEW_PITCH,
+    bearing: 0,
+    maxZoom: MAX_TRACK_ZOOM,
+    duration
+  })
+}
+
+// Клик по списку: подлетаем к треку и выделяем его
+function focusTrack(track) {
+  selectTrack(track.id)
+
+  if (!map || !track.bbox) return
+
+  map.fitBounds(track.bbox, {
+    padding: OVERVIEW_PADDING,
+    pitch: reliefError.value ? 0 : START_PITCH,
+    bearing: 0,
+    maxZoom: MAX_TRACK_ZOOM,
+    duration: 800
+  })
+}
+
+// Подписи названий — обычные DOM-маркеры: шрифты MapLibre (glyphs) для этого не нужны,
+// а zoom проверяем сами: на мелком масштабе подписи наезжают друг на друга
+function labelAnchor(track) {
+  const line = track.lines.reduce(
+    (best, item) => (item.length > (best?.length ?? 0) ? item : best),
+    null
+  )
+
+  return line ? line[Math.floor(line.length / 2)] : null
+}
+
+function updateLabels() {
+  if (!map) return
+
+  const visible = map.getZoom() >= LABELS_MIN_ZOOM
+
+  for (const [id, { element }] of labels) {
+    element.style.display = visible ? '' : 'none'
+    element.classList.toggle('all-tracks-3d__label--active', id === selectedId.value)
+  }
+}
+
+function destroyLabels() {
+  for (const { marker } of labels.values()) marker.remove()
+
+  labels.clear()
+}
+
+function createLabels() {
+  if (!map) return
+
+  destroyLabels()
+
+  for (const track of sortedTracks.value) {
+    const anchor = labelAnchor(track)
+
+    if (!anchor) continue
+
+    const element = document.createElement('span')
+
+    element.className = 'all-tracks-3d__label'
+    // Название приходит от пользователя: только текст, никакой разметки
+    element.textContent = track.name
+
+    const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+      .setLngLat(anchor)
+      .addTo(map)
+
+    labels.set(track.id, { marker, element })
+  }
+
+  updateLabels()
+}
+
+// Трек под точкой экрана: queryRenderedFeatures по двум слоям линий
+function trackAt(point) {
+  if (!map) return null
+
+  const features = map.queryRenderedFeatures(point, { layers: LINE_LAYERS })
+  const id = features[0]?.properties?.id
+
+  return tracks.value.find((track) => track.id === id) ?? null
+}
+
+// Подпись под курсором: название и дата. Текст, а не HTML: setText экранирует разметку
+function hoverText(track) {
+  const date = formatDate(track)
+
+  return date ? `${track.name} · ${date}` : track.name
+}
+
+function clearHover() {
+  if (map) map.getCanvas().style.cursor = ''
+
+  hoverPopup?.remove()
+  hoverPopup = null
+}
+
+function onMapHover(event) {
+  if (!map) return
+
+  const track = trackAt(event.point)
+
+  if (!track) {
+    clearHover()
+    return
+  }
+
+  map.getCanvas().style.cursor = 'pointer'
+
+  if (!hoverPopup) {
+    hoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+      className: 'all-tracks-3d__tooltip'
+    })
+  }
+
+  // setText экранирует разметку: название трека приходит от пользователя
+  hoverPopup.setLngLat(event.lngLat).setText(hoverText(track))
+
+  // addTo повторно не вызываем: у уже открытой подсказки хватает новых координат
+  if (!hoverPopup.isOpen()) hoverPopup.addTo(map)
+}
+
+// Клик по линии выделяет трек и открывает карточку, клик по пустому месту — снимает
+function onMapClick(event) {
+  const track = trackAt(event.point)
+
+  if (track) selectTrack(track.id)
+  else clearSelection()
+}
+
+// Пролёт: точки выбранного трека докачиваем только по нажатию кнопки
+async function toggleFlight() {
+  if (isFlying.value) {
+    stopFlightAnim()
+
+    return
+  }
+
+  const track = selectedTrack.value
+
+  // Двойное нажатие, пока грузится геометрия, не должно запускать пролёт дважды
+  if (!track || isPreparingFlight.value) return
+
+  isPreparingFlight.value = true
+
+  try {
+    const segments = await ensureGeometry(track.id)
+
+    if (isUnmounted || !segments.length) return
+
+    clearHover()
+    toggleFlightAnim()
+  } finally {
+    isPreparingFlight.value = false
+  }
+}
+
+// Стиль 3D-карты: общая основа (OSM, высоты, тени, небо) плюс линии всех треков
+function mapStyle() {
+  return map3dStyle({
+    elevationUrl: ELEVATION_URL,
+    withFlightCursor: true,
+    sources: { [SOURCE_ID]: { type: 'geojson', data: trackFeatures.value } },
+    layers: [
+      // Белая обводка под линией: цветная линия читается на любом рельефе
+      {
+        id: CASING_LAYER_ID,
+        type: 'line',
+        source: SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': CASING_WIDTH,
+          'line-opacity': CASING_OPACITY
+        }
+      },
+      {
+        id: LINE_LAYER_ID,
+        type: 'line',
+        source: SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': LINE_WIDTH,
+          'line-opacity': LINE_OPACITY
+        }
+      }
+    ]
+  })
+}
+
+// Рельеф не пришёл: сообщение, плоская карта с треками без 3D и теней
+function onReliefFail() {
+  stopFlightAnim()
+  isMapReady.value = true
+
+  if (!map) return
+
+  try {
+    if (map.getLayer('hillshade')) map.removeLayer('hillshade')
+
+    map.setTerrain(null)
+    // Без рельефа наклон только мешает: показываем треки сверху
+    fitAll(400)
+  } catch {
+    // Стиль ещё не загрузился — рельефа в нём и не будет, сообщение уже показано
+  }
+}
+
+// Карта готова, как только разобрался стиль: ждать все плитки рельефа нельзя
+function prepareView() {
+  if (viewPrepared || !map) return
+
+  viewPrepared = true
+  isMapReady.value = true
+  // Иконка курсора нужна до первого пролёта: добавить её можно только по загруженному стилю
+  addFlightCursorImage(map)
+  applySelection()
+  createLabels()
+  startReliefTimer()
+}
+
+// Камера создаётся уже на объединённом bbox всех треков: лишний прыжок из
+// начального вида отменял бы запросы плиток высот
+function createMap() {
+  const bounds = unionBounds(tracks.value.map((track) => track.bbox))
+
+  map = new maplibregl.Map({
+    container: containerEl.value,
+    style: mapStyle(),
+    ...(bounds
+      ? {
+          bounds,
+          fitBoundsOptions: {
+            padding: OVERVIEW_PADDING,
+            pitch: OVERVIEW_PITCH,
+            bearing: 0,
+            maxZoom: MAX_TRACK_ZOOM,
+            duration: 0
+          }
+        }
+      : { center: [42.4453, 43.3499], zoom: 6, pitch: 0 }),
+    // До 85° камера может смотреть почти от горизонта
+    maxPitch: 85,
+    attributionControl: false
+  })
+
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+  map.addControl(
+    new maplibregl.TerrainControl({ source: 'elevation', exaggeration: 1.3 }),
+    'top-right'
+  )
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
+
+  map.on('style.load', prepareView)
+  map.on('load', prepareView)
+
+  // Наведение и клик — по слоям линий; подписи пересобираются при зуме
+  map.on('mousemove', onMapHover)
+  map.on('click', onMapClick)
+  map.on('zoom', updateLabels)
+  map.on('moveend', updateLabels)
+
+  // Рельеф: таймер ожидания плиток и счётчик ошибок — в общем композабле
+  detachRelief = attachRelief(map)
+
+  // Пользователь сам взялся за камеру — пролёт больше не нужен
+  map.on('dragstart', stopFlightAnim)
+  map.on('wheel', stopFlightAnim)
+  map.on('dblclick', stopFlightAnim)
+}
+
+async function loadOverview() {
+  isLoading.value = true
+
+  try {
+    tracks.value = await fetchTrackOverview(viewedUserId.value)
+    authRequired.value = false
+  } catch (error) {
+    tracks.value = []
+
+    if (isUnauthorized(error)) authRequired.value = true
+    else loadError.value = toMessage(error, 'Не удалось загрузить треки')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+// Смена пользователя (блок справа) или повторная загрузка: выделение и докачанные
+// точки прошлого набора треков больше не нужны
+function resetTrackState() {
+  selectedId.value = null
+  search.value = ''
+  stopFlightAnim()
+  clearHover()
+  fullGeometry.clear()
+  geometryRequests.clear()
+}
+
+// Сменился пользователь, чьи треки показываем: обновляем линии, подписи и камеру
+async function reloadOverview() {
+  resetTrackState()
+  await loadOverview()
+
+  if (isUnmounted) return
+
+  applyTracks()
+}
+
+// Новые треки в источнике карты. Карта могла ещё не подняться — тогда данные
+// уже лежат в её стиле (см. mapStyle), и делать ничего не нужно
+function applyTracks() {
+  if (!map || !map.getSource(SOURCE_ID)) return
+
+  map.getSource(SOURCE_ID).setData(trackFeatures.value)
+  createLabels()
+  applySelection()
+  fitAll(500)
+}
+
+// Пока карта открыта, пользователь мог выбрать другого человека в блоке справа:
+// в 3D сразу показываем его треки — как и на обычной карте
+watch(viewedUserId, () => {
+  reloadOverview()
+})
+
+onMounted(async () => {
+  await loadOverview()
+
+  if (isUnmounted) return
+
+  try {
+    // maplibre-gl грузим только на клиенте и только в этом режиме
+    maplibregl = await loadMapLibre()
+  } catch {
+    mapError.value = 'Не удалось загрузить 3D-карту'
+
+    return
+  }
+
+  if (isUnmounted) return
+
+  try {
+    createMap()
+  } catch {
+    mapError.value = 'Не удалось загрузить 3D-карту'
+  }
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  stopFlightAnim()
+  clearHover()
+  destroyLabels()
+  detachRelief?.()
+  detachRelief = null
+
+  // WebGL-контексты не должны копиться: при выходе из режима карта удаляется целиком
+  if (map) {
+    map.remove()
+    map = null
+  }
+})
+</script>
+
+
+<template>
+  <div class="all-tracks-3d">
+    <div class="all-tracks-3d__toolbar">
+      <div class="all-tracks-3d__actions">
+        <button
+          type="button"
+          class="all-tracks-3d__button"
+          :disabled="!isMapReady || !tracks.length"
+          @click="fitAll(700)"
+        >
+          Показать все
+        </button>
+        <button
+          v-if="selectedTrack"
+          type="button"
+          class="all-tracks-3d__button"
+          :disabled="isPreparingFlight"
+          @click="toggleFlight"
+        >
+          {{ isFlying ? 'Стоп' : isLoadingGeometry ? 'Загружаем…' : 'Пролёт' }}
+        </button>
+      </div>
+
+      <!-- Чьи треки на карте: на обычной карте это видно в блоке справа, здесь — строкой -->
+      <p v-if="viewedUser" class="all-tracks-3d__owner">
+        Треки: {{ viewedUser.username }}
+        <button type="button" class="all-tracks-3d__owner-reset" @click="showOwnTracks">
+          Мои треки
+        </button>
+      </p>
+
+      <!-- Легенда: цвет линии — год трека -->
+      <ul
+        v-if="legend.length || hasUndatedTracks"
+        class="all-tracks-3d__legend"
+        aria-label="Цвета треков по годам"
+      >
+        <li v-for="item in legend" :key="item.year" class="all-tracks-3d__legend-item">
+          <span class="all-tracks-3d__legend-dot" :style="{ background: item.color }" />
+          {{ item.year }}
+        </li>
+        <li v-if="hasUndatedTracks" class="all-tracks-3d__legend-item">
+          <span class="all-tracks-3d__legend-dot" :style="{ background: NO_YEAR_COLOR }" />
+          Без даты
+        </li>
+      </ul>
+
+      <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
+      <MapViewModes
+        class="all-tracks-3d__modes"
+        :mode="VIEW_3D_TRACKS"
+        @change="onViewModeChange"
+      />
+    </div>
+
+    <div class="all-tracks-3d__body">
+      <div class="all-tracks-3d__map-wrap">
+        <div ref="containerEl" class="all-tracks-3d__map" />
+
+        <div v-if="isLoading || mapError || reliefError || loadError || authRequired || (!isMapReady && !mapError)" class="all-tracks-3d__hints">
+          <p v-if="isLoading" class="all-tracks-3d__hint">Загружаем треки…</p>
+          <p v-else-if="!isMapReady && !mapError" class="all-tracks-3d__hint">Загружаем 3D-карту…</p>
+          <p v-if="mapError" class="all-tracks-3d__hint all-tracks-3d__hint--error" role="alert">
+            {{ mapError }}
+          </p>
+          <!-- Рельеф не пришёл: 3D и тени выключены, карта с треками осталась -->
+          <p v-if="reliefError" class="all-tracks-3d__hint all-tracks-3d__hint--error" role="alert">
+            {{ reliefError }}
+          </p>
+          <p v-if="loadError" class="all-tracks-3d__hint all-tracks-3d__hint--error" role="alert">
+            {{ loadError }}
+          </p>
+          <p v-if="authRequired" class="all-tracks-3d__hint">
+            Войдите, чтобы увидеть свои треки в 3D.
+            <NuxtLink class="all-tracks-3d__link" :to="{ path: '/login', query: route.query }">
+              Войти
+            </NuxtLink>
+          </p>
+        </div>
+
+        <!-- Пустое состояние: треков нет — никаких ошибок, только подсказка -->
+        <div
+          v-if="!isLoading && !authRequired && !loadError && !tracks.length"
+          class="all-tracks-3d__empty"
+        >
+          <p class="all-tracks-3d__empty-text">
+            <template v-if="viewedUser">
+              У пользователя {{ viewedUser.username }} пока нет треков.
+            </template>
+            <template v-else>
+              Треков пока нет. Загрузите GPX на карте — здесь они появятся все сразу в 3D.
+            </template>
+          </p>
+          <button type="button" class="all-tracks-3d__button" @click="emit('show-map')">
+            Открыть карту
+          </button>
+        </div>
+
+        <!-- Карточка выбранного трека -->
+        <section
+          v-if="selectedTrack"
+          class="all-tracks-3d__card"
+          :aria-label="`Трек ${selectedTrack.name}`"
+        >
+          <h2 class="all-tracks-3d__card-title">{{ selectedTrack.name }}</h2>
+          <dl class="all-tracks-3d__stats">
+            <div v-if="formatDate(selectedTrack)" class="all-tracks-3d__stat">
+              <dt>Дата</dt>
+              <dd>{{ formatDate(selectedTrack) }}</dd>
+            </div>
+            <div class="all-tracks-3d__stat">
+              <dt>Длина</dt>
+              <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
+            </div>
+            <div class="all-tracks-3d__stat">
+              <dt>Набор</dt>
+              <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
+            </div>
+            <!-- Калорий нет без веса в профиле: строку тогда не показываем -->
+            <div v-if="selectedKcal" class="all-tracks-3d__stat">
+              <dt>Калории</dt>
+              <dd :title="KCAL_HINT">{{ selectedKcal }}</dd>
+            </div>
+          </dl>
+          <div class="all-tracks-3d__card-actions">
+            <button
+              type="button"
+              class="all-tracks-3d__button all-tracks-3d__button--primary"
+              @click="openTrack(selectedTrack)"
+            >
+              Открыть трек
+            </button>
+            <button
+              type="button"
+              class="all-tracks-3d__button"
+              :disabled="isPreparingFlight"
+              @click="toggleFlight"
+            >
+              {{ isFlying ? 'Стоп' : 'Пролёт' }}
+            </button>
+            <button
+              type="button"
+              class="all-tracks-3d__button all-tracks-3d__button--ghost"
+              aria-label="Снять выделение"
+              @click="clearSelection"
+            >
+              ×
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Список треков: сбоку на широком экране, снизу и свёрнутым на мобильных -->
+      <section
+        class="all-tracks-3d__panel"
+        :class="{ 'all-tracks-3d__panel--open': isPanelOpen }"
+        aria-label="Список треков"
+      >
+        <button
+          type="button"
+          class="all-tracks-3d__panel-toggle"
+          :aria-expanded="isPanelOpen"
+          @click="isPanelOpen = !isPanelOpen"
+        >
+          Список треков ({{ tracks.length }})
+        </button>
+
+        <div class="all-tracks-3d__panel-body">
+          <!-- Поиск нужен только длинному списку -->
+          <input
+            v-if="showSearch"
+            v-model="search"
+            class="all-tracks-3d__search"
+            type="search"
+            placeholder="Поиск по названию"
+            aria-label="Поиск по названию трека"
+          >
+
+          <div v-for="group in trackGroups" :key="group.key" class="all-tracks-3d__group">
+            <h3 v-if="showTrackYears" class="all-tracks-3d__group-title">
+              {{ group.year ?? 'Без даты' }}
+            </h3>
+            <ul class="all-tracks-3d__list">
+              <li v-for="track in group.tracks" :key="track.id">
+                <button
+                  type="button"
+                  class="all-tracks-3d__item"
+                  :class="{ 'all-tracks-3d__item--active': track.id === selectedId }"
+                  @click="focusTrack(track)"
+                >
+                  <span class="all-tracks-3d__item-dot" :style="{ background: colorOf(track) }" />
+                  <span class="all-tracks-3d__item-name">{{ track.name }}</span>
+                  <span class="all-tracks-3d__item-meta">
+                    {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          <p v-if="!visibleTracks.length && tracks.length" class="all-tracks-3d__panel-empty">
+            Ничего не найдено
+          </p>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+
+<style scoped>
+/* Компонент занимает всё место, которое ему дали на странице: карта сверху,
+   список треков сбоку (на мобильных — снизу) */
+.all-tracks-3d {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.all-tracks-3d__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.all-tracks-3d__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Переключатель видов прижат вправо: тот же компонент, что и на обычной карте */
+.all-tracks-3d__modes {
+  margin-left: auto;
+}
+
+.all-tracks-3d__button {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #e2e8f0;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.all-tracks-3d__button:hover:not(:disabled) {
+  background: #cbd5e1;
+}
+
+.all-tracks-3d__button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.all-tracks-3d__button:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.all-tracks-3d__button--primary {
+  background: #1c7ed6;
+  color: #f8fafc;
+}
+
+.all-tracks-3d__button--primary:hover:not(:disabled) {
+  background: #1864ab;
+}
+
+/* Кнопка «снять выделение» — компактная, в одну букву */
+.all-tracks-3d__button--ghost {
+  padding: 4px 12px 8px;
+  font-size: 20px;
+  line-height: 1;
+  background: transparent;
+}
+
+/* Чьи треки на карте: та же подпись, что и в блоке справа на обычной карте */
+.all-tracks-3d__owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 12px;
+}
+
+.all-tracks-3d__owner-reset {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1c7ed6;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.all-tracks-3d__owner-reset:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* Легенда: цвет линии — год трека */
+.all-tracks-3d__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #334155;
+  font-size: 12px;
+}
+
+.all-tracks-3d__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.all-tracks-3d__legend-dot,
+.all-tracks-3d__item-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
+}
+
+.all-tracks-3d__body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-height: 0;
+}
+
+.all-tracks-3d__map-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #dbe4ee;
+}
+
+.all-tracks-3d__map {
+  position: absolute;
+  inset: 0;
+}
+
+/* Подсказки поверх карты: загрузка, ошибки и приглашение войти */
+.all-tracks-3d__hints {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 96px);
+  transform: translateX(-50%);
+}
+
+.all-tracks-3d__hint {
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+  color: #1e293b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.all-tracks-3d__hint--error {
+  background: #fff5f5;
+  color: #c92a2a;
+  font-weight: 600;
+}
+
+.all-tracks-3d__link {
+  color: #1c7ed6;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.all-tracks-3d__link:hover {
+  text-decoration: underline;
+}
+
+/* Пустое состояние: треков нет — подсказка вместо пустой карты */
+.all-tracks-3d__empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(360px, calc(100% - 32px));
+  padding: 16px;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+  text-align: center;
+}
+
+.all-tracks-3d__empty-text {
+  margin: 0;
+  color: #1e293b;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* Карточка выбранного трека: поверх карты, слева снизу */
+.all-tracks-3d__card {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(340px, calc(100% - 24px));
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+}
+
+.all-tracks-3d__card-title {
+  margin: 0 0 8px;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.all-tracks-3d__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0 0 10px;
+}
+
+.all-tracks-3d__stat dt {
+  color: #64748b;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.all-tracks-3d__stat dd {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.all-tracks-3d__card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Список треков: сбоку на широком экране */
+.all-tracks-3d__panel {
+  display: flex;
+  flex: 0 0 264px;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f8fafc;
+  box-shadow: inset 0 0 0 1px #e2e8f0;
+}
+
+.all-tracks-3d__panel-toggle {
+  display: none;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: #e2e8f0;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.all-tracks-3d__panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.all-tracks-3d__search {
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.all-tracks-3d__group-title {
+  margin: 0 0 4px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.all-tracks-3d__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Пункт списка: цветная точка, название и метрики */
+.all-tracks-3d__item {
+  display: grid;
+  grid-template-areas:
+    'dot name'
+    'dot meta';
+  grid-template-columns: 10px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.all-tracks-3d__item:hover {
+  background: #e2e8f0;
+}
+
+.all-tracks-3d__item--active {
+  background: #dbeafe;
+  box-shadow: inset 0 0 0 1px #93c5fd;
+}
+
+.all-tracks-3d__item-dot {
+  grid-area: dot;
+}
+
+.all-tracks-3d__item-name {
+  grid-area: name;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.all-tracks-3d__item-meta {
+  grid-area: meta;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.all-tracks-3d__panel-empty {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+/* Подписи треков на карте создаются в JS: без :global scoped-стили до них не достанут */
+:global(.all-tracks-3d__label) {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+  color: #1e293b;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+:global(.all-tracks-3d__label--active) {
+  background: #1c7ed6;
+  color: #f8fafc;
+}
+
+/* Подсказка под курсором: тёмная плашка MapLibre с названием и датой */
+:global(.all-tracks-3d__tooltip .maplibregl-popup-content) {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 12px;
+}
+
+:global(.all-tracks-3d__tooltip .maplibregl-popup-tip) {
+  border-top-color: rgba(15, 23, 42, 0.92);
+  border-bottom-color: rgba(15, 23, 42, 0.92);
+}
+
+@media (max-width: 860px) {
+  /* На узких экранах список уходит под карту и сворачивается */
+  .all-tracks-3d__body {
+    flex-direction: column;
+  }
+
+  .all-tracks-3d__panel {
+    flex: 0 0 auto;
+    max-height: 46vh;
+  }
+
+  .all-tracks-3d__panel-toggle {
+    display: block;
+  }
+
+  .all-tracks-3d__panel-body {
+    display: none;
+  }
+
+  .all-tracks-3d__panel--open .all-tracks-3d__panel-body {
+    display: flex;
+  }
+
+  .all-tracks-3d__legend {
+    margin-left: 0;
+  }
+
+  .all-tracks-3d__card {
+    width: calc(100% - 24px);
+  }
+}
+
+@media (max-width: 600px) {
+  .all-tracks-3d__hints {
+    max-width: calc(100% - 24px);
+  }
+
+  .all-tracks-3d__hint {
+    border-radius: 12px;
+  }
+}
+
+
+</style>

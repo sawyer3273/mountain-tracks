@@ -8,6 +8,11 @@ import {
   sortTracksByDate,
   trackDateIso
 } from '#shared/utils/trackDate'
+import {
+  buildTrackOverview,
+  isValidBbox,
+  isValidOverviewCoords
+} from './trackOverview'
 
 // Треки лежат в файлах: data/tracks/<userId>/index.json + <trackId>.gpx
 // Каталог можно переопределить переменной окружения TRACKS_DIR (удобно для тестов)
@@ -61,7 +66,9 @@ function trackFile(userId, trackId) {
 
 // Метаданные трека: длина лежит в distanceKm, у треков прошлой версии — в lengthKm.
 // Метрики калорий необязательны: у старых треков их нет, карточка считает оценку сама.
-// Даты похода у старых треков тоже нет — там остаётся только createdAt
+// Даты похода у старых треков тоже нет — там остаётся только createdAt.
+// coords и bbox — упрощённая линия для обзора всех треков (см. trackOverview.js):
+// они живут только в индексе и в ответы со списком треков не попадают
 function normalizeTrackMeta(value) {
   const distanceKm = finiteOrNull(value.distanceKm ?? value.lengthKm)
 
@@ -80,8 +87,17 @@ function normalizeTrackMeta(value) {
     // kcal — «всего» (с обменом покоя), kcalActive — без него
     kcal: finiteOrNull(value.kcal),
     kcalActive: finiteOrNull(value.kcalActive),
-    timeEstimated: value.timeEstimated === true
+    timeEstimated: value.timeEstimated === true,
+    // Упрощённая линия: у треков прошлой версии её ещё нет — посчитаем при первом
+    // запросе обзора и запишем в индекс
+    coords: isValidOverviewCoords(value.coords) ? value.coords : null,
+    bbox: isValidBbox(value.bbox) ? value.bbox : null
   }
+}
+
+// Метаданные без внутренней геометрии: список треков в API лишних полей не содержит
+function toPublicMeta({ coords, bbox, ...meta }) {
+  return meta
 }
 
 function finiteOrNull(value) {
@@ -174,7 +190,75 @@ export async function countTracks(userId) {
 export async function list(userId) {
   const tracks = await readIndex(userDir(userId))
 
-  return sortTracksByDate(tracks)
+  return sortTracksByDate(tracks).map(toPublicMeta)
+}
+
+// Упрощённая линия одного трека по его GPX-файлу; null — файла нет или он не разобрался
+async function readOverview(dir, trackId) {
+  try {
+    const gpx = await readFile(join(dir, `${trackId}.gpx`), 'utf8')
+    const { coords, bbox } = buildTrackOverview(gpx)
+
+    return coords.length ? { coords, bbox } : null
+  } catch {
+    // Файл потерялся или не читается: трек остаётся в списке обзора без линии
+    return null
+  }
+}
+
+// Обзор всех треков: метаданные плюс упрощённая линия и bbox для карты.
+// Полные точки не отдаём — они нужны только выбранному треку.
+// У треков прошлой версии линии нет: считаем её при первом запросе и складываем
+// в индекс, чтобы второй раз GPX уже не читать
+export async function overview(userId) {
+  const dir = userDir(userId)
+  let tracks = await readIndex(dir)
+  const missing = tracks.filter((track) => !track.coords || !track.bbox)
+
+  if (missing.length) {
+    const built = new Map()
+
+    await Promise.all(
+      missing.map(async (track) => {
+        const value = await readOverview(dir, track.id)
+
+        if (value) built.set(track.id, value)
+      })
+    )
+
+    if (built.size) {
+      tracks = await withUserLock(dir, async () => {
+        // Индекс мог измениться, пока читали файлы: берём свежий и правим только
+        // то, что успели посчитать
+        const actual = await readIndex(dir)
+        let changed = false
+
+        for (const track of actual) {
+          const value = built.get(track.id)
+
+          if (!value) continue
+
+          track.coords = value.coords
+          track.bbox = value.bbox
+          changed = true
+        }
+
+        if (changed) await writeIndex(dir, actual)
+
+        return actual
+      })
+    }
+  }
+
+  return sortTracksByDate(tracks).map((track) => ({
+    id: track.id,
+    name: track.name,
+    startedAt: track.startedAt,
+    distanceKm: track.distanceKm,
+    ascentM: track.ascentM,
+    coords: track.coords ?? [],
+    bbox: track.bbox
+  }))
 }
 
 // Метаданные + исходный GPX; null, если трека нет (или файл потерялся)
@@ -233,7 +317,10 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     movingTimeMin: normalizeWhole(metrics?.movingTimeMin),
     kcal: normalizeKcal(metrics?.kcal),
     kcalActive: normalizeKcal(metrics?.kcalActive),
-    timeEstimated: metrics?.timeEstimated === true
+    timeEstimated: metrics?.timeEstimated === true,
+    // Упрощённая линия и bbox для обзора всех треков: считаем один раз при загрузке,
+    // чтобы обзор не разбирал GPX заново на каждый запрос
+    ...buildTrackOverview(gpx)
   }
 
   const file = join(dir, `${id}.gpx`)
