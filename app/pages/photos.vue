@@ -22,8 +22,26 @@ const {
   convertGroupToTrack
 } = usePhotos()
 
-// После «Создать трек из группы» список треков на главной должен быть свежим
-const { loadTracks } = useTracks()
+// После «Создать трек из группы» список треков на главной должен быть свежим.
+// Оттуда же берём названия треков: в самом фото приходит только trackId
+const { loadTracks, tracks } = useTracks()
+
+// id трека → название: нужно подписи «привязано к треку» в списке фото
+const trackNames = computed(() => {
+  const names = new Map()
+
+  for (const track of tracks.value) names.set(track.id, track.name)
+
+  return names
+})
+
+// К какому именно треку привязано фото. Пока список треков не пришёл (или трек
+// уже удалён), остаётся общая подпись без названия
+function trackLabel(trackId) {
+  const name = trackNames.value.get(trackId)
+
+  return name ? `${name}` : 'Привязано к треку'
+}
 
 const fileInputEl = ref(null)
 const isUploading = ref(false)
@@ -436,7 +454,7 @@ async function onConvertGroup(group) {
             >
 
             <p class="photos-page__photo-meta">
-              <template v-if="photo.trackId">Привязано к треку</template>
+              <template v-if="photo.trackId">{{ trackLabel(photo.trackId) }}</template>
               <template v-else-if="photo.groupId">В группе</template>
               <template v-else-if="photo.lat === null">Без места</template>
               <template v-else>Ждёт трек</template>
@@ -737,6 +755,9 @@ async function onConvertGroup(group) {
   margin: 6px 0;
   color: #64748b;
   font-size: 12px;
+  /* Название трека может быть длинным: переносим по словам, а не вылезаем из карточки */
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .photos-page__thumbs {
