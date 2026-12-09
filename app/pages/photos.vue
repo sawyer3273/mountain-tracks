@@ -26,21 +26,34 @@ const {
 // Оттуда же берём названия треков: в самом фото приходит только trackId
 const { loadTracks, tracks } = useTracks()
 
-// id трека → название: нужно подписи «привязано к треку» в списке фото
-const trackNames = computed(() => {
-  const names = new Map()
+// id трека → сам трек: нужны и название, и дата начала — по одной тропе могут идти
+// треки с одинаковыми названиями, различает их дата
+const trackInfo = computed(() => {
+  const info = new Map()
 
-  for (const track of tracks.value) names.set(track.id, track.name)
+  for (const track of tracks.value) info.set(track.id, track)
 
-  return names
+  return info
 })
 
 // К какому именно треку привязано фото. Пока список треков не пришёл (или трек
 // уже удалён), остаётся общая подпись без названия
 function trackLabel(trackId) {
-  const name = trackNames.value.get(trackId)
+  const name = trackInfo.value.get(trackId)?.name
 
   return name ? `${name}` : 'Привязано к треку'
+}
+
+// Подпись варианта в списке подходящих треков: название, дата начала и расстояние
+// до линии — видно, какой трек ближе и чем отличаются тёзки
+function candidateLabel(candidate) {
+  const track = trackInfo.value.get(candidate.id)
+  const parts = [candidate.name || track?.name || 'Без названия']
+
+  if (track?.startedAt) parts.push(new Date(track.startedAt).toLocaleDateString('ru-RU'))
+  if (candidate.distanceM !== null) parts.push(`${candidate.distanceM} м`)
+
+  return parts.join(' · ')
 }
 
 const fileInputEl = ref(null)
@@ -128,6 +141,27 @@ async function saveCaption(photo, caption) {
     await updatePhoto(photo.id, { caption })
   } catch (error) {
     pageError.value = toMessage(error, 'Не удалось сохранить подпись')
+  } finally {
+    busyPhotoId.value = null
+  }
+}
+
+// Спорная привязка: фото подходит к нескольким трекам (тропы идут рядом) —
+// сохраняем выбранный. Сервер проверяет, что трек свой, снимает фото с группы
+// и возвращает обновлённый список с пересчитанными привязками
+async function onTrackChoice(photo, event) {
+  const trackId = String(event.target.value ?? '')
+  if (!trackId || trackId === photo.trackId) return
+
+  busyPhotoId.value = photo.id
+  pageError.value = ''
+
+  try {
+    await updatePhoto(photo.id, { trackId })
+  } catch (error) {
+    pageError.value = toMessage(error, 'Не удалось привязать фото к треку')
+    // Не сохранилось — возвращаем в списке прежний трек
+    event.target.value = photo.trackId ?? ''
   } finally {
     busyPhotoId.value = null
   }
@@ -453,7 +487,29 @@ async function onConvertGroup(group) {
               @change="onCaptionChange(photo, $event)"
             >
 
-            <p class="photos-page__photo-meta">
+            <!-- К месту подходит несколько треков (тропы идут рядом): вместо
+                 названия — выбор, привязка сохраняется сразу при смене -->
+            <p v-if="photo.trackCandidates?.length" class="photos-page__photo-meta">
+              <label class="photos-page__track-choice">
+                <span class="photos-page__track-choice-title">Привязано к треку</span>
+                <select
+                  class="photos-page__select"
+                  :value="photo.trackId ?? ''"
+                  :disabled="busyPhotoId === photo.id"
+                  @change="onTrackChoice(photo, $event)"
+                >
+                  <option
+                    v-for="candidate in photo.trackCandidates"
+                    :key="candidate.id"
+                    :value="candidate.id"
+                  >
+                    {{ candidateLabel(candidate) }}
+                  </option>
+                </select>
+              </label>
+            </p>
+
+            <p v-else class="photos-page__photo-meta">
               <template v-if="photo.trackId">{{ trackLabel(photo.trackId) }}</template>
               <template v-else-if="photo.groupId">В группе</template>
               <template v-else-if="photo.lat === null">Без места</template>
@@ -755,9 +811,37 @@ async function onConvertGroup(group) {
   margin: 6px 0;
   color: #64748b;
   font-size: 12px;
-  /* Название трека может быть длинным: переносим по словам, а не вылезаем из карточки */
+  /* Название трека или группы может быть длинным: переносим по словам, а не вылезаем из карточки */
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/* Спорная привязка: подпись и выпадающий список подходящих треков */
+.photos-page__track-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photos-page__track-choice-title {
+  color: #64748b;
+}
+
+.photos-page__select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e0;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 13px;
+}
+
+.photos-page__select:disabled {
+  cursor: progress;
+  opacity: 0.6;
 }
 
 .photos-page__thumbs {

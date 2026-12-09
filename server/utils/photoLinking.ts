@@ -177,6 +177,73 @@ async function findNearestTrack(
   return best
 }
 
+// Подходящий трек для выбора вручную: название и расстояние до линии, чтобы было
+// видно, какой из треков ближе. distanceM = null — трек найден не по координатам
+// (например, по времени съёмки): расстояние до него неизвестно
+export type TrackCandidate = { id: string; name: string; distanceM: number | null }
+
+// Все треки, проходящие в радиусе от точки. Тропу могли пройти несколько раз,
+// и фото подходит к каждому треку — тогда привязку выбирает пользователь.
+// Уточнение по полному GPX (см. distanceToTrack) здесь не нужно: оно двигает
+// расстояние на пару метров у порога, а список кандидатов должен считаться быстро
+export function findTrackCandidates(
+  tracks: TrackGeometry[],
+  lat: number,
+  lng: number,
+  radiusM: number
+): TrackCandidate[] {
+  const found: TrackCandidate[] = []
+
+  for (const track of tracks) {
+    if (!track.lines.length) continue
+    if (track.bbox && !pointInBbox(expandBboxMeters(track.bbox, radiusM), lng, lat)) continue
+
+    const distance = distanceToLinesMeters(lat, lng, track.lines)
+
+    if (distance <= radiusM) {
+      found.push({ id: track.id, name: track.name, distanceM: Math.round(distance) })
+    }
+  }
+
+  return found.sort((a, b) => (a.distanceM ?? 0) - (b.distanceM ?? 0))
+}
+
+// Спорные снимки для страницы «Фото»: у привязанного фото с координатами рядом
+// оказалось больше одного трека. Считаем только их — снимки «в группе» и «ждут
+// трек» по определению лежат вне радиуса любого трека, выбирать им не из чего
+export async function trackCandidatesByPhotoId(
+  userId: string,
+  rows: Array<{ id: string; lat: number | null; lng: number | null; trackId: string | null }>
+): Promise<Map<string, TrackCandidate[]>> {
+  const result = new Map<string, TrackCandidate[]>()
+  const targets = rows.filter((row) => row.trackId && row.lat !== null && row.lng !== null)
+
+  if (!targets.length) return result
+
+  const tracks = await loadTrackGeometries(userId)
+  // Один трек в радиусе — выбора нет, второй искать незачем
+  if (tracks.length < 2) return result
+
+  const { trackRadiusM } = photoSettings()
+
+  for (const row of targets) {
+    const candidates = findTrackCandidates(tracks, row.lat as number, row.lng as number, trackRadiusM)
+    if (candidates.length < 2) continue
+
+    // Текущий трек мог быть привязан вручную или найден по времени и не попасть
+    // в радиус: без него в списке не было бы выбранного значения
+    if (!candidates.some((candidate) => candidate.id === row.trackId)) {
+      const current = tracks.find((track) => track.id === row.trackId)
+
+      candidates.unshift({ id: row.trackId as string, name: current?.name ?? '', distanceM: null })
+    }
+
+    result.set(row.id, candidates)
+  }
+
+  return result
+}
+
 // Трек, в интервал времени которого попадает съёмка (с допуском 10 минут),
 // и ближайшая по времени точка этого трека
 async function findTrackByTime(tracks: TrackGeometry[], takenAt: string) {
