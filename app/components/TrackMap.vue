@@ -93,24 +93,31 @@ const {
 // Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
 const { weightKg } = useProfile()
 
-// Фотографии: маркеры снимков на карте, метки групп и блок «Фото» под статистикой.
+// Фотографии: на карте — снимки всех треков того, чьи треки открыты (свои или
+// выбранного человека), под статистикой — фото открытого своего трека.
 // Данные общие с страницей «Фото» — загружаются один раз
-const { groups, loadPhotos, photosOfTrack, photosOfGroup, placedPhotos } = usePhotos()
+const {
+  loadPhotos,
+  activeGroups,
+  placedActivePhotos,
+  photosOfActiveTrack,
+  photosOfActiveGroup
+} = usePhotos()
 
-// Фото выбранного трека: у чужого трека своих фото нет, поэтому список пустой
-const selectedPhotos = computed(() =>
-  isOtherUserActive.value ? [] : photosOfTrack(selectedId.value)
-)
-
-// Маркеры на карте — снимки всех своих треков разом, а не только открытого:
-// по ним видно, где сделаны фотографии по всем походам. Снимки из групп не
-// дублируем: у группы своя метка со счётчиком
-const mapPhotos = computed(() =>
-  isOtherUserActive.value ? [] : placedPhotos.value.filter((photo) => !photo.groupId)
-)
+// Маркеры на карте — снимки всех треков показанного пользователя разом, а не только
+// открытого: по ним видно, где сделаны фотографии по всем походам. Снимки из групп
+// не дублируем: у группы своя метка со счётчиком
+const mapPhotos = computed(() => placedActivePhotos.value.filter((photo) => !photo.groupId))
 
 // Свитчер фото нужен, только когда показывать есть что
-const hasMapPhotos = computed(() => mapPhotos.value.length > 0 || groups.value.length > 0)
+const hasMapPhotos = computed(
+  () => mapPhotos.value.length > 0 || activeGroups.value.length > 0
+)
+
+// Фото открытого трека для 3D-окна: у своего трека — свои, у чужого — владельца
+const selectedPhotos = computed(() =>
+  photosOfActiveTrack(profileTrack.value?.id ?? selectedId.value)
+)
 
 // Показывать ли фото на карте: общий выбор с запоминанием в localStorage.
 // Сам свитчер — components/PhotoVisibilitySwitch.vue
@@ -458,7 +465,7 @@ function groupPopupContent(group) {
 
   list.className = 'track-photo-popup__list'
 
-  for (const photo of photosOfGroup(group.id)) {
+  for (const photo of photosOfActiveGroup(group.id)) {
     const link = document.createElement('a')
 
     link.className = 'track-photo-popup__thumb'
@@ -520,14 +527,13 @@ function renderPhotoMarkers() {
 
   clearPhotoMarkers()
 
-  // Фото скрыли переключателем, либо выбран другой пользователь или тепловая карта:
-  // в этих режимах своих треков на карте нет, значит и фото не к чему привязывать
-  if (!photosVisible.value || isHeatMode.value || isOtherUserActive.value) return
+  // Фото скрыли свитчером или включена тепловая карта: там маркеров нет
+  if (!photosVisible.value || isHeatMode.value) return
 
   photoLayer = leaflet.layerGroup().addTo(map)
 
   for (const photo of mapPhotos.value) addPhotoMarker(photo)
-  for (const group of groups.value) addGroupMarker(group)
+  for (const group of activeGroups.value) addGroupMarker(group)
 }
 
 // «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап.
@@ -711,11 +717,11 @@ watch(activeTracks, renderTracks, { flush: 'post' })
 // высоты, поэтому линии надо перерисовать (и приблизить карту к открытому треку)
 watch(otherTrackId, renderTracks, { flush: 'post' })
 
-// Фото: маркеры всех своих снимков и метки групп. Перерисовываем, когда пришли
-// данные, сменился вид карты или фото скрыли переключателем — и только после
-// отрисовки линий и статистики
+// Фото: маркеры всех снимков показанного пользователя и метки его групп.
+// Перерисовываем, когда пришли данные, сменился человек или вид карты и когда фото
+// скрыли свитчером — и только после отрисовки линий и статистики
 watch(mapPhotos, renderPhotoMarkers, { flush: 'post' })
-watch([groups, isOtherUserActive, isHeatMode, photosVisible], renderPhotoMarkers, {
+watch([activeGroups, isHeatMode, photosVisible], renderPhotoMarkers, {
   flush: 'post'
 })
 
@@ -1448,6 +1454,8 @@ onBeforeUnmount(() => {
         <div class="track-map__canvas-wrap">
           <div ref="mapEl" class="track-map__canvas" />
 
+          <!-- Фото скрывают и показывают одним свитчером: он же действует в 3D-обзоре -->
+          <PhotoVisibilitySwitch variant="floating" :visible="hasMapPhotos" />
         </div>
 
         <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->

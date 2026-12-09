@@ -1,11 +1,13 @@
 import { defineEventHandler, getRouterParam, sendStream, setHeader } from 'h3'
 import { fail } from '../../../utils/apiResponse'
-import { findPhoto } from '../../../utils/photos'
+import { findVisiblePhoto } from '../../../utils/photos'
 import { getObject, StorageError } from '../../../utils/s3'
 import { getSessionUser } from '../../../utils/session'
 
-// Отдача фото из приватного бакета: только владельцу, потоком, без публичных ссылок.
-// variant: large — версия до 1600 px (JPEG), thumb — превью 400 px (WebP)
+// Отдача фото из приватного бакета: любому вошедшему, потоком, без публичных ссылок.
+// Снимки видны всем, как и треки других пользователей: выбрав человека в блоке
+// справа, на карте видно и его фото. variant: large — версия до 1600 px (JPEG),
+// thumb — превью 400 px (WebP)
 export default defineEventHandler(async (event) => {
   const user = await getSessionUser(event)
   if (!user) return fail(event, 401, 'Требуется вход')
@@ -13,8 +15,7 @@ export default defineEventHandler(async (event) => {
   const variant = getRouterParam(event, 'variant')
   if (variant !== 'large' && variant !== 'thumb') return fail(event, 404, 'Фото не найдено')
 
-  // Выборка с условием по userId: чужое фото недоступно даже по прямому id
-  const photo = findPhoto(user.id, getRouterParam(event, 'id'))
+  const photo = findVisiblePhoto(getRouterParam(event, 'id'))
   if (!photo) return fail(event, 404, 'Фото не найдено')
 
   try {

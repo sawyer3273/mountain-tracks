@@ -392,11 +392,12 @@ function createLabels() {
 }
 
 // --- Фото в 3D -------------------------------------------------------------
-// В режиме «все треки» фото показываем у всех своих треков сразу — так же, как на
-// обычной карте: видно, где сделаны снимки по всем походам. Свитчер фото
-// (components/PhotoVisibilitySwitch.vue) скрывает их целиком. Снимки из групп не
-// дублируем: у группы своя метка «Группа: N фото». Превью подгружаются лениво:
-// в маркер и попап попадает превью 400 px, ссылка ведёт на большое фото
+// В режиме «все треки» фото показываем у всех треков того, чьи треки открыты —
+// своих или выбранного в блоке справа пользователя: видно, где сделаны снимки по
+// всем походам. Свитчер фото (components/PhotoVisibilitySwitch.vue) скрывает их
+// целиком. Снимки из групп не дублируем: у группы своя метка «Группа: N фото».
+// Превью подгружаются лениво: в маркер и попап попадает превью 400 px, ссылка
+// ведёт на большое фото
 
 // id → marker: фото пользователя и метки групп
 const photoMarkers = new Map()
@@ -404,21 +405,20 @@ const photoGroupMarkers = new Map()
 let photoPopup = null
 let photoMarkersSignature = ''
 
-// Фото пользователя: те же данные, что на странице «Фото» и на обычной карте
-const { photos, groups, placedPhotos, loadPhotos, photosOfGroup } = usePhotos()
+// Фото того, чьи треки открыты: свои или другого пользователя — данные те же, что
+// на странице «Фото» и на обычной карте
+const { activePhotos, activeGroups, placedActivePhotos, loadPhotos, photosOfActiveGroup } =
+  usePhotos()
 
 // Показывать ли фото на карте: выбор общий с обычной картой и запоминается
 const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
 
-// Снимки всех своих треков, у которых есть координаты. У чужих треков фото не
-// показываем: они принадлежат владельцу, и данных о них у нас нет
-const mapPhotos = computed(() =>
-  viewedUser.value ? [] : placedPhotos.value.filter((photo) => !photo.groupId)
-)
+// Снимки всех треков показанного пользователя, у которых есть координаты
+const mapPhotos = computed(() => placedActivePhotos.value.filter((photo) => !photo.groupId))
 
 // Свитчер нужен, только когда показывать есть что
 const hasMapPhotos = computed(
-  () => !viewedUser.value && (mapPhotos.value.length > 0 || groups.value.length > 0)
+  () => mapPhotos.value.length > 0 || activeGroups.value.length > 0
 )
 
 function destroyPhotoMarkers() {
@@ -479,7 +479,7 @@ function groupPopupContent(group) {
 
   list.className = 'all-tracks-3d__photo-popup-list'
 
-  for (const photo of photosOfGroup(group.id)) {
+  for (const photo of photosOfActiveGroup(group.id)) {
     const link = document.createElement('a')
 
     link.href = photo.photoUrl
@@ -562,13 +562,15 @@ function createGroupMarker(group) {
 // Подпись состояния: видимость, состав фото и групп. Пока она не меняется, маркеры
 // не пересобираются — зум и перетаскивание не тормозят
 function photoMarkersState() {
-  // Фото скрыли свитчером или открыты треки другого пользователя — маркеров нет
-  const hidden = !photosVisible.value || Boolean(viewedUser.value)
+  // Фото скрыли свитчером — маркеров нет
+  const hidden = !photosVisible.value
 
   return [
     hidden ? 'hidden' : 'shown',
     hidden ? '' : mapPhotos.value.map((photo) => photo.id).join(','),
-    hidden ? '' : groups.value.map((group) => `${group.id}:${group.photosCount}`).join(',')
+    hidden
+      ? ''
+      : activeGroups.value.map((group) => `${group.id}:${group.photosCount}`).join(',')
   ].join('|')
 }
 
@@ -581,23 +583,22 @@ function updatePhotoMarkers(force = false) {
   photoMarkersSignature = signature
   destroyPhotoMarkers()
 
-  // Фото скрыли свитчером или показываем чужого пользователя: снимки принадлежат владельцу
-  if (!photosVisible.value || viewedUser.value) return
+  if (!photosVisible.value) return
 
   for (const photo of mapPhotos.value) createPhotoMarker(photo)
 
-  for (const group of groups.value) {
+  for (const group of activeGroups.value) {
     if (group.centerLat === null || group.centerLng === null) continue
 
     createGroupMarker(group)
   }
 }
 
-// Пересобрать маркеры при смене данных фото, их видимости и чужого пользователя
-watch(photos, () => updatePhotoMarkers())
-watch(groups, () => updatePhotoMarkers())
-watch([photosVisible, viewedUser], () => updatePhotoMarkers())
-
+// Пересобрать маркеры при смене данных фото (в том числе при выборе другого
+// пользователя в блоке справа) и их видимости
+watch(activePhotos, () => updatePhotoMarkers())
+watch(activeGroups, () => updatePhotoMarkers())
+watch(photosVisible, () => updatePhotoMarkers())
 
 // Трек под точкой экрана: queryRenderedFeatures по двум слоям линий
 function trackAt(point) {

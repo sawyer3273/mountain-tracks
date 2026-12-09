@@ -10,6 +10,16 @@ export function usePhotos() {
   const hasLoaded = useState('photos:loaded', () => false)
   const errorMessage = useState('photos:error', () => '')
 
+  // Фото того, чьи треки сейчас открыты на карте: по умолчанию свои, а если в блоке
+  // справа выбран другой человек — его. Страница «Фото» и блок «Фото» трека всегда
+  // работают со своими снимками (photos/groups выше)
+  const viewedUserId = useState('photos:viewed-id', () => null)
+  const viewedPhotos = useState('photos:viewed-list', () => [])
+  const viewedGroups = useState('photos:viewed-groups', () => [])
+  // Чьи снимки уже загружены: у пользователя может не быть фото, поэтому не по длине
+  const viewedLoadedId = useState('photos:viewed-loaded-id', () => null)
+  const isLoadingViewed = useState('photos:viewed-loading', () => false)
+
   // Ключ кэша общий с AuthBar: лишнего запроса не будет
   const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
   const currentUserId = computed(() => session.value?.user?.id ?? null)
@@ -48,6 +58,81 @@ export function usePhotos() {
     }
   }
 
+  // Снимки другого пользователя: читаем один раз на человека и держим в общем
+  // состоянии — карта и 3D-обзор берут их оттуда же. null — снова свои фото
+  async function loadViewedPhotos(userId) {
+    const id = userId ? String(userId) : null
+
+    // Выбрали другого — прежние маркеры сразу убираем, чтобы чужие фото не мигали
+    if (viewedUserId.value !== id) {
+      viewedUserId.value = id
+      viewedPhotos.value = []
+      viewedGroups.value = []
+    }
+
+    if (!id) return
+    if (viewedLoadedId.value === id || isLoadingViewed.value) return
+
+    isLoadingViewed.value = true
+
+    try {
+      const data = await $fetch(`/api/users/${encodeURIComponent(id)}/photos`)
+
+      // Пока грузили, могли выбрать другого — данные оставляем только для него
+      if (viewedUserId.value !== id) return
+
+      viewedPhotos.value = Array.isArray(data?.photos) ? data.photos : []
+      viewedGroups.value = Array.isArray(data?.groups) ? data.groups : []
+      viewedLoadedId.value = id
+    } catch {
+      // Чужие фото — не критично: треки на карте останутся, снимков просто не будет
+      if (viewedUserId.value === id) {
+        viewedPhotos.value = []
+        viewedGroups.value = []
+      }
+    } finally {
+      isLoadingViewed.value = false
+
+      // Пока грузили, выбрали другого — его снимки догружаем сразу, иначе карта
+      // осталась бы без фото до следующего переключения
+      const actual = viewedUserId.value
+
+      if (actual && actual !== id && viewedLoadedId.value !== actual) loadViewedPhotos(actual)
+    }
+  }
+
+  // Снимки и группы того, чьи треки показаны: свои или выбранного человека
+  const activePhotos = computed(() => (viewedUserId.value ? viewedPhotos.value : photos.value))
+  const activeGroups = computed(() => (viewedUserId.value ? viewedGroups.value : groups.value))
+  const placedActivePhotos = computed(() =>
+    activePhotos.value.filter((photo) => photo.lat !== null && photo.lng !== null)
+  )
+
+  function photosOfActiveTrack(trackId) {
+    if (!trackId) return []
+
+    return activePhotos.value.filter((photo) => photo.trackId === trackId)
+  }
+
+  function photosOfActiveGroup(groupId) {
+    if (!groupId) return []
+
+    return activePhotos.value.filter((photo) => photo.groupId === groupId)
+  }
+
+  // Выбор человека в блоке справа переключает и фото на карте. Следим здесь, чтобы
+  // каждый вид карты не повторял этот переход своим кодом
+  const { activeUserId, isOtherUserActive } = useUsers()
+
+  watch(
+    () => (isOtherUserActive.value ? activeUserId.value : null),
+    (id) => {
+      loadViewedPhotos(id)
+    },
+    { immediate: true }
+  )
+
+  // Свои снимки с координатами: по ним строятся маркеры на карте
   const placedPhotos = computed(() =>
     photos.value.filter((photo) => photo.lat !== null && photo.lng !== null)
   )
@@ -177,6 +262,15 @@ export function usePhotos() {
     updatePhoto,
     removePhoto,
     renameGroup,
-    convertGroupToTrack
+    convertGroupToTrack,
+    // Снимки того, чьи треки открыты на карте: свои или выбранного пользователя
+    viewedUserId,
+    isLoadingViewed,
+    loadViewedPhotos,
+    activePhotos,
+    activeGroups,
+    placedActivePhotos,
+    photosOfActiveTrack,
+    photosOfActiveGroup
   }
 }
