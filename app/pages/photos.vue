@@ -491,7 +491,6 @@ async function onConvertGroup(group) {
                  названия — выбор, привязка сохраняется сразу при смене -->
             <p v-if="photo.trackCandidates?.length" class="photos-page__photo-meta">
               <label class="photos-page__track-choice">
-                <span class="photos-page__track-choice-title">Привязано к треку</span>
                 <select
                   class="photos-page__select"
                   :value="photo.trackId ?? ''"
