@@ -16,6 +16,7 @@ import {
   trackBearing,
   trackBounds
 } from '~/utils/map3d'
+import { photoNeighbours } from '~/utils/photoSequence'
 
 const props = defineProps({
   // Точки трека по сегментам: [lon, lat, ele]
@@ -118,12 +119,94 @@ let previousOverflow = ''
 // Маркеры фото: id → marker. Превью в попапе, ссылка — на версию до 1600 px
 const photoMarkers = new Map()
 let photoPopup = null
+// Приближение карты, когда переходим к соседнему снимку стрелкой в превью
+const PHOTO_ZOOM = 14
 
-// Попап фото: превью и ссылка на большую версию. Подпись — только текстом
+// Фото трека, которые видно на карте: у остальных нет координат
+const placedPhotos = computed(() =>
+  props.photos.filter((photo) => photo.lat !== null && photo.lng !== null)
+)
+
+// Шеврон стрелки рисуем линией: текстовый символ в системных шрифтах мелкий
+function photoNavIcon(direction) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+
+  path.setAttribute('d', direction === 'next' ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7')
+  path.setAttribute('fill', 'none')
+  path.setAttribute('stroke', 'currentColor')
+  path.setAttribute('stroke-width', '3')
+  path.setAttribute('stroke-linecap', 'round')
+  path.setAttribute('stroke-linejoin', 'round')
+  svg.append(path)
+
+  return svg
+}
+
+// Стрелка превью: соседний снимок по ходу трека. Полупрозрачная — кадр не закрывает
+function photoNavButton(direction, photo) {
+  const button = document.createElement('button')
+
+  button.type = 'button'
+  button.className = `track-3d__photo-popup-nav track-3d__photo-popup-nav--${direction}`
+  button.title = direction === 'next' ? 'Следующее фото' : 'Предыдущее фото'
+  button.setAttribute('aria-label', button.title)
+  button.append(photoNavIcon(direction))
+  button.addEventListener('click', (event) => {
+    // Клик по стрелке — не клик по карте: превью не должно закрыться
+    event.stopPropagation()
+    goToPhoto(photo)
+  })
+
+  return button
+}
+
+// Переход по стрелке: открываем превью соседнего снимка и подводим к нему карту
+function goToPhoto(photo) {
+  if (!map) return
+
+  // Облёт сам ведёт камеру — стрелка его останавливает, как перетаскивание карты
+  stopFlight()
+  openPhotoPopup(photo)
+  map.easeTo({
+    center: [photo.lng, photo.lat],
+    zoom: Math.max(map.getZoom(), PHOTO_ZOOM),
+    duration: 600
+  })
+}
+
+function openPhotoPopup(photo) {
+  photoPopup?.remove()
+  // Кнопка закрытия в превью фото не нужна: карта закрывает его кликом.
+  // className — карточка превью: у неё свой стеклянный ободок и padding 5px
+  photoPopup = new maplibregl.Popup({
+    closeButton: false,
+    className: 'track-3d__photo-popup-card',
+    offset: 24,
+    maxWidth: '260px'
+  })
+    .setLngLat([photo.lng, photo.lat])
+    .setDOMContent(photoPopupContent(photo))
+    .addTo(map)
+}
+
+// Попап фото: превью со стрелками и ссылка на большую версию. Подпись — только текстом
 function photoPopupContent(photo) {
   const root = document.createElement('div')
 
   root.className = 'track-3d__photo-popup'
+
+  // Кадр со стрелками листания по бокам
+  const figure = document.createElement('div')
+
+  figure.className = 'track-3d__photo-popup-figure'
 
   const image = document.createElement('img')
 
@@ -131,7 +214,15 @@ function photoPopupContent(photo) {
   image.src = photo.thumbUrl
   image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
   image.loading = 'lazy'
-  root.append(image)
+  figure.append(image)
+
+  // Стрелки — только там, где вдоль трека есть соседний снимок
+  const { prev, next } = photoNeighbours(placedPhotos.value, photo)
+
+  if (prev) figure.append(photoNavButton('prev', prev))
+  if (next) figure.append(photoNavButton('next', next))
+
+  root.append(figure)
 
   if (photo.caption) {
     const caption = document.createElement('p')
@@ -167,9 +258,7 @@ function createPhotoMarkers() {
 
   destroyPhotoMarkers()
 
-  for (const photo of props.photos) {
-    if (photo.lat === null || photo.lng === null) continue
-
+  for (const photo of placedPhotos.value) {
     const element = document.createElement('button')
 
     element.type = 'button'
@@ -185,12 +274,7 @@ function createPhotoMarkers() {
 
     element.addEventListener('click', (event) => {
       event.stopPropagation()
-
-      photoPopup?.remove()
-      photoPopup = new maplibregl.Popup({ offset: 24, maxWidth: '260px' })
-        .setLngLat([photo.lng, photo.lat])
-        .setDOMContent(photoPopupContent(photo))
-        .addTo(map)
+      openPhotoPopup(photo)
     })
 
     const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
@@ -647,16 +731,97 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-:global(.track-3d__photo-popup .maplibregl-popup-content) {
-  padding: 10px;
-  border-radius: 10px;
+/* Карточка превью: вокруг снимка 5 px, а ободок — полупрозрачное стекло */
+:global(.track-3d__photo-popup-card .maplibregl-popup-content) {
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.55);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+  backdrop-filter: blur(8px);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Носик попапа — того же стеклянного цвета, что и ободок (сторона зависит от якоря) */
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-top .maplibregl-popup-tip),
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-top-left .maplibregl-popup-tip),
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) {
+  border-bottom-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-bottom .maplibregl-popup-tip),
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip),
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip) {
+  border-top-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-left .maplibregl-popup-tip) {
+  border-right-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.track-3d__photo-popup-card.maplibregl-popup-anchor-right .maplibregl-popup-tip) {
+  border-left-color: rgba(248, 250, 252, 0.8);
 }
 
 :global(.track-3d__photo-popup) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* Кадр превью: стрелки стоят за пределами карточки, поэтому кадр — точка отсчёта */
+:global(.track-3d__photo-popup-figure) {
+  position: relative;
+  line-height: 0;
+}
+
+/* Стрелка листания: тёмное стекло, полупрозрачное, но заметное на любом кадре */
+:global(.track-3d__photo-popup-nav) {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.68);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.4);
+  color: #f8fafc;
+  opacity: 0.9;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+/* Стрелки снаружи карточки: слева и справа от снимка, с зазором 8 px */
+:global(.track-3d__photo-popup-nav--prev) {
+  right: calc(100% + 8px);
+}
+
+:global(.track-3d__photo-popup-nav--next) {
+  left: calc(100% + 8px);
+}
+
+:global(.track-3d__photo-popup-nav:hover) {
+  background: rgba(15, 23, 42, 0.78);
+  opacity: 1;
+}
+
+:global(.track-3d__photo-popup-nav:focus-visible) {
+  outline: 2px solid #1c7ed6;
+  outline-offset: 1px;
+}
+
+/* На тач-экранах стрелка крупнее: в 28 px палец не попадает */
+@media (pointer: coarse) {
+  :global(.track-3d__photo-popup-nav) {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 :global(.track-3d__photo-popup-image) {
