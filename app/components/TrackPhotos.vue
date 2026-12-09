@@ -12,6 +12,11 @@ const emit = defineEmits(['show-on-map'])
 const { photosOfTrack, updatePhoto, removePhoto } = usePhotos()
 
 const list = computed(() => photosOfTrack(props.trackId))
+// Блок свёрнут по умолчанию: под картой и статистикой сетка снимков не помещалась
+// на экране. Открывает и закрывает её кнопка-заголовок со счётчиком
+const isOpen = ref(false)
+// id содержимого нужен aria-controls у кнопки-заголовка
+const contentId = useId()
 const editingId = ref(null)
 const draftCaption = ref('')
 const busyId = ref(null)
@@ -59,95 +64,177 @@ async function onDelete(photo) {
 
 <template>
   <section class="track-photos" aria-label="Фото трека">
-    <div class="track-photos__head">
-      <h3 class="track-photos__title">Фото</h3>
+    <!-- Заголовок-кнопка вместо блока с информацией: в свёрнутом виде это одна
+         строка со счётчиком, поэтому карта и статистика помещаются на экране -->
+    <button
+      type="button"
+      class="track-photos__toggle"
+      :aria-expanded="isOpen"
+      :aria-controls="contentId"
+      @click="isOpen = !isOpen"
+    >
+      <span class="track-photos__title">Фото</span>
       <span class="track-photos__count">{{ list.length }}</span>
-    </div>
+      <span class="track-photos__toggle-label">{{ isOpen ? 'Скрыть' : 'Показать' }}</span>
+      <svg
+        class="track-photos__chevron"
+        :class="{ 'track-photos__chevron--open': isOpen }"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          d="M6 9l6 6 6-6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
 
-    <p v-if="!list.length" class="track-photos__empty">
-      К этому треку фото пока не привязаны. Загрузите их на странице
-      <NuxtLink class="track-photos__link" to="/photos">«Фото»</NuxtLink> — снимки рядом с линией
-      трека привяжутся сами.
-    </p>
+    <!-- Содержимое есть только в раскрытом блоке: свёрнутый ничего не занимает -->
+    <div v-if="isOpen" :id="contentId" class="track-photos__content">
+      <p v-if="!list.length" class="track-photos__empty">
+        К этому треку фото пока не привязаны. Загрузите их на странице
+        <NuxtLink class="track-photos__link" to="/photos">«Фото»</NuxtLink> — снимки рядом с
+        линией трека привяжутся сами.
+      </p>
 
-    <ul v-else class="track-photos__grid">
-      <li v-for="photo in list" :key="photo.id" class="track-photos__item">
-        <button
-          type="button"
-          class="track-photos__thumb"
-          :disabled="busyId === photo.id"
-          :title="photo.caption || 'Показать фото на карте'"
-          @click="emit('show-on-map', photo)"
-        >
-          <img
-            :src="photo.thumbUrl"
-            :alt="photo.caption || 'Фото'"
-            class="track-photos__image"
-            loading="lazy"
-          >
-        </button>
-
-        <div class="track-photos__body">
-          <input
-            v-if="editingId === photo.id"
-            v-model="draftCaption"
-            class="track-photos__caption-input"
-            type="text"
-            maxlength="200"
-            placeholder="Подпись к фото"
+      <ul v-else class="track-photos__grid">
+        <li v-for="photo in list" :key="photo.id" class="track-photos__item">
+          <button
+            type="button"
+            class="track-photos__thumb"
             :disabled="busyId === photo.id"
-            @blur="saveCaption(photo)"
-            @keydown.enter.prevent="saveCaption(photo)"
-            @keydown.esc="editingId = null"
+            :title="photo.caption || 'Показать фото на карте'"
+            @click="emit('show-on-map', photo)"
           >
-          <p v-else class="track-photos__caption">
-            {{ photo.caption || 'Без подписи' }}
-          </p>
+            <img
+              :src="photo.thumbUrl"
+              :alt="photo.caption || 'Фото'"
+              class="track-photos__image"
+              loading="lazy"
+            >
+          </button>
 
-          <div class="track-photos__actions">
-            <button type="button" class="track-photos__action" @click="emit('show-on-map', photo)">
-              Показать на карте
-            </button>
-            <button
-              type="button"
-              class="track-photos__action"
+          <div class="track-photos__body">
+            <input
+              v-if="editingId === photo.id"
+              v-model="draftCaption"
+              class="track-photos__caption-input"
+              type="text"
+              maxlength="200"
+              placeholder="Подпись к фото"
               :disabled="busyId === photo.id"
-              @click="startEdit(photo)"
+              @blur="saveCaption(photo)"
+              @keydown.enter.prevent="saveCaption(photo)"
+              @keydown.esc="editingId = null"
             >
-              ✎
-            </button>
-            <button
-              type="button"
-              class="track-photos__action track-photos__action--danger"
-              :disabled="busyId === photo.id"
-              @click="onDelete(photo)"
-            >
-              ×
-            </button>
+            <p v-else class="track-photos__caption">
+              {{ photo.caption || 'Без подписи' }}
+            </p>
+
+            <div class="track-photos__actions">
+              <button type="button" class="track-photos__action" @click="emit('show-on-map', photo)">
+                Показать на карте
+              </button>
+              <button
+                type="button"
+                class="track-photos__action"
+                :disabled="busyId === photo.id"
+                @click="startEdit(photo)"
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                class="track-photos__action track-photos__action--danger"
+                :disabled="busyId === photo.id"
+                @click="onDelete(photo)"
+              >
+                ×
+              </button>
+            </div>
           </div>
-        </div>
-      </li>
-    </ul>
+        </li>
+      </ul>
 
-    <p v-if="errorMessage" class="track-photos__error" role="alert">{{ errorMessage }}</p>
+      <p v-if="errorMessage" class="track-photos__error" role="alert">{{ errorMessage }}</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .track-photos {
   margin-top: 12px;
-  padding: 12px;
+  /* Свёрнутый блок — одна строка, поэтому внутренние отступы меньше */
+  padding: 8px 12px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   background: #fff;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Колонка карты фиксированной высоты: если места мало, ужимается именно этот
+     блок, а сетка прокручивается внутри него (см. .track-photos__content) */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.track-photos__head {
+/* Заголовок-кнопка: в свёрнутом виде это строка «Фото · 12 · Показать ▾» */
+.track-photos__toggle {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-photos__toggle:hover .track-photos__title {
+  color: #2b6cb0;
+}
+
+.track-photos__toggle:focus-visible {
+  border-radius: 8px;
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.track-photos__toggle-label {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 12px;
+}
+
+/* Стрелка-указатель: когда блок открыт, поворачивается вверх */
+.track-photos__chevron {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: #64748b;
+  transition: transform 0.15s ease;
+}
+
+.track-photos__chevron--open {
+  transform: rotate(180deg);
+}
+
+/* Раскрытая сетка прокручивается сама: иначе длинный список снимков вытолкнул бы
+   карту и статистику с экрана */
+.track-photos__content {
+  flex: 1 1 auto;
+  max-height: min(46vh, 360px);
+  min-height: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  overflow-y: auto;
+  border-top: 1px solid #edf2f7;
 }
 
 .track-photos__title {
@@ -155,6 +242,7 @@ async function onDelete(photo) {
   color: #1e293b;
   font-size: 14px;
   font-weight: 600;
+  transition: color 0.15s ease;
 }
 
 .track-photos__count {

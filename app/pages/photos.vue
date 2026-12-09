@@ -197,8 +197,7 @@ async function onConvertGroup(group) {
       <div>
         <h1 class="photos-page__title">Фото</h1>
         <p class="photos-page__subtitle">
-          Снимки лежат в приватном хранилище, оригиналы не сохраняются. Приложение само
-          привязывает фото к треку или собирает соседние кадры в группу.
+          Если в фото есть данные о месте съёмки (EXIF), приложение само привязывает его к треку или собирает соседние кадры в группу. Если данных нет, место нужно выбрать самостоятельно на карте.
         </p>
       </div>
       <NuxtLink class="photos-page__back" to="/">← К карте</NuxtLink>
@@ -485,7 +484,7 @@ async function onConvertGroup(group) {
 }
 
 .photos-page__subtitle {
-  max-width: 620px;
+  max-width: 820px;
   margin: 4px 0 0;
   color: #4a5568;
   font-size: 13px;

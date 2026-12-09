@@ -3,6 +3,7 @@
 // наверх. Leaflet работает только в браузере, поэтому компонент оборачивается
 // в <ClientOnly> на странице
 import 'leaflet/dist/leaflet.css'
+import { setupLeafletDefaultIcon } from '~/utils/leafletIcons'
 
 const props = defineProps({
   lat: { type: Number, default: null },
@@ -44,6 +45,8 @@ onMounted(async () => {
   if (!mapEl.value) return
 
   leaflet = L
+  // Показывать стандартную метку без 404 на картинку (см. utils/leafletIcons.js)
+  setupLeafletDefaultIcon(L)
 
   const center = hasPoint() ? [props.lat, props.lng] : DEFAULT_CENTER
 
