@@ -64,6 +64,8 @@ export function useTracks() {
   const tracks = useState('tracks:list', () => [])
   const selectedId = useState('tracks:selected-id', () => null)
   const errorMessage = useState('tracks:error', () => '')
+  // Нет сессии — гость: своих треков у него нет, загрузка, правка и поиск по всей базе
+  // ему недоступны. Чужие треки при этом смотреть можно: их грузит блок «Пользователи»
   const authRequired = useState('tracks:auth-required', () => false)
   const isLoadingList = useState('tracks:loading', () => false)
   const isUploading = useState('tracks:uploading', () => false)

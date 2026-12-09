@@ -20,10 +20,6 @@ const {
   clearActiveUser
 } = useUsers()
 
-// Ключ кэша общий с AuthBar — список нужен только вошедшему пользователю
-const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
-const isAuthenticated = computed(() => Boolean(session.value?.user?.id))
-
 // Развёрнут ли блок. По умолчанию он свёрнут: карта и список треков шире
 const isCollapsed = ref(true)
 
@@ -94,62 +90,59 @@ function tracksCountLabel(count) {
         </button>
       </div>
 
-      <p v-if="!isAuthenticated" class="users-panel__notice">
-        Войдите, чтобы смотреть треки других пользователей.
-        <NuxtLink class="users-panel__link" to="/login">Войти</NuxtLink>
+      <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
+      <p v-else-if="!users.length" class="users-panel__notice">
+        {{ hasLoadedUsers ? 'Пока никого нет.' : 'Загружаем список…' }}
       </p>
 
-      <template v-else>
-        <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
-        <p v-else-if="!users.length" class="users-panel__notice">
-          {{ hasLoadedUsers ? 'Пока никого нет.' : 'Загружаем список…' }}
-        </p>
-
-        <ul v-else class="users-panel__list">
-          <li v-for="user in users" :key="user.id" class="users-panel__item">
-            <button
-              type="button"
-              class="users-panel__user"
-              :class="{ 'users-panel__user--active': user.id === activeUserId }"
-              :aria-pressed="user.id === activeUserId"
-              :disabled="isLoadingTracks && user.id === activeUserId"
-              @click="showUserTracks(user)"
-            >
-              <span class="users-panel__name">
-                {{ user.username }}
-                <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
-              </span>
-              <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
-            </button>
-          </li>
-        </ul>
-
-        <div v-if="activeUserId" class="users-panel__active">
-          <p class="users-panel__active-text">
-            <template v-if="isLoadingTracks">Загружаем треки…</template>
-            <template v-else>
-              На карте: {{ activeUser?.username }} —
-              {{ tracksCountLabel(activeUser?.tracksCount ?? activeTracks.length) }}
-            </template>
-          </p>
+      <ul v-else class="users-panel__list">
+        <li v-for="user in users" :key="user.id" class="users-panel__item">
           <button
-            v-if="!isLoadingTracks"
             type="button"
-            class="users-panel__clear"
-            @click="clearActiveUser"
+            class="users-panel__user"
+            :class="{ 'users-panel__user--active': user.id === activeUserId }"
+            :aria-pressed="user.id === activeUserId"
+            :disabled="isLoadingTracks && user.id === activeUserId"
+            @click="showUserTracks(user)"
           >
-            Скрыть
+            <span class="users-panel__name">
+              {{ user.username }}
+              <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
+            </span>
+            <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
           </button>
-          <!-- Свои треки возвращаются на карту вместе с «Скрыть» или повторным кликом -->
-          <p v-if="isOtherUserActive && !isLoadingTracks" class="users-panel__hint">
-            Свои треки на карте скрыты.
-          </p>
-        </div>
+        </li>
+      </ul>
 
-        <p v-if="activeTracksError" class="users-panel__error" role="alert">
-          {{ activeTracksError }}
+      <div v-if="activeUserId" class="users-panel__active">
+        <p class="users-panel__active-text">
+          <template v-if="isLoadingTracks">Загружаем треки…</template>
+          <template v-else>
+            На карте: {{ activeUser?.username }} —
+            {{ tracksCountLabel(activeUser?.tracksCount ?? activeTracks.length) }}
+          </template>
         </p>
-      </template>
+        <button
+          v-if="!isLoadingTracks"
+          type="button"
+          class="users-panel__clear"
+          @click="clearActiveUser"
+        >
+          Скрыть
+        </button>
+        <!-- Свои треки возвращаются на карту вместе с «Скрыть» или повторным кликом.
+             Гостю скрывать нечего: своих треков у него нет -->
+        <p
+          v-if="isOtherUserActive && currentUserId && !isLoadingTracks"
+          class="users-panel__hint"
+        >
+          Свои треки на карте скрыты.
+        </p>
+      </div>
+
+      <p v-if="activeTracksError" class="users-panel__error" role="alert">
+        {{ activeTracksError }}
+      </p>
     </template>
   </aside>
 </template>
@@ -380,11 +373,6 @@ function tracksCountLabel(count) {
   background: #fff5f5;
   color: #c53030;
   font-size: 13px;
-}
-
-.users-panel__link {
-  color: #2b6cb0;
-  font-weight: 600;
 }
 
 @media (max-width: 860px) {

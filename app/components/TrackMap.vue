@@ -290,7 +290,8 @@ const isSearchTruncated = computed(
   () => isSearchActive.value && searchTotal.value > searchResults.value.length
 )
 
-// Панель нужна и без своих треков: поле поиска должно быть на виду всегда
+// Поиск идёт по всей базе и требует входа, поэтому гостю поле не показываем:
+// панель у него открывается только с треками выбранного пользователя
 const canSearchTracks = computed(() => !authRequired.value)
 const isPanelVisible = computed(
   () => displayedTracks.value.length > 0 || isSearchActive.value || canSearchTracks.value
@@ -1581,6 +1582,17 @@ onBeforeUnmount(() => {
       />
     </div>
 
+    <!-- Гость: подсказка стоит над картой, под кнопками. Под картой её не видно —
+         карта с профилем высоты занимают весь первый экран.
+         Ссылка «Войти» возвращает обратно на тот же адрес с открытым треком -->
+    <p v-if="authRequired" class="track-map__notice">
+      Треки можно смотреть без входа: выберите пользователя в блоке «Пользователи» или
+      откройте ссылку на трек. Загружать свои треки можно после входа.
+      <NuxtLink class="track-map__link" :to="{ path: '/login', query: route.query }">
+        Войти
+      </NuxtLink>
+    </p>
+
     <TrackDrafts
       v-if="drafts.length"
       :drafts="drafts"
@@ -1622,13 +1634,7 @@ onBeforeUnmount(() => {
           @leave="clearProfileMarker"
         />
 
-        <p v-if="authRequired" class="track-map__notice">
-          Войдите, чтобы треки сохранялись на сервере и открывались с других устройств.
-          <NuxtLink class="track-map__link" :to="{ path: '/login', query: route.query }">
-            Войти
-          </NuxtLink>
-        </p>
-        <p v-else-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
+        <p v-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
 
         <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
           <p class="track-map__migration-text">
@@ -1710,16 +1716,19 @@ onBeforeUnmount(() => {
         @rename="onRenameTrack"
       >
         <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
-             найденное показывается вместо своего списка, у чужих строк — имя владельца -->
+             найденное показывается вместо своего списка, у чужих строк — имя владельца.
+             Гостю поле не нужно: поиск по всей базе открыт только после входа -->
         <template #top>
-          <input
-            v-model="searchQuery"
-            class="track-map__search"
-            type="search"
-            placeholder="Поиск по названию (все пользователи)"
-            aria-label="Поиск трека по названию среди всех пользователей"
-          >
-          <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
+          <template v-if="canSearchTracks">
+            <input
+              v-model="searchQuery"
+              class="track-map__search"
+              type="search"
+              placeholder="Поиск по названию (все пользователи)"
+              aria-label="Поиск трека по названию среди всех пользователей"
+            >
+            <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
+          </template>
         </template>
 
         <template #footer>
@@ -1727,9 +1736,10 @@ onBeforeUnmount(() => {
           <p v-if="isSearchTruncated" class="track-map__list-hint">
             Показаны первые {{ searchResults.length }} из {{ searchTotal }} найденных.
           </p>
-          <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
+          <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать.
+               Гостю подсказка не нужна: веса у него нет, а профиль — после входа -->
           <p
-            v-if="!weightKg && !(selectedTrack && !isOtherUserActive)"
+            v-if="!authRequired && !weightKg && !(selectedTrack && !isOtherUserActive)"
             class="track-map__kcal-hint"
           >
             Калории не считаются —
@@ -1998,7 +2008,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
-/* Нейтральные подсказки: вход на сервер и загрузка списка треков */
+/* Нейтральные подсказки: вход на сервер (стоит над картой) и загрузка списка треков */
 .track-map__notice {
   margin: 0;
   padding: 8px 12px;

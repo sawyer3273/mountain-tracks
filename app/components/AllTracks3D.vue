@@ -116,8 +116,9 @@ const renamingId = ref(null)
 
 // 3D показывает те же треки, что и обычная карта: если в блоке справа выбран
 // другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
-// и для точек, которые докачиваются под пролёт
-const { activeUserId, activeUser, isOtherUserActive, clearActiveUser } = useUsers()
+// и для точек, которые докачиваются под пролёт. currentUserId нужен, чтобы
+// отличить гостя: своих треков у него нет, и «Мои треки» ему нечего возвращать
+const { activeUserId, activeUser, isOtherUserActive, clearActiveUser, currentUserId } = useUsers()
 const viewedUserId = computed(() => (isOtherUserActive.value ? activeUserId.value : null))
 const viewedUser = computed(() => (isOtherUserActive.value ? activeUser.value : null))
 
@@ -1171,11 +1172,12 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Чьи треки на карте: на обычной карте это видно в блоке справа, здесь — строкой -->
+      <!-- Чьи треки на карте: на обычной карте это видно в блоке справа, здесь — строкой.
+           Гостю «Мои треки» нечего вернуть, поэтому кнопка просто сбрасывает выбор -->
       <p v-if="viewedUser" class="all-tracks-3d__owner">
         Треки: {{ viewedUser.username }}
         <button type="button" class="all-tracks-3d__owner-reset" @click="showOwnTracks">
-          Мои треки
+          {{ currentUserId ? 'Мои треки' : 'Сбросить' }}
         </button>
       </p>
 
@@ -1213,7 +1215,8 @@ onBeforeUnmount(() => {
             {{ loadError }}
           </p>
           <p v-if="authRequired" class="all-tracks-3d__hint">
-            Войдите, чтобы увидеть свои треки в 3D.
+            Чтобы увидеть свои треки в 3D, войдите — или выберите пользователя в блоке
+            «Пользователи»: чужие треки открываются без входа.
             <NuxtLink class="all-tracks-3d__link" :to="{ path: '/login', query: route.query }">
               Войти
             </NuxtLink>

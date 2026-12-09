@@ -8,16 +8,17 @@ import { findUserById } from '../../utils/db'
 // Обзор треков для режима «все треки в 3D»: метаданные плюс упрощённая линия и bbox.
 // Полные точки не отдаём — их докачивает /api/tracks/:id/points, когда трек выбран.
 // С ?user=<id> отдаём треки выбранного пользователя: в 3D видно то же, что и на карте,
-// где чужой пользователь показан вместо своих треков
+// где чужой пользователь показан вместо своих треков. Чужой обзор открыт и без входа —
+// треки можно смотреть, не авторизуясь; свой — только по сессии
 export default defineEventHandler(async (event) => {
-  const viewer = await getSessionUser(event)
-  if (!viewer) return fail(event, 401, 'Требуется вход')
-
   const userParam = getQuery(event).user
 
-  // Своей обзорной выдаче заодно досчитываем геометрию старых треков, а появление
-  // линии — повод привязать к треку фото, которые её ждали
   if (!userParam) {
+    const viewer = await getSessionUser(event)
+    if (!viewer) return fail(event, 401, 'Требуется вход')
+
+    // Своей обзорной выдаче заодно досчитываем геометрию старых треков, а появление
+    // линии — повод привязать к треку фото, которые её ждали
     return {
       tracks: await listOverview(viewer.id, {
         onGeometryRebuilt: (trackId) => attachPhotosToTrack(viewer.id, trackId)
