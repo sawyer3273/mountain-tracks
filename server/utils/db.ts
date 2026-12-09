@@ -34,6 +34,13 @@ function openDatabase() {
   // Параллельный запрос подождёт блокировку записи, а не упадёт с SQLITE_BUSY
   sqlite.pragma('busy_timeout = 5000')
 
+  // Встроенный lower() в SQLite понимает только латиницу: «Тест» он оставляет как есть,
+  // поэтому поиск по названиям треков без учёта регистра пришлось бы делать в обход базы.
+  // Своя функция приводит строку к нижнему регистру так же, как это делает JS
+  sqlite.function('mt_lower', { deterministic: true }, (value) =>
+    typeof value === 'string' ? value.toLowerCase() : value
+  )
+
   return { sqlite, db: drizzle(sqlite) }
 }
 

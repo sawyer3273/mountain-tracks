@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, desc, eq, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import {
   DATE_SOURCE_UPLOAD,
@@ -9,7 +9,7 @@ import {
   sortTracksByDate,
   trackDateIso
 } from '#shared/utils/trackDate'
-import { db, tracks as tracksTable } from './db'
+import { db, tracks as tracksTable, users as usersTable } from './db'
 import { buildTrackOverview, isValidBbox, isValidOverviewCoords } from './trackOverview'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
@@ -141,6 +141,73 @@ export async function list(userId) {
   const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
 
   return sortTracksByDate(rows.map(rowToTrack)).map(toPublicMeta)
+}
+
+// Сколько найденных строк отдаём: поиск идёт по всей базе, а в панель списка должно
+// попасть немного — иначе ответ растёт вместе с числом треков
+export const SEARCH_TRACKS_LIMIT = 20
+
+// Поля строки списка для поиска: метаданные плюс владелец. Геометрию (coords/bbox)
+// не выбираем — это самая тяжёлая часть строки, а найденные треки в список идут
+// без линий на карте (карта по-прежнему рисует одного владельца за раз)
+const SEARCH_COLUMNS = {
+  id: tracksTable.id,
+  ownerId: tracksTable.userId,
+  ownerName: usersTable.login,
+  name: tracksTable.name,
+  startedAt: tracksTable.startedAt,
+  dateSource: tracksTable.dateSource,
+  distanceKm: tracksTable.distanceKm,
+  ascentM: tracksTable.ascentM,
+  movingTimeMin: tracksTable.movingTimeMin,
+  kcal: tracksTable.kcal,
+  kcalActive: tracksTable.kcalActive,
+  timeEstimated: tracksTable.timeEstimated,
+  uploadedAt: tracksTable.uploadedAt,
+  createdAt: tracksTable.createdAt
+}
+
+// Поиск треков по названию среди всех пользователей: панель списка находит чужой
+// трек, не открывая человека в блоке справа. Регистр не важен, ищется подстрока.
+// Пустой запрос ничего не ищет — список остаётся прежним
+export function searchTracks(query, { limit = SEARCH_TRACKS_LIMIT } = {}) {
+  const term = typeof query === 'string' ? query.trim() : ''
+
+  if (!term) return { query: '', total: 0, limit: 0, tracks: [] }
+
+  const capped = Math.min(
+    Math.max(Math.trunc(Number(limit)) || SEARCH_TRACKS_LIMIT, 1),
+    SEARCH_TRACKS_LIMIT
+  )
+  // Служебные символы шаблона экранируем: иначе «%» в запросе значил бы «что угодно».
+  // Регистр убираем своей функцией mt_lower (см. server/utils/db.ts): встроенный
+  // lower() в SQLite понимает только латиницу, а названия треков у нас русские
+  const pattern = `%${term.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+  const matches = sql`mt_lower(${tracksTable.name}) like ${pattern} escape '\\'`
+
+  const rows = db
+    .select(SEARCH_COLUMNS)
+    .from(tracksTable)
+    .innerJoin(usersTable, eq(usersTable.id, tracksTable.userId))
+    .where(matches)
+    // Новые — первыми, как и в остальных списках. В SQLite NULL в started_at при DESC
+    // уходит в конец, поэтому треки без даты похода оказываются последними
+    .orderBy(desc(tracksTable.startedAt), desc(tracksTable.createdAt))
+    .limit(capped)
+    .all()
+
+  const total = db.select({ value: count() }).from(tracksTable).where(matches).get()?.value ?? 0
+
+  return {
+    query: term,
+    total,
+    limit: capped,
+    tracks: rows.map(({ ownerId, ownerName, ...row }) => ({
+      ...toPublicMeta(rowToTrack(row)),
+      ownerId,
+      ownerName
+    }))
+  }
 }
 
 // Упрощённая линия одного трека по его GPX-файлу; null — файла нет или он не разобрался

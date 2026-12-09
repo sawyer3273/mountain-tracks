@@ -24,6 +24,9 @@ const props = defineProps({
   renameable: { type: Boolean, default: false },
   // Название сохраняется прямо сейчас: поле и кнопки строки заблокированы
   renamingId: { type: String, default: null },
+  // Показывать владельца трека: нужно в результатах поиска по всем пользователям —
+  // в одном списке лежат чужие треки, и по строке видно, чей она
+  showOwners: { type: Boolean, default: false },
   // Подсказка вместо пустого списка (например, «Ничего не найдено»)
   emptyText: { type: String, default: '' }
 })
@@ -169,6 +172,10 @@ watch(
               <button type="button" class="track-map__item-button" @click="emit('select', track)">
                 <span class="track-map__item-name">{{ track.name }}</span>
                 <span class="track-map__item-meta">
+                  <!-- Владелец трека: в результатах поиска рядом лежат чужие строки -->
+                  <template v-if="showOwners && track.ownerName">
+                    <span class="track-map__item-owner">{{ track.ownerName }}</span> ·
+                  </template>
                   <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
                   <template v-if="formatTrackDate(track)">
                     <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
@@ -327,6 +334,11 @@ watch(
 /* Дата похода в карточке: чуть темнее метрик, чтобы строку было проще читать */
 .track-map__item-date {
   color: #475569;
+}
+/* Владелец трека в результатах поиска: имя выделено цветом, как ссылка на человека */
+.track-map__item-owner {
+  color: #2b6cb0;
+  font-weight: 600;
 }
 
 /* Калории — оценка, поэтому подчёркиваем пунктиром: по наведению видна подсказка */

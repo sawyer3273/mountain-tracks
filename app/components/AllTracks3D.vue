@@ -91,8 +91,6 @@ const LINE_OPACITY = 0.95
 const CASING_OPACITY = 0.9
 // Подписи названий в 3D — только на близком масштабе, иначе они наезжают друг на друга
 const LABELS_MIN_ZOOM = 10
-// Поиск по названию нужен только длинному списку
-const SEARCH_MIN_TRACKS = 50
 // Дальше этого приближаться к одному треку не нужно: линия и так во весь экран
 const MAX_TRACK_ZOOM = 15
 
@@ -173,9 +171,8 @@ const trackFeatures = computed(() => ({
   }))
 }))
 
-// Список под картой: поиск по названию включается только на большом числе треков
-const showSearch = computed(() => tracks.value.length > SEARCH_MIN_TRACKS)
-
+// Список под картой: поиск по названию виден всегда — короткий список он не портит,
+// а искать название проще полем, чем глазами
 const visibleTracks = computed(() => {
   const query = search.value.trim().toLowerCase()
 
@@ -1328,14 +1325,13 @@ onBeforeUnmount(() => {
           @remove="onRemoveTrack"
           @rename="onRenameTrack"
         >
-          <!-- Поиск нужен только длинному списку -->
+          <!-- Поиск по названию: поле на виду всегда -->
           <template #top>
             <input
-              v-if="showSearch"
               v-model="search"
               class="all-tracks-3d__search"
               type="search"
-              placeholder="Поиск по названию"
+              placeholder="Поиск по названию (все пользователи)"
               aria-label="Поиск по названию трека"
             >
           </template>

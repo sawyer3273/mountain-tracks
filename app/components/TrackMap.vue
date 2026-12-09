@@ -13,6 +13,7 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { findKeyPoints, parseGpx } from '~/utils/gpx'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
+import { isUnauthorized, searchAllTracks, toMessage } from '~/utils/trackApi'
 import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
@@ -220,13 +221,6 @@ const displayedTracks = computed(() =>
   sortTracksByDate(isOtherUserActive.value ? activeTracks.value : tracks.value)
 )
 
-// Группы по годам: список уже отсортирован по дате, поэтому треки одного года идут
-// подряд, а треки без даты оказываются в группе с year: null в конце
-const displayedTrackGroups = computed(() => groupTracksByYear(displayedTracks.value))
-
-// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
-const showTrackYears = computed(() => displayedTrackGroups.value.length > 1)
-
 // Заголовок списка: у чужих треков сразу видно, чьи они
 const displayedTracksTitle = computed(() => {
   if (!isOtherUserActive.value) return 'Загруженные треки'
@@ -236,12 +230,126 @@ const displayedTracksTitle = computed(() => {
   return name ? `Треки пользователя ${name}` : 'Треки другого пользователя'
 })
 
+// Поиск по названию среди треков всех пользователей: поле стоит в панели списка всегда.
+// Свои треки лежат в браузере целиком, а чужие — нет, поэтому поиск идёт на сервер
+// (/api/tracks/search): он возвращает метаданные с именем владельца и не больше своего
+// лимита строк. Пока в строке поиска что-то есть, панель показывает найденное
+const SEARCH_DEBOUNCE_MS = 300
+
+const searchQuery = ref('')
+const searchResults = ref([])
+const searchTotal = ref(0)
+const isSearching = ref(false)
+const searchError = ref('')
+let searchTimer = null
+// Номер запроса: ответ на устаревший запрос не должен перебить свежий
+let searchRequestId = 0
+
+const trimmedQuery = computed(() => searchQuery.value.trim())
+const isSearchActive = computed(() => Boolean(trimmedQuery.value))
+
+// Список в панели: найденное на сервере или то, что сейчас на карте
+const listedTracks = computed(() =>
+  isSearchActive.value ? searchResults.value : displayedTracks.value
+)
+
+// Группы по годам: список уже отсортирован по дате, поэтому треки одного года идут
+// подряд, а треки без даты оказываются в группе с year: null в конце
+const listedTrackGroups = computed(() => groupTracksByYear(listedTracks.value))
+
+// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
+const showListedTrackYears = computed(() => listedTrackGroups.value.length > 1)
+
+// Заголовок панели: в результатах поиска видно сам запрос
+const listedTracksTitle = computed(() => {
+  if (!isSearchActive.value) return displayedTracksTitle.value
+
+  return `Поиск: «${trimmedQuery.value}»`
+})
+
+// Подсвеченная строка: найденные треки живут вне списка карты, поэтому ориентир —
+// открытый трек из адреса (/?user=<id>&track=<id>)
+const activeListId = computed(() => {
+  if (isSearchActive.value) return routeParam(ROUTE_TRACK_KEY) || null
+
+  return isOtherUserActive.value ? otherTrackId.value : selectedId.value
+})
+
+// Подсказка вместо пустых строк: «Пока нет треков» — когда показывать нечего,
+// в поиске — «Ищем треки…» на время запроса и «Ничего не найдено» после него
+const listedTracksEmptyText = computed(() => {
+  if (searchError.value) return ''
+  if (!isSearchActive.value) return 'Пока нет треков'
+  if (isSearching.value) return 'Ищем треки…'
+
+  return 'Ничего не найдено'
+})
+
+// Найдено больше, чем сервер отдал в списке: так и пишем, чтобы не искали пропажу
+const isSearchTruncated = computed(
+  () => isSearchActive.value && searchTotal.value > searchResults.value.length
+)
+
+// Панель нужна и без своих треков: поле поиска должно быть на виду всегда
+const canSearchTracks = computed(() => !authRequired.value)
+const isPanelVisible = computed(
+  () => displayedTracks.value.length > 0 || isSearchActive.value || canSearchTracks.value
+)
+
+function clearSearchResults() {
+  searchResults.value = []
+  searchTotal.value = 0
+  searchError.value = ''
+  isSearching.value = false
+}
+
+async function runSearch(query) {
+  const requestId = ++searchRequestId
+
+  isSearching.value = true
+  searchError.value = ''
+
+  try {
+    const { tracks: found, total } = await searchAllTracks(query)
+
+    // Пока запрос летел, строку поиска изменили — этот ответ больше не нужен
+    if (requestId !== searchRequestId) return
+
+    searchResults.value = found
+    searchTotal.value = total
+  } catch (error) {
+    if (requestId !== searchRequestId) return
+
+    searchResults.value = []
+    searchTotal.value = 0
+
+    // Гостю поиск недоступен — вместо ошибки молчим, панель ему и не показывается
+    if (!isUnauthorized(error)) {
+      searchError.value = toMessage(error, 'Не удалось выполнить поиск')
+    }
+  } finally {
+    if (requestId === searchRequestId) isSearching.value = false
+  }
+}
+
+// Запрос уходит не на каждую букву: пауза в наборе
+watch(searchQuery, (value) => {
+  if (searchTimer) clearTimeout(searchTimer)
+
+  const query = value.trim()
+
+  if (!query) {
+    searchRequestId += 1
+    clearSearchResults()
+
+    return
+  }
+
+  searchTimer = setTimeout(() => runSearch(query), SEARCH_DEBOUNCE_MS)
+})
+
 // Трек другого пользователя, к которому карту приблизили кликом в списке
 const otherTrackId = ref(null)
-
-// Строка списка, которую подсвечиваем: у своих треков — открытый, у чужих — тот,
-// к которому приблизились кликом
-const activeListId = computed(() => (isOtherUserActive.value ? otherTrackId.value : selectedId.value))
 
 // Открытый трек для графика высоты: свой выбранный, а пока на карте показан чужой
 // пользователь — тот его трек, на который кликнули в списке справа. Ничего не
@@ -1300,6 +1408,37 @@ function onTrackClick(track) {
   if (alreadySelected) fitToTrack(track)
 }
 
+// Клик по строке панели: без поиска — обычный выбор трека, в результатах поиска —
+// ещё и переход к владельцу. Карта рисует одного человека за раз, поэтому чужой трек
+// открывается тем же путём, что и ссылка /?user=<id>&track=<id>: загрузятся треки
+// владельца, а карта приблизится к найденному. Свой трек — обычный выбор
+function onListedTrackClick(track) {
+  if (!isSearchActive.value) {
+    onTrackClick(track)
+
+    return
+  }
+
+  const ownerId = track.ownerId ?? ''
+
+  if (!ownerId || ownerId === currentUserId.value) {
+    // Чужой пользователь уходит с карты: открывается свой трек
+    if (isOtherUserActive.value) clearActiveUser()
+
+    onTrackClick(track)
+
+    return
+  }
+
+  // Прошлый неудачный запрос не должен мешать: владельца из адреса просим заново.
+  // Дальше адрес главный — по нему загрузятся треки владельца, а трек подсветится
+  if (activeUserId.value !== ownerId) requestedOwnerId = ''
+
+  router.replace({
+    query: { ...route.query, [ROUTE_USER_KEY]: ownerId, [ROUTE_TRACK_KEY]: track.id }
+  })
+}
+
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
 async function onRemoveTrack(id) {
   removingId.value = id
@@ -1395,6 +1534,11 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearLayers()
   clearPhotoMarkers()
+
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
 
   if (heatLayer) {
     heatLayer.remove()
@@ -1549,22 +1693,41 @@ onBeforeUnmount(() => {
            вертикальной панелью сбоку от карты. На узких экранах уходит под карту
            и прокручивается сам -->
       <TrackList
-        v-if="displayedTracks.length"
+        v-if="isPanelVisible"
         class="track-map__tracks-side"
-        :title="displayedTracksTitle"
-        :groups="displayedTrackGroups"
-        :show-group-titles="showTrackYears"
+        :title="listedTracksTitle"
+        :groups="listedTrackGroups"
+        :show-group-titles="showListedTrackYears"
         :active-id="activeListId"
-        :removable="!isOtherUserActive"
+        :show-owners="isSearchActive"
+        :removable="!isOtherUserActive && !isSearchActive"
         :removing-id="removingId"
-        :renameable="!isOtherUserActive"
+        :renameable="!isOtherUserActive && !isSearchActive"
         :renaming-id="renamingId"
-        @select="onTrackClick"
+        :empty-text="listedTracksEmptyText"
+        @select="onListedTrackClick"
         @remove="onRemoveTrack"
         @rename="onRenameTrack"
       >
-        <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
+        <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
+             найденное показывается вместо своего списка, у чужих строк — имя владельца -->
+        <template #top>
+          <input
+            v-model="searchQuery"
+            class="track-map__search"
+            type="search"
+            placeholder="Поиск по названию (все пользователи)"
+            aria-label="Поиск трека по названию среди всех пользователей"
+          >
+          <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
+        </template>
+
         <template #footer>
+          <!-- Найдено больше, чем сервер отдал в список: так и пишем -->
+          <p v-if="isSearchTruncated" class="track-map__list-hint">
+            Показаны первые {{ searchResults.length }} из {{ searchTotal }} найденных.
+          </p>
+          <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать -->
           <p
             v-if="!weightKg && !(selectedTrack && !isOtherUserActive)"
             class="track-map__kcal-hint"
@@ -1908,6 +2071,34 @@ onBeforeUnmount(() => {
 }
 
 .track-map__kcal-hint {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Поле поиска трека в панели списка: стоит над строками, шириной во всю панель.
+   Поиск идёт по всей базе, поэтому подсказка про всех пользователей — в placeholder */
+.track-map__search {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 13px;
+}
+
+.track-map__search:focus-visible {
+  border-color: #2b6cb0;
+  outline: 2px solid rgba(43, 108, 176, 0.25);
+  outline-offset: 1px;
+}
+
+/* Подсказка под списком: показана только часть найденного */
+.track-map__list-hint {
   margin: 0;
   color: #64748b;
   font-size: 12px;

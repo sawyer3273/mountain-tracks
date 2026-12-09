@@ -98,6 +98,25 @@ export async function fetchTracks(listUrl, pointsUrlFor) {
   return hydrated
 }
 
+// Поиск треков по названию среди всех пользователей: панель списка показывает найденное
+// вместо своих треков, поэтому у строки должен быть владелец. Сервер отдаёт только
+// метаданные и не больше своего лимита строк — точки не докачиваем, линий на карте у
+// найденных треков нет
+export async function searchAllTracks(query) {
+  const { tracks, total, limit } = await $fetch('/api/tracks/search', { query: { q: query } })
+  const list = (Array.isArray(tracks) ? tracks : []).map((meta) => ({
+    ...trackFromMeta(meta),
+    ownerId: typeof meta?.ownerId === 'string' ? meta.ownerId : '',
+    ownerName: typeof meta?.ownerName === 'string' ? meta.ownerName : ''
+  }))
+
+  return {
+    tracks: list,
+    total: Number(total) || list.length,
+    limit: Number(limit) || list.length
+  }
+}
+
 // Одна линия упрощённой геометрии: [lon, lat] без высоты
 function normalizeLine(value) {
   if (!Array.isArray(value)) return []
