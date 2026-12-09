@@ -1216,7 +1216,7 @@ onBeforeUnmount(() => {
           </p>
           <p v-if="authRequired" class="all-tracks-3d__hint">
             Чтобы увидеть свои треки в 3D, войдите — или выберите пользователя в блоке
-            «Пользователи»: чужие треки открываются без входа.
+            «Пользователи»: чужие треки и фото открываются без входа.
             <NuxtLink class="all-tracks-3d__link" :to="{ path: '/login', query: route.query }">
               Войти
             </NuxtLink>

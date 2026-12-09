@@ -112,8 +112,8 @@ export function findPhoto(userId: string, photoId: string): Photo | null {
 }
 
 // Фото по id без условия на владельца: снимки чужого пользователя показываются на
-// карте рядом с его треками (треки тоже видны всем вошедшим). Правка и удаление
-// по-прежнему идут через findPhoto — то есть только у владельца
+// карте рядом с его треками (треки тоже видны всем, даже без входа). Правка и
+// удаление по-прежнему идут через findPhoto — то есть только у владельца
 export function findVisiblePhoto(photoId: string): Photo | null {
   return db.select().from(photos).where(eq(photos.id, String(photoId ?? ''))).get() ?? null
 }
