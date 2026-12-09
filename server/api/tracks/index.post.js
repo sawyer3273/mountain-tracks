@@ -2,6 +2,7 @@ import { defineEventHandler, getHeader, readBody, setResponseStatus } from 'h3'
 import { profileWeightKg } from '#shared/utils/profile'
 import { DATE_SOURCE_MANUAL, discoverStartDate, trackDateIso } from '#shared/utils/trackDate'
 import { fail } from '../../utils/apiResponse'
+import { attachPhotosToTrack } from '../../utils/photoLinking'
 import { getSessionUser } from '../../utils/session'
 import { computeTrackMetrics } from '../../utils/trackMetrics'
 import { MAX_GPX_BYTES, save } from '../../utils/trackStorage'
@@ -55,6 +56,18 @@ export default defineEventHandler(async (event) => {
   // длин, присланных клиентом, не доверяем
   const metrics = computeTrackMetrics(gpx, profileWeightKg(user.weightKg))
   const track = await save(user.id, { name: body?.name, gpx, metrics, date })
+
+  // Фото, загруженные раньше трека и лежащие рядом с его линией, привязываем
+  // к новому треку: сначала фото ждут трек, потом трек «подбирает» их
+  try {
+    await attachPhotosToTrack(user.id, track.id)
+  } catch (error) {
+    // Трек уже сохранён: сбой привязки не должен отменять загрузку
+    console.error(
+      '[photos] Не удалось привязать фото к новому треку:',
+      error instanceof Error ? error.message : String(error)
+    )
+  }
 
   setResponseStatus(event, 201)
 

@@ -100,3 +100,64 @@ export type User = typeof users.$inferSelect
 export type Session = typeof sessions.$inferSelect
 export type PasswordResetToken = typeof passwordResetTokens.$inferSelect
 export type Track = typeof tracks.$inferSelect
+
+// Группа фото: снимки одного места, которым пока не нашлось трека. Как только
+// рядом появляется трек, фото уходят к нему, а группа расформировывается.
+// name — то, что видит пользователь («Фото от 14 августа 2026»), поэтому его
+// можно переименовать; bbox — JSON [[minLon, minLat], [maxLon, maxLat]]
+export const photoGroups = sqliteTable(
+  'photo_groups',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    centerLat: real('center_lat'),
+    centerLng: real('center_lng'),
+    bbox: text('bbox'),
+    startedAt: text('started_at'),
+    endedAt: text('ended_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [index('photo_groups_user_id_idx').on(table.userId)]
+)
+
+// Фото: сами файлы лежат в S3 (приватный бакет), в базе — только ключи объектов.
+// Оригинал не сохраняется: photoKey — версия до 1600 px по длинной стороне,
+// thumbKey — превью 400 px по ширине.
+// Фото принадлежит либо треку (trackId), либо группе (groupId), либо ждёт
+// привязки (оба поля пусты). При привязке к треку groupId обнуляется
+export const photos = sqliteTable(
+  'photos',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    photoKey: text('photo_key').notNull(),
+    thumbKey: text('thumb_key').notNull(),
+    lat: real('lat'),
+    lng: real('lng'),
+    // Время съёмки из EXIF (ISO, UTC); у снимков без EXIF его нет
+    takenAt: text('taken_at'),
+    trackId: text('track_id').references(() => tracks.id, { onDelete: 'set null' }),
+    groupId: text('group_id').references(() => photoGroups.id, { onDelete: 'set null' }),
+    // Откуда взялась позиция: exif — из файла, time — по времени и точкам трека,
+    // manual — пользователь поставил маркер сам, none — координат нет
+    positionSource: text('position_source').notNull().default('none'),
+    caption: text('caption'),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [
+    index('photos_user_id_idx').on(table.userId),
+    index('photos_track_id_idx').on(table.trackId),
+    index('photos_group_id_idx').on(table.groupId),
+    // Грубый фильтр «фото рядом» при поиске соседей для группы
+    index('photos_user_pos_idx').on(table.userId, table.lat, table.lng)
+  ]
+)
+
+export type Photo = typeof photos.$inferSelect
+export type PhotoGroup = typeof photoGroups.$inferSelect

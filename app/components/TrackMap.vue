@@ -93,6 +93,15 @@ const {
 // Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
 const { weightKg } = useProfile()
 
+// Фотографии: маркеры у выбранного трека, метки групп и блок «Фото» под статистикой.
+// Данные общие с страницей «Фото» — загружаются один раз
+const { groups, loadPhotos, photosOfTrack, photosOfGroup } = usePhotos()
+
+// Фото выбранного трека: у чужого трека своих фото нет, поэтому список пустой
+const selectedPhotos = computed(() =>
+  isOtherUserActive.value ? [] : photosOfTrack(selectedId.value)
+)
+
 // Адрес страницы: в нём живёт id открытого трека (см. блок «Адрес страницы» ниже)
 const route = useRoute()
 const router = useRouter()
@@ -141,6 +150,10 @@ const labelTooltips = new Map()
 // Приближение к треку могли попросить до создания карты (переход по ссылке
 // открывается раньше, чем загрузится Leaflet) — доводим его после инициализации
 let pendingFitTrack = null
+// Слой маркеров фото: отдельный от линий, чтобы перерисовка треков его не трогала
+let photoLayer = null
+// Маркер фото по id — нужен кнопке «Показать на карте», чтобы открыть попап
+const photoMarkers = new Map()
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -342,6 +355,176 @@ function addLabel(entry) {
   labelTooltips.set(entry.track.id, tooltip)
 }
 
+// --- Фото на карте ---------------------------------------------------------
+// У выбранного своего трека — маркеры с превью, у групп — метки «Группа: N фото»
+// другого цвета. Подписи и названия групп попадают в DOM только через textContent:
+// пользовательский текст разметкой не становится
+
+function photoMarkerIcon(photo) {
+  const element = document.createElement('div')
+
+  element.className = 'track-photo-marker'
+
+  const image = document.createElement('img')
+
+  image.className = 'track-photo-marker__image'
+  image.src = photo.thumbUrl
+  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+  image.loading = 'lazy'
+  element.append(image)
+
+  return leaflet.divIcon({
+    html: element,
+    className: 'track-photo-marker-wrapper',
+    iconSize: [46, 46],
+    iconAnchor: [23, 23]
+  })
+}
+
+function photoPopupContent(photo) {
+  const root = document.createElement('div')
+
+  root.className = 'track-photo-popup'
+
+  const image = document.createElement('img')
+
+  image.className = 'track-photo-popup__image'
+  image.src = photo.thumbUrl
+  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+  image.loading = 'lazy'
+  root.append(image)
+
+  if (photo.caption) {
+    const caption = document.createElement('p')
+
+    caption.className = 'track-photo-popup__caption'
+    caption.textContent = photo.caption
+    root.append(caption)
+  }
+
+  // Большая версия открывается новой вкладкой: в попапе она не поместится
+  const link = document.createElement('a')
+
+  link.className = 'track-photo-popup__link'
+  link.href = photo.photoUrl
+  link.target = '_blank'
+  link.rel = 'noopener'
+  link.textContent = 'Открыть фото'
+  root.append(link)
+
+  return root
+}
+
+function groupMarkerIcon(group) {
+  const element = document.createElement('div')
+
+  element.className = 'track-photo-group-marker'
+  element.textContent = `Группа: ${group.photosCount} фото`
+
+  return leaflet.divIcon({
+    html: element,
+    className: 'track-photo-group-marker-wrapper',
+    iconSize: null
+  })
+}
+
+// Список фото группы в попапе: превью открывают большую версию
+function groupPopupContent(group) {
+  const root = document.createElement('div')
+
+  root.className = 'track-photo-popup'
+
+  const title = document.createElement('p')
+
+  title.className = 'track-photo-popup__title'
+  title.textContent = group.name || 'Группа фото'
+  root.append(title)
+
+  const list = document.createElement('div')
+
+  list.className = 'track-photo-popup__list'
+
+  for (const photo of photosOfGroup(group.id)) {
+    const link = document.createElement('a')
+
+    link.className = 'track-photo-popup__thumb'
+    link.href = photo.photoUrl
+    link.target = '_blank'
+    link.rel = 'noopener'
+    link.title = photo.caption || 'Открыть фото'
+
+    const image = document.createElement('img')
+
+    image.src = photo.thumbUrl
+    image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+    image.loading = 'lazy'
+    link.append(image)
+    list.append(link)
+  }
+
+  root.append(list)
+
+  return root
+}
+
+function clearPhotoMarkers() {
+  if (photoLayer) {
+    photoLayer.remove()
+    photoLayer = null
+  }
+
+  photoMarkers.clear()
+}
+
+function addPhotoMarker(photo) {
+  if (!photoLayer || photo.lat === null || photo.lng === null) return
+
+  const marker = leaflet.marker([photo.lat, photo.lng], {
+    icon: photoMarkerIcon(photo),
+    title: photo.caption || 'Фото'
+  })
+
+  marker.bindPopup(photoPopupContent(photo), { maxWidth: 260 })
+  marker.addTo(photoLayer)
+  photoMarkers.set(photo.id, marker)
+}
+
+function addGroupMarker(group) {
+  if (!photoLayer || group.centerLat === null || group.centerLng === null) return
+
+  const marker = leaflet.marker([group.centerLat, group.centerLng], {
+    icon: groupMarkerIcon(group),
+    title: group.name
+  })
+
+  marker.bindPopup(groupPopupContent(group), { maxWidth: 280 })
+  marker.addTo(photoLayer)
+}
+
+function renderPhotoMarkers() {
+  if (!map || !leaflet) return
+
+  clearPhotoMarkers()
+
+  // В тепловой карте и в режиме чужого пользователя фото не показываем:
+  // на карте тогда нет своих треков, к которым они привязаны
+  if (isHeatMode.value || isOtherUserActive.value) return
+
+  photoLayer = leaflet.layerGroup().addTo(map)
+
+  for (const photo of selectedPhotos.value) addPhotoMarker(photo)
+  for (const group of groups.value) addGroupMarker(group)
+}
+
+// «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап
+function focusPhoto(photo) {
+  if (!map || !leaflet || photo.lat === null || photo.lng === null) return
+
+  map.setView([photo.lat, photo.lng], Math.max(map.getZoom(), 14), { animate: false })
+  renderPhotoMarkers()
+  photoMarkers.get(photo.id)?.openPopup()
+}
+
 function clearLayers() {
   for (const layer of [mutedLayer, othersLayer, otherFocusLayer, trackLayer]) {
     if (layer) layer.remove()
@@ -503,6 +686,11 @@ watch(activeTracks, renderTracks, { flush: 'post' })
 // Открыли другой трек чужого пользователя: у него другая толщина линии и свой график
 // высоты, поэтому линии надо перерисовать (и приблизить карту к открытому треку)
 watch(otherTrackId, renderTracks, { flush: 'post' })
+
+// Фото: маркеры выбранного трека и метки групп. Перерисовываем, когда пришли данные,
+// сменился трек или вид карты — и только после отрисовки линий и статистики
+watch(selectedPhotos, renderPhotoMarkers, { flush: 'post' })
+watch([groups, isOtherUserActive, isHeatMode], renderPhotoMarkers, { flush: 'post' })
 
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
@@ -1151,6 +1339,9 @@ onMounted(async () => {
   // Слой создаём всегда, а на карту добавляем только в режиме Heatmap
   heatLayer = new HeatLayer([], HEAT_OPTIONS)
 
+  // Фото пользователя: маркеры появятся, когда придёт ответ (см. watch выше)
+  loadPhotos()
+
   // Рисуем то, что выбрано переключателем: линии трека или тепловую карту
   applyViewMode()
 
@@ -1165,6 +1356,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearLayers()
+  clearPhotoMarkers()
 
   if (heatLayer) {
     heatLayer.remove()
@@ -1301,6 +1493,13 @@ onBeforeUnmount(() => {
             </div>
           </dl>
         </template>
+
+        <!-- Фото трека: сетка превью, подпись, удаление и «Показать на карте» -->
+        <TrackPhotos
+          v-if="selectedTrack && !isOtherUserActive"
+          :track-id="selectedTrack.id"
+          @show-on-map="focusPhoto"
+        />
       </div>
 
       <!-- Список треков: тот же блок, что и в 3D-обзоре (components/TrackList.vue),
@@ -1340,6 +1539,7 @@ onBeforeUnmount(() => {
         v-if="is3dOpen && profileTrack"
         :segments="profileTrack.segments ?? []"
         :name="profileTrack.name"
+        :photos="selectedPhotos"
         @close="is3dOpen = false"
       />
     </ClientOnly>
@@ -1491,6 +1691,86 @@ onBeforeUnmount(() => {
 
 .track-map__canvas.labels-hidden :deep(.track-label--active) {
   display: block;
+}
+
+/* Маркер фото: круглое превью с белой рамкой (см. photoMarkerIcon) */
+.track-map__canvas :deep(.track-photo-marker-wrapper) {
+  overflow: hidden;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #e2e8f0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+}
+
+.track-map__canvas :deep(.track-photo-marker) {
+  width: 100%;
+  height: 100%;
+}
+
+.track-map__canvas :deep(.track-photo-marker__image) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Метка группы — другого цвета, чем маркеры фото, с числом снимков */
+.track-map__canvas :deep(.track-photo-group-marker-wrapper) {
+  border: none;
+  background: none;
+}
+
+.track-map__canvas :deep(.track-photo-group-marker) {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #5f3dc4;
+  box-shadow: 0 2px 8px rgba(46, 16, 101, 0.35);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Попап фото: превью, подпись и ссылка на большую версию */
+.track-map__canvas :deep(.track-photo-popup) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 240px;
+}
+
+.track-map__canvas :deep(.track-photo-popup__image) {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.track-map__canvas :deep(.track-photo-popup__caption),
+.track-map__canvas :deep(.track-photo-popup__title) {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.track-map__canvas :deep(.track-photo-popup__link) {
+  color: #2b6cb0;
+  font-size: 12px;
+}
+
+.track-map__canvas :deep(.track-photo-popup__list) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.track-map__canvas :deep(.track-photo-popup__thumb img) {
+  display: block;
+  width: 100%;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
 }
 
 .track-map__error {

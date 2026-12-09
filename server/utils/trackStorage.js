@@ -162,8 +162,10 @@ async function readOverview(track) {
 // Обзор всех треков: метаданные плюс упрощённая линия и bbox для карты.
 // Полные точки не отдаём — они нужны только выбранному треку.
 // У треков прошлой версии линии нет: считаем её при первом запросе и складываем
-// в базу, чтобы второй раз GPX уже не читать
-export async function overview(userId) {
+// в базу, чтобы второй раз GPX уже не читать.
+// onGeometryRebuilt вызывается после пересчёта линии: геометрия трека изменилась,
+// поэтому фото, лежащие рядом, нужно привязать заново
+export async function overview(userId, { onGeometryRebuilt } = {}) {
   const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
   const tracks = rows.map(rowToTrack)
   const missing = tracks.filter((track) => !track.coords || !track.bbox)
@@ -184,6 +186,8 @@ export async function overview(userId) {
       })
       .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
       .run()
+
+    if (typeof onGeometryRebuilt === 'function') await onGeometryRebuilt(track.id)
   }
 
   return sortTracksByDate(tracks).map((track) => ({

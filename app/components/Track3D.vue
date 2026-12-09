@@ -21,7 +21,9 @@ const props = defineProps({
   // Точки трека по сегментам: [lon, lat, ele]
   segments: { type: Array, default: () => [] },
   // Название трека — в заголовке окна
-  name: { type: String, default: '' }
+  name: { type: String, default: '' },
+  // Фото трека: маркеры над рельефом, по клику — превью и ссылка на большую версию
+  photos: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['close'])
@@ -113,6 +115,99 @@ let map = null
 let detachRelief = null
 let isUnmounted = false
 let previousOverflow = ''
+// Маркеры фото: id → marker. Превью в попапе, ссылка — на версию до 1600 px
+const photoMarkers = new Map()
+let photoPopup = null
+
+// Попап фото: превью и ссылка на большую версию. Подпись — только текстом
+function photoPopupContent(photo) {
+  const root = document.createElement('div')
+
+  root.className = 'track-3d__photo-popup'
+
+  const image = document.createElement('img')
+
+  image.className = 'track-3d__photo-popup-image'
+  image.src = photo.thumbUrl
+  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+  image.loading = 'lazy'
+  root.append(image)
+
+  if (photo.caption) {
+    const caption = document.createElement('p')
+
+    caption.className = 'track-3d__photo-popup-caption'
+    caption.textContent = photo.caption
+    root.append(caption)
+  }
+
+  const link = document.createElement('a')
+
+  link.className = 'track-3d__photo-popup-link'
+  link.href = photo.photoUrl
+  link.target = '_blank'
+  link.rel = 'noopener'
+  link.textContent = 'Открыть фото'
+  root.append(link)
+
+  return root
+}
+
+function destroyPhotoMarkers() {
+  for (const marker of photoMarkers.values()) marker.remove()
+
+  photoMarkers.clear()
+  photoPopup?.remove()
+  photoPopup = null
+}
+
+// Маркеры фото над рельефом: клик открывает окно с превью
+function createPhotoMarkers() {
+  if (!map || !maplibregl) return
+
+  destroyPhotoMarkers()
+
+  for (const photo of props.photos) {
+    if (photo.lat === null || photo.lng === null) continue
+
+    const element = document.createElement('button')
+
+    element.type = 'button'
+    element.className = 'track-3d__photo-marker'
+    element.title = photo.caption || 'Фото'
+
+    const image = document.createElement('img')
+
+    image.src = photo.thumbUrl
+    image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+    image.loading = 'lazy'
+    element.append(image)
+
+    element.addEventListener('click', (event) => {
+      event.stopPropagation()
+
+      photoPopup?.remove()
+      photoPopup = new maplibregl.Popup({ offset: 24, maxWidth: '260px' })
+        .setLngLat([photo.lng, photo.lat])
+        .setDOMContent(photoPopupContent(photo))
+        .addTo(map)
+    })
+
+    const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+      .setLngLat([photo.lng, photo.lat])
+      .addTo(map)
+
+    photoMarkers.set(photo.id, marker)
+  }
+}
+
+// Фото могли догрузиться, пока окно открыто
+watch(
+  () => props.photos,
+  () => {
+    if (viewPrepared) createPhotoMarkers()
+  }
+)
 
 // Стиль 3D-карты: общая основа (OSM, высоты, тени, небо) плюс линии трека,
 // точки старта и финиша и курсор облёта
@@ -236,6 +331,8 @@ function prepareView() {
   isLoading.value = false
   // Иконка курсора нужна до первого облёта: добавить её можно только по загруженному стилю
   addFlightCursorImage(map)
+  // Маркеры фото — тоже по загруженному стилю
+  createPhotoMarkers()
   // Подгоняем только если вид не сошёлся: лишний прыжок отменяет запрос плиток высот
   if (!isTrackInView()) fitToTrack(0)
   startReliefTimer()
@@ -342,6 +439,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   isUnmounted = true
   stopFlight()
+  destroyPhotoMarkers()
   detachRelief?.()
   detachRelief = null
   window.removeEventListener('keydown', onKeydown)
@@ -521,5 +619,69 @@ onBeforeUnmount(() => {
     max-width: calc(100% - 24px);
     border-radius: 12px;
   }
+}
+
+/* Маркеры фото создаются в JS: без :global scoped-стили до них не достанут */
+:global(.track-3d__photo-marker) {
+  display: block;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #f8fafc;
+  border-radius: 50%;
+  background: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.4);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+:global(.track-3d__photo-marker:hover) {
+  transform: scale(1.08);
+}
+
+:global(.track-3d__photo-marker img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+:global(.track-3d__photo-popup .maplibregl-popup-content) {
+  padding: 10px;
+  border-radius: 10px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+:global(.track-3d__photo-popup) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:global(.track-3d__photo-popup-image) {
+  display: block;
+  width: 100%;
+  max-height: 190px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+:global(.track-3d__photo-popup-caption) {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+:global(.track-3d__photo-popup-link) {
+  color: #2b6cb0;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+:global(.track-3d__photo-popup-link:hover) {
+  text-decoration: underline;
 }
 </style>

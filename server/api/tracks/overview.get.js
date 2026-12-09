@@ -1,5 +1,6 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { fail } from '../../utils/apiResponse'
+import { attachPhotosToTrack } from '../../utils/photoLinking'
 import { getSessionUser, toPublicUser } from '../../utils/session'
 import { overview as listOverview } from '../../utils/trackStorage'
 import { findUserById } from '../../utils/db'
@@ -14,10 +15,19 @@ export default defineEventHandler(async (event) => {
 
   const userParam = getQuery(event).user
 
-  if (!userParam) return { tracks: await listOverview(viewer.id) }
+  // Своей обзорной выдаче заодно досчитываем геометрию старых треков, а появление
+  // линии — повод привязать к треку фото, которые её ждали
+  if (!userParam) {
+    return {
+      tracks: await listOverview(viewer.id, {
+        onGeometryRebuilt: (trackId) => attachPhotosToTrack(viewer.id, trackId)
+      })
+    }
+  }
 
   const owner = await findUserById(typeof userParam === 'string' ? userParam : '')
   if (!owner) return fail(event, 404, 'Пользователь не найден')
 
   return { user: toPublicUser(owner), tracks: await listOverview(owner.id) }
 })
+

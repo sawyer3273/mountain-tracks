@@ -391,6 +391,205 @@ function createLabels() {
   updateLabels()
 }
 
+// --- Фото в 3D -------------------------------------------------------------
+// В режиме «все треки» фото показываем только на крупном масштабе (от 12) и только
+// для выбранного трека; группы — метками «Группа: N фото». Превью подгружаются
+// лениво: в маркер и попап попадает превью 400 px, ссылка ведёт на большое фото
+
+const PHOTO_MIN_ZOOM = 12
+// id → marker: фото выбранного трека и метки групп
+const photoMarkers = new Map()
+const photoGroupMarkers = new Map()
+let photoPopup = null
+let photoMarkersSignature = ''
+
+// Фото пользователя: те же данные, что на странице «Фото» и на обычной карте
+const { photos, groups, loadPhotos, photosOfTrack, photosOfGroup } = usePhotos()
+
+function destroyPhotoMarkers() {
+  for (const marker of photoMarkers.values()) marker.remove()
+  for (const marker of photoGroupMarkers.values()) marker.remove()
+
+  photoMarkers.clear()
+  photoGroupMarkers.clear()
+  photoPopup?.remove()
+  photoPopup = null
+}
+
+function photoPopupContent(photo) {
+  const root = document.createElement('div')
+
+  root.className = 'all-tracks-3d__photo-popup'
+
+  const image = document.createElement('img')
+
+  image.className = 'all-tracks-3d__photo-popup-image'
+  image.src = photo.thumbUrl
+  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+  image.loading = 'lazy'
+  root.append(image)
+
+  if (photo.caption) {
+    const caption = document.createElement('p')
+
+    caption.className = 'all-tracks-3d__photo-popup-caption'
+    caption.textContent = photo.caption
+    root.append(caption)
+  }
+
+  const link = document.createElement('a')
+
+  link.className = 'all-tracks-3d__photo-popup-link'
+  link.href = photo.photoUrl
+  link.target = '_blank'
+  link.rel = 'noopener'
+  link.textContent = 'Открыть фото'
+  root.append(link)
+
+  return root
+}
+
+function groupPopupContent(group) {
+  const root = document.createElement('div')
+
+  root.className = 'all-tracks-3d__photo-popup'
+
+  const title = document.createElement('p')
+
+  title.className = 'all-tracks-3d__photo-popup-caption'
+  title.textContent = group.name || 'Группа фото'
+  root.append(title)
+
+  const list = document.createElement('div')
+
+  list.className = 'all-tracks-3d__photo-popup-list'
+
+  for (const photo of photosOfGroup(group.id)) {
+    const link = document.createElement('a')
+
+    link.href = photo.photoUrl
+    link.target = '_blank'
+    link.rel = 'noopener'
+    link.title = photo.caption || 'Открыть фото'
+
+    const image = document.createElement('img')
+
+    image.src = photo.thumbUrl
+    image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+    image.loading = 'lazy'
+    link.append(image)
+    list.append(link)
+  }
+
+  root.append(list)
+
+  return root
+}
+
+function openPhotoPopup(photo, lngLat) {
+  photoPopup?.remove()
+  photoPopup = new maplibregl.Popup({ offset: 24, maxWidth: '260px' })
+    .setLngLat(lngLat)
+    .setDOMContent(photoPopupContent(photo))
+    .addTo(map)
+}
+
+function createPhotoMarker(photo) {
+  const element = document.createElement('button')
+
+  element.type = 'button'
+  element.className = 'all-tracks-3d__photo-marker'
+  element.title = photo.caption || 'Фото'
+
+  const image = document.createElement('img')
+
+  image.src = photo.thumbUrl
+  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
+  image.loading = 'lazy'
+  element.append(image)
+
+  element.addEventListener('click', (event) => {
+    event.stopPropagation()
+    openPhotoPopup(photo, [photo.lng, photo.lat])
+  })
+
+  const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+    .setLngLat([photo.lng, photo.lat])
+    .addTo(map)
+
+  photoMarkers.set(photo.id, marker)
+}
+
+function createGroupMarker(group) {
+  const element = document.createElement('button')
+
+  element.type = 'button'
+  element.className = 'all-tracks-3d__photo-group'
+  element.textContent = `Группа: ${group.photosCount} фото`
+
+  element.addEventListener('click', (event) => {
+    event.stopPropagation()
+
+    photoPopup?.remove()
+    photoPopup = new maplibregl.Popup({ offset: 24, maxWidth: '280px' })
+      .setLngLat([group.centerLng, group.centerLat])
+      .setDOMContent(groupPopupContent(group))
+      .addTo(map)
+  })
+
+  const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+    .setLngLat([group.centerLng, group.centerLat])
+    .addTo(map)
+
+  photoGroupMarkers.set(group.id, marker)
+}
+
+// Подпись состояния: масштаб, выбранный трек, состав фото и групп. Пока она
+// не меняется, маркеры не пересобираются — зум и перетаскивание не тормозят
+function photoMarkersState() {
+  const zoomVisible = map && map.getZoom() >= PHOTO_MIN_ZOOM ? 1 : 0
+  const ids = selectedId.value ? photosOfTrack(selectedId.value).map((photo) => photo.id) : []
+
+  return [
+    zoomVisible,
+    viewedUser.value ? 'other' : 'own',
+    selectedId.value ?? '',
+    ids.join(','),
+    groups.value.map((group) => `${group.id}:${group.photosCount}`).join(',')
+  ].join('|')
+}
+
+function updatePhotoMarkers(force = false) {
+  if (!map || !maplibregl) return
+
+  const signature = photoMarkersState()
+  if (!force && signature === photoMarkersSignature) return
+
+  photoMarkersSignature = signature
+  destroyPhotoMarkers()
+
+  // Чужие треки показываем без фото: фото принадлежат владельцу трека
+  if (viewedUser.value) return
+  if (map.getZoom() < PHOTO_MIN_ZOOM) return
+
+  for (const photo of selectedId.value ? photosOfTrack(selectedId.value) : []) {
+    if (photo.lat === null || photo.lng === null) continue
+
+    createPhotoMarker(photo)
+  }
+
+  for (const group of groups.value) {
+    if (group.centerLat === null || group.centerLng === null) continue
+
+    createGroupMarker(group)
+  }
+}
+
+// Пересобрать маркеры при смене трека и данных фото
+watch(selectedId, () => updatePhotoMarkers())
+watch([photos, groups], () => updatePhotoMarkers())
+
+
 // Трек под точкой экрана: queryRenderedFeatures по двум слоям линий
 function trackAt(point) {
   if (!map) return null
@@ -554,6 +753,7 @@ function prepareView() {
   addFlightCursorImage(map)
   applySelection()
   createLabels()
+  updatePhotoMarkers(true)
   startReliefTimer()
 }
 
@@ -595,8 +795,14 @@ function createMap() {
   // Наведение и клик — по слоям линий; подписи пересобираются при зуме
   map.on('mousemove', onMapHover)
   map.on('click', onMapClick)
-  map.on('zoom', updateLabels)
-  map.on('moveend', updateLabels)
+  map.on('zoom', () => {
+    updateLabels()
+    updatePhotoMarkers()
+  })
+  map.on('moveend', () => {
+    updateLabels()
+    updatePhotoMarkers()
+  })
 
   // Рельеф: таймер ожидания плиток и счётчик ошибок — в общем композабле
   detachRelief = attachRelief(map)
@@ -728,6 +934,10 @@ watch(viewedUserId, () => {
 })
 
 onMounted(async () => {
+  // Фото пользователя грузим параллельно с треками: маркеры появятся, когда
+  // масштаб станет достаточно крупным (см. updatePhotoMarkers)
+  loadPhotos()
+
   await loadOverview()
 
   if (isUnmounted) return
@@ -755,6 +965,7 @@ onBeforeUnmount(() => {
   stopFlightAnim()
   clearHover()
   destroyLabels()
+  destroyPhotoMarkers()
   detachRelief?.()
   detachRelief = null
 
@@ -1271,6 +1482,95 @@ onBeforeUnmount(() => {
 :global(.all-tracks-3d__label--active) {
   background: #1c7ed6;
   color: #f8fafc;
+}
+
+/* Маркер фото — круглая миниатюра над рельефом (создаётся в JS) */
+:global(.all-tracks-3d__photo-marker) {
+  display: block;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #f8fafc;
+  border-radius: 50%;
+  background: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.4);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+:global(.all-tracks-3d__photo-marker:hover) {
+  transform: scale(1.08);
+}
+
+:global(.all-tracks-3d__photo-marker img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Метка группы — другого цвета, чем фото, с числом снимков */
+:global(.all-tracks-3d__photo-group) {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: #5f3dc4;
+  box-shadow: 0 4px 12px rgba(46, 16, 101, 0.4);
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Попап фото: превью, подпись, ссылка и список фото группы */
+:global(.all-tracks-3d__photo-popup) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+:global(.all-tracks-3d__photo-popup-image) {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+:global(.all-tracks-3d__photo-popup-caption) {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+:global(.all-tracks-3d__photo-popup-link) {
+  color: #2b6cb0;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+:global(.all-tracks-3d__photo-popup-link:hover) {
+  text-decoration: underline;
+}
+
+:global(.all-tracks-3d__photo-popup-list) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+:global(.all-tracks-3d__photo-popup-list img) {
+  display: block;
+  width: 100%;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
 }
 
 /* Подсказка под курсором: тёмная плашка MapLibre с названием и датой */

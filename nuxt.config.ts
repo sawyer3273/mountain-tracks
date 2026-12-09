@@ -14,6 +14,25 @@ export default defineNuxtConfig({
       pass: '',
       from: ''
     },
+    // Приватный бакет Timeweb Cloud для фотографий (см. server/utils/s3.ts).
+    // Ключи лежат только в серверной части runtimeConfig: в public их нет,
+    // в клиентский бандл они не попадают. Пустые значения — хранилище не настроено
+    s3: {
+      endpoint: 'https://s3.twcstorage.ru',
+      region: 'ru-1',
+      bucket: '',
+      accessKey: '',
+      secretKey: ''
+    },
+    // Автопривязка фото к трекам и группам (server/utils/photoLinking.ts).
+    // Радиусы в метрах, минимальный размер группы считается вместе с новым фото,
+    // разрыв по времени — сколько часов допускается между снимками одной группы
+    photos: {
+      trackRadiusM: 150,
+      groupRadiusM: 500,
+      groupMinSize: 3,
+      groupMaxGapHours: 12
+    },
     // Настройки, которые нужны браузеру: попадают в клиентский бандл
     public: {
       // Сколько точек трека брать на карту: 1 — все, 5 — каждая пятая.
