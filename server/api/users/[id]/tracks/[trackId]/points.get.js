@@ -2,7 +2,7 @@ import { defineEventHandler, getRouterParam } from 'h3'
 import { fail } from '../../../../../utils/apiResponse'
 import { getSessionUser } from '../../../../../utils/session'
 import { get as getTrack } from '../../../../../utils/trackStorage'
-import { findUserById } from '../../../../../utils/usersStore'
+import { findUserById } from '../../../../../utils/db'
 import { formatPointsPayload, parseGpxPoints, resolvePointStep } from '../../../../../utils/gpxPoints'
 import { sendPayload } from '../../../../../utils/payloadResponse'
 

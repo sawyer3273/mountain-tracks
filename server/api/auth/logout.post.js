@@ -1,9 +1,10 @@
 import { defineEventHandler } from 'h3'
-import { clearSessionCookie } from '../../utils/session'
+import { endSession } from '../../utils/session'
 
-// Выход идемпотентен: удаляем cookie даже если сессии уже нет
+// Выход идемпотентен: гасим серверную сессию и удаляем cookie, даже если сессии
+// уже нет
 export default defineEventHandler((event) => {
-  clearSessionCookie(event)
+  endSession(event)
 
   return { ok: true }
 })

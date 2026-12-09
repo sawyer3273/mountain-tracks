@@ -59,8 +59,7 @@ function getTransport({ host, port, user, pass }) {
 
 // Письмо со ссылкой на сброс. Токен живёт только в ссылке — в лог он попадать не должен
 export async function sendPasswordResetEmail(config, { to, username, resetUrl }) {
-  console.log('config',config)
-  let result = await getTransport(config).sendMail({
+  await getTransport(config).sendMail({
     from: config.from,
     to,
     subject: 'Сброс пароля — Mountain Tracks',
@@ -74,5 +73,4 @@ export async function sendPasswordResetEmail(config, { to, username, resetUrl })
       'Если вы не запрашивали сброс, просто проигнорируйте письмо: пароль останется прежним.'
     ].join('\n')
   })
-  console.log('result',result)
 }

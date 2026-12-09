@@ -1,10 +1,9 @@
 import { defineEventHandler, getRequestIP, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
+import { createResetToken, findUserByEmail } from '../../utils/db'
 import { EMAIL_INVALID_MESSAGE, isValidEmail, normalizeEmail } from '../../utils/email'
 import { isMailConfigured, resolveMailConfig, sendPasswordResetEmail } from '../../utils/mailer'
-import { createResetToken } from '../../utils/passwordResetStore'
 import { hitLimit } from '../../utils/rateLimit'
-import { findUserByEmail } from '../../utils/usersStore'
 
 const HOUR_MS = 60 * 60 * 1000
 const REQUESTS_PER_HOUR = 3
@@ -47,7 +46,7 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const user = await findUserByEmail(email)
+    const user = findUserByEmail(email)
 
     // Письма нет для незарегистрированного адреса, но ответ от этого не меняется
     if (user) {
@@ -55,12 +54,14 @@ export default defineEventHandler(async (event) => {
       const config = resolveMailConfig(event)
 
       sendInBackground(event, async () => {
-        const token = await createResetToken(user.id)
+        // Токен живёт 30 минут и хранится в базе только хешем
+        const token = createResetToken(user.id)
 
         if (isMailConfigured(config)) {
           await sendPasswordResetEmail(config, {
             to: user.email,
-            username: user.username,
+            // В базе колонка login, письму нужно имя пользователя
+            username: user.login,
             resetUrl: `${config.siteUrl}/reset-password?token=${token}`
           })
         } else {

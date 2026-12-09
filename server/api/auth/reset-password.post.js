@@ -1,10 +1,9 @@
 import { defineEventHandler, getRequestIP, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
+import { consumeResetToken, deleteUserSessions, findUserById, updateUserPassword } from '../../utils/db'
 import { hashPassword, validatePassword } from '../../utils/passwords'
-import { consumeResetToken } from '../../utils/passwordResetStore'
 import { hitLimit } from '../../utils/rateLimit'
 import { clearSessionCookie } from '../../utils/session'
-import { findUserById, updateUserPassword } from '../../utils/usersStore'
 
 const HOUR_MS = 60 * 60 * 1000
 // Токен длинный, но перебирать его всё равно не даём: считаем попытки с одного IP
@@ -32,17 +31,21 @@ export default defineEventHandler(async (event) => {
   }
 
   // Токен одноразовый: consumeResetToken сразу удаляет запись, даже если срок истёк
-  const userId = await consumeResetToken(token)
+  const userId = consumeResetToken(token)
   if (!userId) return fail(event, 400, INVALID_TOKEN_MESSAGE)
 
-  const user = await findUserById(userId)
+  const user = findUserById(userId)
   if (!user) return fail(event, 400, INVALID_TOKEN_MESSAGE)
 
-  const { salt, hash } = await hashPassword(password)
-  // Хэш пароля — тем же алгоритмом, что при регистрации; версия сессий при этом растёт
-  await updateUserPassword(user.id, { salt, hash })
+  const passwordHash = await hashPassword(password)
+  // Хеш пароля — тем же алгоритмом, что при регистрации
+  updateUserPassword(user.id, passwordHash)
 
-  // Все выданные ранее cookie теперь недействительны — входить нужно заново
+  // Все сессии пользователя удаляем: старые cookie перестают работать сразу,
+  // даже если их успели скопировать
+  deleteUserSessions(user.id)
+
+  // Текущую cookie тоже гасим — входить нужно заново
   clearSessionCookie(event)
 
   return { ok: true, message: 'Пароль обновлён. Войдите с новым паролем.' }

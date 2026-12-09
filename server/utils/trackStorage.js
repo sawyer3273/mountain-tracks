@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { and, count, eq } from 'drizzle-orm'
 import { createError } from 'h3'
 import {
   DATE_SOURCE_UPLOAD,
@@ -8,145 +9,76 @@ import {
   sortTracksByDate,
   trackDateIso
 } from '#shared/utils/trackDate'
-import {
-  buildTrackOverview,
-  isValidBbox,
-  isValidOverviewCoords
-} from './trackOverview'
+import { db, tracks as tracksTable } from './db'
+import { buildTrackOverview, isValidBbox, isValidOverviewCoords } from './trackOverview'
 
-// Треки лежат в файлах: data/tracks/<userId>/index.json + <trackId>.gpx
-// Каталог можно переопределить переменной окружения TRACKS_DIR (удобно для тестов)
-const TRACKS_DIR = process.env.TRACKS_DIR || join(process.cwd(), 'data', 'tracks')
-const INDEX_NAME = 'index.json'
-
-// Идентификаторы (userId и trackId) — только uuid в нижнем регистре: в такие строки
-// нельзя подмешать '/' или '..', поэтому выйти за пределы каталога пользователя не получится
-const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
+// data/tracks/<userId>/<trackId>.gpx. В базе только путь (gpx_path), поэтому
+// перенос файлов не требует изменений в базе и наоборот. Каталог тот же, что был
+// у файлового хранилища, — старые треки открываются без перекладывания файлов.
+// Каталог можно переопределить переменной окружения TRACKS_DIR (удобно для тестов);
+// GPX_DIR оставлен для совместимости с прежними настройками
+const GPX_DIR =
+  process.env.TRACKS_DIR || process.env.GPX_DIR || join(process.cwd(), 'data', 'tracks')
 
 const NAME_MAX_LENGTH = 120
 export const MAX_GPX_BYTES = 10 * 1024 * 1024
 
-// Очередь записи на каждый каталог: параллельные запросы не перетирают index.json
-const writeLocks = new Map()
-
-function withUserLock(dir, task) {
-  const previous = writeLocks.get(dir) ?? Promise.resolve()
-  const result = previous.then(task, task)
-
-  writeLocks.set(dir, result.then(
-    () => undefined,
-    () => undefined
-  ))
-
-  return result
-}
-
-function invalidId(what) {
-  return createError({ statusCode: 400, message: `Некорректный идентификатор ${what}` })
-}
-
-// Каталог пользователя. Путь проверяем ещё раз после resolve — на случай будущих правок
-function userDir(userId) {
-  if (typeof userId !== 'string' || !ID_RE.test(userId)) throw invalidId('пользователя')
-
-  const dir = resolve(TRACKS_DIR, userId)
-  const root = resolve(TRACKS_DIR)
-
-  if (!dir.startsWith(`${root}${sep}`)) throw invalidId('пользователя')
-
-  return dir
-}
-
-// Путь к GPX-файлу строим только из сгенерированного id — имя от пользователя в путь не попадает
-function trackFile(userId, trackId) {
-  if (typeof trackId !== 'string' || !ID_RE.test(trackId)) throw invalidId('трека')
-
-  return join(userDir(userId), `${trackId}.gpx`)
-}
-
-// Метаданные трека: длина лежит в distanceKm, у треков прошлой версии — в lengthKm.
-// Метрики калорий необязательны: у старых треков их нет, карточка считает оценку сама.
-// Даты похода у старых треков тоже нет — там остаётся только createdAt.
-// coords и bbox — упрощённая линия для обзора всех треков (см. trackOverview.js):
-// они живут только в индексе и в ответы со списком треков не попадают
-function normalizeTrackMeta(value) {
-  const distanceKm = finiteOrNull(value.distanceKm ?? value.lengthKm)
-
-  return {
-    id: value.id,
-    name: value.name,
-    createdAt: value.createdAt,
-    // Дата похода: ISO-строка в UTC, источник — gpx, metadata, upload или manual
-    startedAt: trackDateIso(value.startedAt),
-    dateSource: isTrackDateSource(value.dateSource) ? value.dateSource : null,
-    uploadedAt: trackDateIso(value.uploadedAt),
-    distanceKm: distanceKm ?? 0,
-    ascentM: finiteOrNull(value.ascentM) ?? 0,
-    // Время в движении: null, если оно не посчитано (треки до появления метрик)
-    movingTimeMin: finiteOrNull(value.movingTimeMin),
-    // kcal — «всего» (с обменом покоя), kcalActive — без него
-    kcal: finiteOrNull(value.kcal),
-    kcalActive: finiteOrNull(value.kcalActive),
-    timeEstimated: value.timeEstimated === true,
-    // Упрощённая линия: у треков прошлой версии её ещё нет — посчитаем при первом
-    // запросе обзора и запишем в индекс
-    coords: isValidOverviewCoords(value.coords) ? value.coords : null,
-    bbox: isValidBbox(value.bbox) ? value.bbox : null
-  }
-}
-
-// Метаданные без внутренней геометрии: список треков в API лишних полей не содержит
-function toPublicMeta({ coords, bbox, ...meta }) {
-  return meta
-}
-
+// Явное число или null: в старых записях метрики могли быть строками, а в API
+// такие значения попадать не должны
 function finiteOrNull(value) {
   const number = Number(value)
 
   return value === null || value === undefined || !Number.isFinite(number) ? null : number
 }
 
-function isTrackMeta(value) {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    typeof value.id === 'string' &&
-    ID_RE.test(value.id) &&
-    typeof value.name === 'string' &&
-    typeof value.createdAt === 'string'
-  )
-}
+// Геометрия обзора хранится JSON-текстом: битую или чужую строку считаем
+// отсутствующей и пересчитываем по GPX-файлу
+function parseJson(value) {
+  if (typeof value !== 'string' || !value) return null
 
-async function readIndex(dir) {
   try {
-    const raw = await readFile(join(dir, INDEX_NAME), 'utf8')
-    if (!raw.trim()) return []
-
-    const parsed = JSON.parse(raw)
-
-    // Приводим к одному виду: у треков прошлой версии длина лежит в lengthKm,
-    // а метрик калорий нет вовсе
-    return Array.isArray(parsed) ? parsed.filter(isTrackMeta).map(normalizeTrackMeta) : []
-  } catch (error) {
-    // Индекса ещё нет — у пользователя просто нет треков
-    if (error?.code === 'ENOENT') return []
-
-    // Битый индекс не считаем пустым: иначе список «потерял» бы треки молча
-    if (error instanceof SyntaxError) {
-      throw createError({ statusCode: 500, message: `Файл индекса треков повреждён: ${dir}` })
-    }
-
-    throw error
+    return JSON.parse(value)
+  } catch {
+    return null
   }
 }
 
-// Атомарная запись: сначала временный файл, потом rename поверх index.json
-async function writeIndex(dir, tracks) {
-  await mkdir(dir, { recursive: true })
+// Строка таблицы -> метаданные трека в том виде, в котором их знает остальной код.
+// Даты у треков прошлой версии могут быть пустыми, метрики калорий — отсутствовать
+function rowToTrack(row) {
+  const coords = parseJson(row.simplifiedCoords)
+  const bbox = parseJson(row.bbox)
 
-  const tmpFile = join(dir, `${INDEX_NAME}.${randomUUID()}.tmp`)
-  await writeFile(tmpFile, `${JSON.stringify(tracks, null, 2)}\n`, { mode: 0o600 })
-  await rename(tmpFile, join(dir, INDEX_NAME))
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.createdAt,
+    // Дата похода: ISO-строка в UTC, источник — gpx, metadata, upload или manual
+    startedAt: trackDateIso(row.startedAt),
+    dateSource: isTrackDateSource(row.dateSource) ? row.dateSource : null,
+    uploadedAt: trackDateIso(row.uploadedAt),
+    distanceKm: finiteOrNull(row.distanceKm) ?? 0,
+    ascentM: finiteOrNull(row.ascentM) ?? 0,
+    descentM: finiteOrNull(row.descentM) ?? 0,
+    // Время в движении: null, если оно не посчитано (треки до появления метрик)
+    movingTimeMin: finiteOrNull(row.movingTimeMin),
+    // kcal — «всего» (с обменом покоя), kcalActive — без него
+    kcal: finiteOrNull(row.kcal),
+    kcalActive: finiteOrNull(row.kcalActive),
+    timeEstimated: row.timeEstimated === true,
+    // Упрощённая линия: у треков прошлой версии её нет — посчитаем при первом
+    // запросе обзора и запишем в базу
+    coords: isValidOverviewCoords(coords) ? coords : null,
+    bbox: isValidBbox(bbox) ? bbox : null,
+    gpxPath: row.gpxPath
+  }
+}
+
+// Метаданные без служебных полей: список треков в API лишних полей не содержит,
+// формат ответов остаётся тем же, что у файлового хранилища
+function toPublicMeta({ coords, bbox, gpxPath, descentM, ...meta } = {}) {
+  return meta
 }
 
 function normalizeName(value) {
@@ -178,25 +110,46 @@ function normalizeKcal(value) {
   return Number.isFinite(number) && number > 0 ? Math.round(number / 10) * 10 : null
 }
 
-// Сколько треков у пользователя: для списка пользователей GPX читать не нужно
-export async function countTracks(userId) {
-  const tracks = await readIndex(userDir(userId))
+// Путь из базы -> абсолютный путь к файлу. Храним относительный путь от корня
+// проекта, поэтому каталог с данными можно переносить вместе с проектом
+function gpxFilePath(storedPath) {
+  if (typeof storedPath !== 'string' || !storedPath) return null
 
-  return tracks.length
+  return isAbsolute(storedPath) ? storedPath : resolve(process.cwd(), storedPath)
+}
+
+// Путь для новой записи: имя файла — сгенерированный uuid, пользовательские
+// строки в путь не попадают
+function gpxRelativePath(userId, trackId) {
+  return relative(process.cwd(), join(GPX_DIR, userId, `${trackId}.gpx`))
+}
+
+// Сколько треков у пользователя: считает база, GPX читать не нужно
+export async function countTracks(userId) {
+  const result = db
+    .select({ value: count() })
+    .from(tracksTable)
+    .where(eq(tracksTable.userId, userId))
+    .get()
+
+  return result?.value ?? 0
 }
 
 // Список метаданных пользователя, новые треки — первыми: по дате похода, а у треков
 // без неё — по дате записи (см. shared/utils/trackDate.js)
 export async function list(userId) {
-  const tracks = await readIndex(userDir(userId))
+  const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
 
-  return sortTracksByDate(tracks).map(toPublicMeta)
+  return sortTracksByDate(rows.map(rowToTrack)).map(toPublicMeta)
 }
 
 // Упрощённая линия одного трека по его GPX-файлу; null — файла нет или он не разобрался
-async function readOverview(dir, trackId) {
+async function readOverview(track) {
+  const file = gpxFilePath(track.gpxPath)
+  if (!file) return null
+
   try {
-    const gpx = await readFile(join(dir, `${trackId}.gpx`), 'utf8')
+    const gpx = await readFile(file, 'utf8')
     const { coords, bbox } = buildTrackOverview(gpx)
 
     return coords.length ? { coords, bbox } : null
@@ -209,45 +162,28 @@ async function readOverview(dir, trackId) {
 // Обзор всех треков: метаданные плюс упрощённая линия и bbox для карты.
 // Полные точки не отдаём — они нужны только выбранному треку.
 // У треков прошлой версии линии нет: считаем её при первом запросе и складываем
-// в индекс, чтобы второй раз GPX уже не читать
+// в базу, чтобы второй раз GPX уже не читать
 export async function overview(userId) {
-  const dir = userDir(userId)
-  let tracks = await readIndex(dir)
+  const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
+  const tracks = rows.map(rowToTrack)
   const missing = tracks.filter((track) => !track.coords || !track.bbox)
 
-  if (missing.length) {
-    const built = new Map()
+  for (const track of missing) {
+    const built = await readOverview(track)
+    if (!built) continue
 
-    await Promise.all(
-      missing.map(async (track) => {
-        const value = await readOverview(dir, track.id)
+    track.coords = built.coords
+    track.bbox = built.bbox
 
-        if (value) built.set(track.id, value)
+    // Обновляем только геометрию: остальные поля могли измениться параллельно
+    db.update(tracksTable)
+      .set({
+        simplifiedCoords: JSON.stringify(built.coords),
+        bbox: JSON.stringify(built.bbox),
+        updatedAt: new Date().toISOString()
       })
-    )
-
-    if (built.size) {
-      tracks = await withUserLock(dir, async () => {
-        // Индекс мог измениться, пока читали файлы: берём свежий и правим только
-        // то, что успели посчитать
-        const actual = await readIndex(dir)
-        let changed = false
-
-        for (const track of actual) {
-          const value = built.get(track.id)
-
-          if (!value) continue
-
-          track.coords = value.coords
-          track.bbox = value.bbox
-          changed = true
-        }
-
-        if (changed) await writeIndex(dir, actual)
-
-        return actual
-      })
-    }
+      .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
+      .run()
   }
 
   return sortTracksByDate(tracks).map((track) => ({
@@ -261,17 +197,24 @@ export async function overview(userId) {
   }))
 }
 
-// Метаданные + исходный GPX; null, если трека нет (или файл потерялся)
+// Метаданные + исходный GPX; null, если трека нет (или файл потерялся).
+// Чужой трек не отдаём: выборка всегда с условием по userId
 export async function get(userId, trackId) {
-  const file = trackFile(userId, trackId)
-  const meta = (await readIndex(userDir(userId))).find((track) => track.id === trackId)
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
 
-  if (!meta) return null
+  if (!row) return null
+
+  const file = gpxFilePath(row.gpxPath)
+  if (!file) return null
 
   try {
     const gpx = await readFile(file, 'utf8')
 
-    return { meta, gpx }
+    return { meta: rowToTrack(row), gpx }
   } catch (error) {
     if (error?.code === 'ENOENT') return null
 
@@ -283,8 +226,6 @@ export async function get(userId, trackId) {
 // metrics приходят из computeTrackMetrics, date — { startedAt, dateSource } из
 // discoverStartDate: клиент их не считает
 export async function save(userId, { name, gpx, metrics, date } = {}) {
-  const dir = userDir(userId)
-
   if (typeof gpx !== 'string' || !gpx.length) {
     throw createError({ statusCode: 400, message: 'Пустой файл трека' })
   }
@@ -304,82 +245,86 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     date?.dateSource === DATE_SOURCE_UPLOAD
       ? uploadedAt
       : (trackDateIso(date?.startedAt) ?? uploadedAt)
-  const meta = {
+
+  // Упрощённая линия и bbox для обзора всех треков: считаем один раз при загрузке,
+  // чтобы обзор не разбирал GPX заново на каждый запрос
+  const { coords, bbox } = buildTrackOverview(gpx)
+
+  const track = {
     id,
+    userId,
     name: normalizeName(name),
-    createdAt: uploadedAt,
     // Дата похода и её источник; без даты в GPX это дата загрузки
     startedAt,
     dateSource: isTrackDateSource(date?.dateSource) ? date.dateSource : DATE_SOURCE_UPLOAD,
-    uploadedAt,
     distanceKm: normalizeDistance(metrics?.distanceKm),
     ascentM: normalizeWhole(metrics?.ascentM),
+    descentM: normalizeWhole(metrics?.descentM),
     movingTimeMin: normalizeWhole(metrics?.movingTimeMin),
     kcal: normalizeKcal(metrics?.kcal),
     kcalActive: normalizeKcal(metrics?.kcalActive),
     timeEstimated: metrics?.timeEstimated === true,
-    // Упрощённая линия и bbox для обзора всех треков: считаем один раз при загрузке,
-    // чтобы обзор не разбирал GPX заново на каждый запрос
-    ...buildTrackOverview(gpx)
+    bbox: bbox ? JSON.stringify(bbox) : null,
+    simplifiedCoords: coords.length ? JSON.stringify(coords) : null,
+    gpxPath: gpxRelativePath(userId, id),
+    uploadedAt,
+    createdAt: uploadedAt,
+    updatedAt: uploadedAt
   }
 
-  const file = join(dir, `${id}.gpx`)
-
-  await mkdir(dir, { recursive: true })
-  // GPX пишем до индекса: если запись индекса сорвётся, файл удалим ниже
+  // GPX пишем до вставки строки: если вставка не пройдёт, файл удалим ниже.
+  // Обратный порядок оставил бы в списке трек без файла — «фантом»
+  const file = gpxFilePath(track.gpxPath)
+  await mkdir(dirname(file), { recursive: true })
   await writeFile(file, gpx, { mode: 0o600 })
 
   try {
-    await withUserLock(dir, async () => {
-      const tracks = await readIndex(dir)
-      tracks.push(meta)
-      await writeIndex(dir, tracks)
-    })
+    db.insert(tracksTable).values(track).run()
   } catch (error) {
     await rm(file, { force: true })
 
     throw error
   }
 
-  return meta
+  // Наружу — те же поля, что и в списке треков: служебные coords/bbox/gpxPath
+  // клиенту не нужны, а путь к файлу в ответе API — лишнее
+  return toPublicMeta(rowToTrack(track))
 }
 
-// Переименование своего трека: меняется только запись в индексе, GPX и все метрики
+
+// Переименование своего трека: меняется только строка в базе, GPX и все метрики
 // остаются прежними. null — если такого трека у пользователя нет
 export async function updateName(userId, trackId, name) {
-  if (typeof trackId !== 'string' || !ID_RE.test(trackId)) throw invalidId('трека')
-
-  const dir = userDir(userId)
   const nextName = normalizeName(name)
 
-  return withUserLock(dir, async () => {
-    const tracks = await readIndex(dir)
-    const track = tracks.find((item) => item.id === trackId)
+  const updated = db
+    .update(tracksTable)
+    .set({ name: nextName, updatedAt: new Date().toISOString() })
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .returning()
+    .get()
 
-    if (!track) return null
-
-    track.name = nextName
-    await writeIndex(dir, tracks)
-
-    return toPublicMeta(track)
-  })
+  return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
 
-// Удаляем трек: false, если такого трека у пользователя нет
+// Удаляем трек: false, если такого трека у пользователя нет.
+// Сначала строка в базе, потом файл: осиротевший .gpx безвреден, «фантом» в списке — нет
 export async function remove(userId, trackId) {
-  const file = trackFile(userId, trackId)
-  const dir = userDir(userId)
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
 
-  return withUserLock(dir, async () => {
-    const tracks = await readIndex(dir)
-    const rest = tracks.filter((track) => track.id !== trackId)
+  if (!row) return false
 
-    if (rest.length === tracks.length) return false
+  db.delete(tracksTable)
+    .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
+    .run()
 
-    // Сначала индекс, потом файл: осиротевший .gpx безвреден, «фантом» в списке — нет
-    await writeIndex(dir, rest)
-    await rm(file, { force: true })
+  const file = gpxFilePath(row.gpxPath)
+  if (file) await rm(file, { force: true })
 
-    return true
-  })
+  return true
 }
+

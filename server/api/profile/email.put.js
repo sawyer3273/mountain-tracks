@@ -1,8 +1,8 @@
 import { defineEventHandler, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
+import { updateUserEmail } from '../../utils/db'
 import { EMAIL_INVALID_MESSAGE, isValidEmail, normalizeEmail } from '../../utils/email'
 import { getSessionUser, toOwnUser } from '../../utils/session'
-import { updateUserEmail } from '../../utils/usersStore'
 
 const EMAIL_TAKEN = 'Этот email уже указан у другого пользователя'
 
@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
 
   if (!isValidEmail(email)) return fail(event, 400, EMAIL_INVALID_MESSAGE)
 
-  const result = await updateUserEmail(user.id, email)
+  const result = updateUserEmail(user.id, email)
 
   if (result.status === 'taken') return fail(event, 409, EMAIL_TAKEN)
   if (result.status !== 'ok') return fail(event, 404, 'Пользователь не найден')

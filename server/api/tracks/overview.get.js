@@ -2,7 +2,7 @@ import { defineEventHandler, getQuery } from 'h3'
 import { fail } from '../../utils/apiResponse'
 import { getSessionUser, toPublicUser } from '../../utils/session'
 import { overview as listOverview } from '../../utils/trackStorage'
-import { findUserById } from '../../utils/usersStore'
+import { findUserById } from '../../utils/db'
 
 // Обзор треков для режима «все треки в 3D»: метаданные плюс упрощённая линия и bbox.
 // Полные точки не отдаём — их докачивает /api/tracks/:id/points, когда трек выбран.

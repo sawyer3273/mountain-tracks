@@ -25,16 +25,44 @@ const SCRYPT_PARAMS = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
 const KEY_LENGTH = 64
 const SALT_BYTES = 16
 
-// Хешируем пароль с новой случайной солью. В файл пользователей попадают только соль и хеш
+// В колонке password_hash соль и хеш лежат одной строкой: scrypt$<hex-соль>$<hex-хеш>.
+// Так база не зависит от формата JSON-файлов прошлой версии, а старые записи
+// переносятся через packPasswordHash в скрипте импорта
+const HASH_PREFIX = 'scrypt$'
+
+export function packPasswordHash({ salt, hash }) {
+  if (typeof salt !== 'string' || typeof hash !== 'string' || !salt || !hash) {
+    throw new Error('Некорректные соль и хеш пароля')
+  }
+
+  return `${HASH_PREFIX}${salt}$${hash}`
+}
+
+export function unpackPasswordHash(value) {
+  if (typeof value !== 'string' || !value.startsWith(HASH_PREFIX)) return null
+
+  const [salt, hash] = value.slice(HASH_PREFIX.length).split('$')
+
+  if (!salt || !hash) return null
+
+  return { salt, hash }
+}
+
+// Хешируем пароль с новой случайной солью. В базу попадают только соль и хеш
 export async function hashPassword(password) {
   const salt = randomBytes(SALT_BYTES)
   const derivedKey = await scrypt(password, salt, KEY_LENGTH, SCRYPT_PARAMS)
 
-  return { salt: salt.toString('hex'), hash: Buffer.from(derivedKey).toString('hex') }
+  return packPasswordHash({
+    salt: salt.toString('hex'),
+    hash: Buffer.from(derivedKey).toString('hex')
+  })
 }
 
 // Сравниваем за постоянное время, чтобы по времени ответа нельзя было подбирать пароль
-export async function verifyPassword(password, { salt, hash }) {
+export async function verifyPassword(password, storedHash) {
+  const { salt, hash } = unpackPasswordHash(storedHash) ?? {}
+
   if (typeof salt !== 'string' || typeof hash !== 'string') return false
 
   const saltBuffer = Buffer.from(salt, 'hex')

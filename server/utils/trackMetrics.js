@@ -97,6 +97,33 @@ function ascentOfPoints(points) {
   return ascentM
 }
 
+// Сброс высоты: сумма отрицательных приращений по модулю. Считаем симметрично
+// набору, чтобы у одного перевала подъём и спуск выглядели согласованно
+function descentOfPoints(points) {
+  let descentM = 0
+  let reference = null
+
+  for (const point of points) {
+    if (!Number.isFinite(point.smoothEle)) continue
+
+    if (reference === null) {
+      reference = point.smoothEle
+      continue
+    }
+
+    const diff = point.smoothEle - reference
+
+    if (diff >= ELEVATION_NOISE_M) {
+      reference = point.smoothEle
+    } else if (diff <= -ELEVATION_NOISE_M) {
+      descentM += -diff
+      reference = point.smoothEle
+    }
+  }
+
+  return descentM
+}
+
 function distanceOfPoints(points) {
   let meters = 0
 
@@ -176,6 +203,7 @@ export function computeTrackMetrics(gpx, weightKg = null) {
   const segments = parseGpxTrack(gpx).map(withSmoothedElevation)
   const distanceM = segments.reduce((sum, points) => sum + distanceOfPoints(points), 0)
   const ascentM = segments.reduce((sum, points) => sum + ascentOfPoints(points), 0)
+  const descentM = segments.reduce((sum, points) => sum + descentOfPoints(points), 0)
   const movingSeconds = movingSecondsOf(segments)
 
   const distanceKm = Math.round(distanceM / 10) / 100
@@ -196,6 +224,8 @@ export function computeTrackMetrics(gpx, weightKg = null) {
   return {
     distanceKm,
     ascentM: Math.round(ascentM),
+    // Сброс высоты в API не отдаётся, но нужен карточкам будущих версий и статистике
+    descentM: Math.round(descentM),
     movingTimeMin: Math.round(movingTimeMin),
     // В метаданных — «всего» (с обменом покоя) и «активные» без него
     kcal: calories ? roundKcal(calories.total) : null,

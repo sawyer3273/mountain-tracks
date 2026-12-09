@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
 import { profileWeightKg } from '#shared/utils/profile'
-import { findUserById } from './usersStore'
+import { deleteSession, findActiveSession, findUserById, insertSession } from './db'
 
 export const SESSION_COOKIE = 'mt_session'
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -26,13 +26,14 @@ function sign(payload) {
 }
 
 // Значение cookie: base64url(JSON) + '.' + HMAC-SHA256 от этого JSON.
-// ver — версия сессий пользователя: после смены пароля она растёт и старые cookie гаснут
-export function createSessionToken(userId, version = 0) {
+// Внутри — id серверной сессии и id пользователя: сама сессия (срок жизни, владелец)
+// хранится в базе, поэтому выход и сброс пароля гасят cookie сразу, а не по истечении
+export function createSessionToken(session) {
   const payload = Buffer.from(
     JSON.stringify({
-      uid: userId,
-      ver: version,
-      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS
+      sid: session.id,
+      uid: session.userId,
+      exp: Math.floor(session.expiresAt / 1000)
     }),
     'utf8'
   ).toString('base64url')
@@ -56,23 +57,22 @@ export function readSessionToken(token) {
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
 
-    if (typeof data?.uid !== 'string' || !Number.isFinite(data?.exp)) return null
+    if (typeof data?.sid !== 'string' || !data.sid) return null
+    if (typeof data?.uid !== 'string' || !data.uid) return null
+    if (!Number.isFinite(data?.exp)) return null
     if (data.exp * 1000 <= Date.now()) return null
 
-    // Cookie, выданные до появления версий сессий, считаем версией 0
-    return { uid: data.uid, ver: Number.isInteger(data.ver) ? data.ver : 0 }
+    return { sid: data.sid, uid: data.uid }
   } catch {
     return null
   }
 }
 
-// Версия сессий пользователя: у старых записей в файле её ещё нет — это 0
-function sessionVersionOf(user) {
-  return Number.isInteger(user?.sessionVersion) ? user.sessionVersion : 0
-}
+// Вход и регистрация: сессия в базе + подписанная cookie с её id
+export function startSession(event, user) {
+  const session = insertSession(user.id, Date.now() + SESSION_TTL_SECONDS * 1000)
 
-export function setSessionCookie(event, user) {
-  setCookie(event, SESSION_COOKIE, createSessionToken(user.id, sessionVersionOf(user)), {
+  setCookie(event, SESSION_COOKIE, createSessionToken(session), {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',
@@ -81,30 +81,40 @@ export function setSessionCookie(event, user) {
     // proxy_set_header X-Forwarded-Proto $scheme), иначе cookie не сохранится по http
     secure: getRequestURL(event).protocol === 'https:'
   })
+
+  return session
 }
 
 export function clearSessionCookie(event) {
   deleteCookie(event, SESSION_COOKIE, { path: '/' })
 }
 
-// Пользователь из сессии; заодно проверяем, что он ещё есть в файле пользователей
-// и что версия сессий не изменилась (например, после сброса пароля)
-export async function getSessionUser(event) {
-  const session = readSessionToken(getCookie(event, SESSION_COOKIE))
-  if (!session) return null
+// Выход: сессию удаляем из базы, чтобы старая cookie не ожила, даже если её сохранили
+export function endSession(event) {
+  const token = readSessionToken(getCookie(event, SESSION_COOKIE))
 
-  const user = await findUserById(session.uid)
+  if (token) deleteSession(token.sid)
 
-  if (!user || sessionVersionOf(user) !== session.ver) return null
-
-  return user
+  clearSessionCookie(event)
 }
 
-// Наружу отдаём только безопасные поля — соль и хеш не должны утекать в JSON
+// Пользователь из сессии. Сессия должна быть живой (не просроченной, не удалённой
+// выходом или сбросом пароля) и принадлежать тому же пользователю, что указан в cookie
+export async function getSessionUser(event) {
+  const token = readSessionToken(getCookie(event, SESSION_COOKIE))
+  if (!token) return null
+
+  const session = findActiveSession(token.sid)
+  if (!session || session.userId !== token.uid) return null
+
+  return findUserById(session.userId)
+}
+
+// Наружу отдаём только безопасные поля — хеш пароля не должен утекать в JSON
 export function toPublicUser(user) {
   if (!user) return null
 
-  return { id: user.id, username: user.username, createdAt: user.createdAt }
+  return { id: user.id, username: user.login, createdAt: user.createdAt }
 }
 
 // Свои данные: email и вес показываем только владельцу аккаунта, в списках

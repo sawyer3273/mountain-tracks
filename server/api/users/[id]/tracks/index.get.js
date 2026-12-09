@@ -2,7 +2,7 @@ import { defineEventHandler, getRouterParam } from 'h3'
 import { fail } from '../../../../utils/apiResponse'
 import { getSessionUser, toPublicUser } from '../../../../utils/session'
 import { list as listTracks } from '../../../../utils/trackStorage'
-import { findUserById } from '../../../../utils/usersStore'
+import { findUserById } from '../../../../utils/db'
 
 // Треки другого пользователя: только чтение метаданных, GPX докачивает клиент
 export default defineEventHandler(async (event) => {
