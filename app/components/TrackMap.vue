@@ -297,6 +297,16 @@ const isPanelVisible = computed(
   () => displayedTracks.value.length > 0 || isSearchActive.value || canSearchTracks.value
 )
 
+// На телефоне список треков сворачивается в кнопку-строку: после выбора трека нужен
+// вид на карту и график высоты, а не строки списка. Ширина та же, что у медиазапроса
+// в стилях ниже: раскладку переключает CSS, а состояние живёт здесь
+const NARROW_LAYOUT_QUERY = '(max-width: 860px)'
+const isTrackListCollapsed = ref(false)
+
+function isNarrowLayout() {
+  return typeof window !== 'undefined' && window.matchMedia(NARROW_LAYOUT_QUERY).matches
+}
+
 function clearSearchResults() {
   searchResults.value = []
   searchTotal.value = 0
@@ -1409,11 +1419,20 @@ function onTrackClick(track) {
   if (alreadySelected) fitToTrack(track)
 }
 
+// Клик по строке списка: трек открывается и — на телефоне — список сворачивается
+// в кнопку-строку, ровно как по тогглу «Список треков» в 3D-обзоре: остаются карта
+// и график высоты. Вернуть список можно той же кнопкой
+function onListedTrackClick(track) {
+  openListedTrack(track)
+
+  if (isNarrowLayout()) isTrackListCollapsed.value = true
+}
+
 // Клик по строке панели: без поиска — обычный выбор трека, в результатах поиска —
 // ещё и переход к владельцу. Карта рисует одного человека за раз, поэтому чужой трек
 // открывается тем же путём, что и ссылка /?user=<id>&track=<id>: загрузятся треки
 // владельца, а карта приблизится к найденному. Свой трек — обычный выбор
-function onListedTrackClick(track) {
+function openListedTrack(track) {
   if (!isSearchActive.value) {
     onTrackClick(track)
 
@@ -1697,57 +1716,72 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Список треков: тот же блок, что и в 3D-обзоре (components/TrackList.vue),
-           вертикальной панелью сбоку от карты. На узких экранах уходит под карту
-           и прокручивается сам -->
-      <TrackList
+           вертикальной панелью сбоку от карты. На узких экранах уходит под карту,
+           прокручивается сам и сворачивается в кнопку-строку после выбора трека -->
+      <div
         v-if="isPanelVisible"
-        class="track-map__tracks-side"
-        :title="listedTracksTitle"
-        :groups="listedTrackGroups"
-        :show-group-titles="showListedTrackYears"
-        :active-id="activeListId"
-        :show-owners="isSearchActive"
-        :removable="!isOtherUserActive && !isSearchActive"
-        :removing-id="removingId"
-        :renameable="!isOtherUserActive && !isSearchActive"
-        :renaming-id="renamingId"
-        :empty-text="listedTracksEmptyText"
-        @select="onListedTrackClick"
-        @remove="onRemoveTrack"
-        @rename="onRenameTrack"
+        class="track-map__list-shell"
+        :class="{ 'track-map__list-shell--collapsed': isTrackListCollapsed }"
       >
-        <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
-             найденное показывается вместо своего списка, у чужих строк — имя владельца.
-             Гостю поле не нужно: поиск по всей базе открыт только после входа -->
-        <template #top>
-          <template v-if="canSearchTracks">
-            <input
-              v-model="searchQuery"
-              class="track-map__search"
-              type="search"
-              placeholder="Поиск по названию (все пользователи)"
-              aria-label="Поиск трека по названию среди всех пользователей"
-            >
-            <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
-          </template>
-        </template>
+        <button
+          type="button"
+          class="track-map__list-toggle"
+          :aria-expanded="!isTrackListCollapsed"
+          @click="isTrackListCollapsed = !isTrackListCollapsed"
+        >
+          <span class="track-map__list-toggle-title">{{ listedTracksTitle }}</span>
+          <span class="track-map__list-toggle-count">{{ listedTracks.length }}</span>
+        </button>
 
-        <template #footer>
-          <!-- Найдено больше, чем сервер отдал в список: так и пишем -->
-          <p v-if="isSearchTruncated" class="track-map__list-hint">
-            Показаны первые {{ searchResults.length }} из {{ searchTotal }} найденных.
-          </p>
-          <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать.
-               Гостю подсказка не нужна: веса у него нет, а профиль — после входа -->
-          <p
-            v-if="!authRequired && !weightKg && !(selectedTrack && !isOtherUserActive)"
-            class="track-map__kcal-hint"
-          >
-            Калории не считаются —
-            <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
-          </p>
-        </template>
-      </TrackList>
+        <TrackList
+          class="track-map__tracks-side"
+          :title="listedTracksTitle"
+          :groups="listedTrackGroups"
+          :show-group-titles="showListedTrackYears"
+          :active-id="activeListId"
+          :show-owners="isSearchActive"
+          :removable="!isOtherUserActive && !isSearchActive"
+          :removing-id="removingId"
+          :renameable="!isOtherUserActive && !isSearchActive"
+          :renaming-id="renamingId"
+          :empty-text="listedTracksEmptyText"
+          @select="onListedTrackClick"
+          @remove="onRemoveTrack"
+          @rename="onRenameTrack"
+        >
+          <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
+               найденное показывается вместо своего списка, у чужих строк — имя владельца.
+               Гостю поле не нужно: поиск по всей базе открыт только после входа -->
+          <template #top>
+            <template v-if="canSearchTracks">
+              <input
+                v-model="searchQuery"
+                class="track-map__search"
+                type="search"
+                placeholder="Поиск по названию (все пользователи)"
+                aria-label="Поиск трека по названию среди всех пользователей"
+              >
+              <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
+            </template>
+          </template>
+  
+          <template #footer>
+            <!-- Найдено больше, чем сервер отдал в список: так и пишем -->
+            <p v-if="isSearchTruncated" class="track-map__list-hint">
+              Показаны первые {{ searchResults.length }} из {{ searchTotal }} найденных.
+            </p>
+            <!-- Калорий нет ни у одной карточки: без веса в профиле их не посчитать.
+                 Гостю подсказка не нужна: веса у него нет, а профиль — после входа -->
+            <p
+              v-if="!authRequired && !weightKg && !(selectedTrack && !isOtherUserActive)"
+              class="track-map__kcal-hint"
+            >
+              Калории не считаются —
+              <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+            </p>
+          </template>
+        </TrackList>
+      </div>
     </div>
 
     <!-- 3D-вид: maplibre-gl грузится динамически, поэтому компонент — только на клиенте -->
@@ -2118,18 +2152,82 @@ onBeforeUnmount(() => {
 
 /* Список треков: панель сбоку от карты. Сам блок (разметка и стили) живёт в
    components/TrackList.vue — тот же, что в 3D-обзоре, поэтому здесь только место
-   в раскладке: фиксированная ширина, а на узком экране панель уступает место карте */
-.track-map__tracks-side {
+   в раскладке: фиксированная ширина, а на узком экране панель уступает место карте.
+   Обёртка нужна ради кнопки-строки, в которую список сворачивается на телефоне */
+.track-map__list-shell {
+  display: flex;
   flex: 0 0 370px;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
   max-width: 40%;
 }
 
+.track-map__tracks-side {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Кнопка вместо списка: на широком экране она не нужна — список всегда открыт.
+   Вид тот же, что у свёрнутого блока пользователей (components/UsersPanel.vue,
+   users-panel--collapsed): светлая панель с рамкой, подпись капсом и счётчик
+   отдельной «пилюлей», как users-panel__rail-title и users-panel__rail-count */
+.track-map__list-toggle {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #475569;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-map__list-toggle:hover {
+  background: #eef2f7;
+}
+
+.track-map__list-toggle:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+.track-map__list-toggle-title {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.track-map__list-toggle-count {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 @media (max-width: 860px) {
-  /* На узких экранах список уходит под карту, а прокручивается весь блок целиком:
-     иначе фиксированная высота страницы обрезала бы длинный список */
+  /* На узких экранах список уходит под карту, а страница прокручивается целиком
+     (см. pages/index.vue), поэтому блок берёт высоту по содержимому. Список при этом
+     живёт в панели своей высоты и прокручивается внутри неё: выбор трека — когда под
+     картой появляется профиль высоты — больше не сжимает его до пары строк */
   .track-map {
-    overflow-y: auto;
+    height: auto;
+    min-height: 0;
   }
 
   .track-map__body {
@@ -2146,9 +2244,30 @@ onBeforeUnmount(() => {
     height: 300px;
   }
 
-  .track-map__tracks-side {
+  .track-map__list-shell {
     flex: 0 0 auto;
     max-width: none;
+  }
+
+  /* На телефоне список — кнопка-строка: раскрывается по клику, а после выбора трека
+     сворачивается сама, оставляя карту и график высоты на виду. Подпись со счётчиком
+     стоит по центру — так же, как в свёрнутом блоке пользователей (users-panel__rail) */
+  .track-map__list-toggle {
+    display: flex;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .track-map__tracks-side {
+    flex: 0 0 auto;
+    /* Почти половина экрана под список: заголовок, поиск и строки видны сразу,
+       а листается сам список, а не страница */
+    height: 45vh;
+    min-height: 240px;
+  }
+
+  .track-map__list-shell--collapsed .track-map__tracks-side {
+    display: none;
   }
 }
 

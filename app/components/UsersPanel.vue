@@ -53,6 +53,14 @@ function tracksCountLabel(count) {
 
   return `${count} треков`
 }
+
+// Клик по имени и выбирает пользователя, и закрывает блок — ровно как кнопка «×»:
+// на телефоне список занимал пол-экрана, а после выбора нужен вид на карту.
+// Вернуться к списку можно тем же «корешком» у края
+function selectUser(user) {
+  showUserTracks(user)
+  setCollapsed(true)
+}
 </script>
 
 <template>
@@ -76,7 +84,10 @@ function tracksCountLabel(count) {
     </button>
 
     <template v-else>
-      <div class="users-panel__head">
+      <!-- Шапка тоже сворачивает блок: на телефоне попасть по всей полосе с названием
+           проще, чем по маленькому «×». Кнопка «×» остаётся для клавиатуры и
+           скринридеров — она видима, доступна и делает то же самое -->
+      <div class="users-panel__head" @click="setCollapsed(true)">
         <h2 class="users-panel__title">Пользователи</h2>
         <button
           type="button"
@@ -103,7 +114,7 @@ function tracksCountLabel(count) {
             :class="{ 'users-panel__user--active': user.id === activeUserId }"
             :aria-pressed="user.id === activeUserId"
             :disabled="isLoadingTracks && user.id === activeUserId"
-            @click="showUserTracks(user)"
+            @click="selectUser(user)"
           >
             <span class="users-panel__name">
               {{ user.username }}
@@ -222,6 +233,9 @@ function tracksCountLabel(count) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  /* Вся полоса с названием — цель для нажатия: клик по ней сворачивает блок */
+  cursor: pointer;
+  user-select: none;
 }
 
 .users-panel__collapse {
@@ -238,6 +252,11 @@ function tracksCountLabel(count) {
 
 .users-panel__collapse:hover {
   background: #e2e8f0;
+  color: #1e293b;
+}
+
+/* Шапка кликабельна: при наведении подпись темнеет, как «×» рядом */
+.users-panel__head:hover .users-panel__title {
   color: #1e293b;
 }
 
@@ -376,16 +395,16 @@ function tracksCountLabel(count) {
 }
 
 @media (max-width: 860px) {
-  /* На узких экранах блок уходит под карту и не должен занимать весь экран */
+  /* На узких экранах блок уходит под карту во всю ширину, а высоту ему даёт
+     содержимое: страница прокручивается целиком (см. pages/index.vue) */
   .users-panel {
     width: 100%;
-    max-height: 40vh;
+    max-height: none;
   }
 
   /* Свёрнутый вид — обычная кнопка во всю ширину: вертикальная надпись тут не нужна */
   .users-panel--collapsed {
     width: 100%;
-    max-height: none;
   }
 
   .users-panel__rail {
@@ -400,8 +419,11 @@ function tracksCountLabel(count) {
     transform: none;
   }
 
+  /* Длинный список листается внутри блока, и его высота не зависит от того, выбран
+     пользователь или нет: пояснение «На карте: …» просто добавляется снизу */
   .users-panel__list {
-    max-height: 30vh;
+    flex: 0 0 auto;
+    max-height: 45vh;
   }
 }
 </style>

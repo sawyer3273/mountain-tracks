@@ -106,6 +106,13 @@ const selectedId = ref(null)
 const search = ref('')
 // На мобильных список свёрнут: карта и карточка важнее
 const isPanelOpen = ref(false)
+// Ширина та же, что у медиазапроса ниже: на телефоне выбор трека убирает список
+// в кнопку-строку, как это делает сам тоггл списка
+const NARROW_LAYOUT_QUERY = '(max-width: 860px)'
+
+function isNarrowLayout() {
+  return typeof window !== 'undefined' && window.matchMedia(NARROW_LAYOUT_QUERY).matches
+}
 const isLoadingGeometry = ref(false)
 // Пролёт уже готовится: точки трека докачиваются, повторное нажатие игнорируем
 const isPreparingFlight = ref(false)
@@ -324,6 +331,10 @@ function fitAll(duration = 0) {
 // Клик по списку: подлетаем к треку и выделяем его
 function focusTrack(track) {
   selectTrack(track.id)
+
+  // На телефоне список после выбора трека убирается — ровно как по тогглу
+  // «Список треков»: остаются карта и карточка трека
+  if (isNarrowLayout()) isPanelOpen.value = false
 
   if (!map || !track.bbox) return
 
@@ -1307,7 +1318,8 @@ onBeforeUnmount(() => {
           :aria-expanded="isPanelOpen"
           @click="isPanelOpen = !isPanelOpen"
         >
-          Список треков ({{ tracks.length }})
+          <span class="all-tracks-3d__panel-toggle-title">Список треков</span>
+          <span class="all-tracks-3d__panel-toggle-count">{{ tracks.length }}</span>
         </button>
 
         <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
@@ -1686,11 +1698,13 @@ onBeforeUnmount(() => {
 
 /* Список треков: сбоку на широком экране. Сам блок — общий с обычной картой
    (components/TrackList.vue), здесь только место в раскладке и кнопка-переключатель
-   на мобильных */
+   на мобильных. gap тот же, что у track-map__list-shell: на телефоне между кнопкой
+   и раскрытым списком такой же отступ, как на обычной карте */
 .all-tracks-3d__panel {
   display: flex;
   flex: 0 0 370px;
   flex-direction: column;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
 }
@@ -1700,19 +1714,56 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+/* Кнопка вместо списка: на широком экране она не нужна — список всегда открыт.
+   Вид тот же, что у свёрнутого блока пользователей (components/UsersPanel.vue,
+   users-panel--collapsed) и у кнопки списка на обычной карте
+   (track-map__list-toggle в components/TrackMap.vue): светлая панель с рамкой,
+   подпись капсом и счётчик отдельной «пилюлей» */
 .all-tracks-3d__panel-toggle {
   display: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
   width: 100%;
-  padding: 10px 12px;
-  border: none;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
-  background: #e2e8f0;
-  color: #1e293b;
+  background: #f8fafc;
+  color: #475569;
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
   text-align: left;
   cursor: pointer;
+}
+
+.all-tracks-3d__panel-toggle:hover {
+  background: #eef2f7;
+}
+
+.all-tracks-3d__panel-toggle:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+.all-tracks-3d__panel-toggle-title {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.all-tracks-3d__panel-toggle-count {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .all-tracks-3d__search {
@@ -1939,9 +1990,23 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 860px) {
-  /* На узких экранах список уходит под карту и сворачивается */
+  /* На узких экранах список уходит под карту и сворачивается в кнопку со счётчиком */
+  .all-tracks-3d {
+    /* Высота — по содержимому: страница прокручивается целиком (см. pages/index.vue) */
+    height: auto;
+    min-height: 0;
+  }
+
   .all-tracks-3d__body {
+    flex: 0 0 auto;
     flex-direction: column;
+  }
+
+  /* Сама 3D-карта занимает большую часть экрана, список треков — под ней */
+  .all-tracks-3d__map-wrap {
+    flex: 0 0 auto;
+    height: 60vh;
+    min-height: 280px;
   }
 
   .all-tracks-3d__panel {
@@ -1949,8 +2014,13 @@ onBeforeUnmount(() => {
     max-height: 46vh;
   }
 
+  /* На телефоне список — кнопка-строка: раскрывается по клику, а после выбора трека
+     сворачивается сама. Подпись со счётчиком стоит по центру — так же, как в свёрнутом
+     блоке пользователей и у кнопки списка на обычной карте */
   .all-tracks-3d__panel-toggle {
-    display: block;
+    display: flex;
+    justify-content: center;
+    text-align: center;
   }
 
   /* Список свёрнут: остаётся только кнопка со счётчиком треков */
