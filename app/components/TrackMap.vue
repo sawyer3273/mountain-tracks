@@ -93,14 +93,28 @@ const {
 // Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
 const { weightKg } = useProfile()
 
-// Фотографии: маркеры у выбранного трека, метки групп и блок «Фото» под статистикой.
+// Фотографии: маркеры снимков на карте, метки групп и блок «Фото» под статистикой.
 // Данные общие с страницей «Фото» — загружаются один раз
-const { groups, loadPhotos, photosOfTrack, photosOfGroup } = usePhotos()
+const { groups, loadPhotos, photosOfTrack, photosOfGroup, placedPhotos } = usePhotos()
 
 // Фото выбранного трека: у чужого трека своих фото нет, поэтому список пустой
 const selectedPhotos = computed(() =>
   isOtherUserActive.value ? [] : photosOfTrack(selectedId.value)
 )
+
+// Маркеры на карте — снимки всех своих треков разом, а не только открытого:
+// по ним видно, где сделаны фотографии по всем походам. Снимки из групп не
+// дублируем: у группы своя метка со счётчиком
+const mapPhotos = computed(() =>
+  isOtherUserActive.value ? [] : placedPhotos.value.filter((photo) => !photo.groupId)
+)
+
+// Свитчер фото нужен, только когда показывать есть что
+const hasMapPhotos = computed(() => mapPhotos.value.length > 0 || groups.value.length > 0)
+
+// Показывать ли фото на карте: общий выбор с запоминанием в localStorage.
+// Сам свитчер — components/PhotoVisibilitySwitch.vue
+const { photosVisible, setPhotosVisible, readStoredPhotoVisibility } = useMapPhotos()
 
 // Адрес страницы: в нём живёт id открытого трека (см. блок «Адрес страницы» ниже)
 const route = useRoute()
@@ -356,9 +370,9 @@ function addLabel(entry) {
 }
 
 // --- Фото на карте ---------------------------------------------------------
-// У выбранного своего трека — маркеры с превью, у групп — метки «Группа: N фото»
-// другого цвета. Подписи и названия групп попадают в DOM только через textContent:
-// пользовательский текст разметкой не становится
+// Маркеры с превью у всех своих снимков (все треки сразу) и метки групп
+// «Группа: N фото» другого цвета. Подписи и названия групп попадают в DOM
+// только через textContent: пользовательский текст разметкой не становится
 
 function photoMarkerIcon(photo) {
   const element = document.createElement('div')
@@ -506,22 +520,32 @@ function renderPhotoMarkers() {
 
   clearPhotoMarkers()
 
-  // В тепловой карте и в режиме чужого пользователя фото не показываем:
-  // на карте тогда нет своих треков, к которым они привязаны
-  if (isHeatMode.value || isOtherUserActive.value) return
+  // Фото скрыли переключателем, либо выбран другой пользователь или тепловая карта:
+  // в этих режимах своих треков на карте нет, значит и фото не к чему привязывать
+  if (!photosVisible.value || isHeatMode.value || isOtherUserActive.value) return
 
   photoLayer = leaflet.layerGroup().addTo(map)
 
-  for (const photo of selectedPhotos.value) addPhotoMarker(photo)
+  for (const photo of mapPhotos.value) addPhotoMarker(photo)
   for (const group of groups.value) addGroupMarker(group)
 }
 
-// «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап
-function focusPhoto(photo) {
+// «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап.
+// Фото могли скрыть переключателем — тогда сначала показываем их обратно
+async function focusPhoto(photo) {
   if (!map || !leaflet || photo.lat === null || photo.lng === null) return
 
+  // В тепловой карте маркеров фото нет — возвращаемся к виду с треками
+  if (isHeatMode.value) setViewMode(VIEW_TRACKS)
+
+  setPhotosVisible(true)
+
   map.setView([photo.lat, photo.lng], Math.max(map.getZoom(), 14), { animate: false })
-  renderPhotoMarkers()
+
+  // Маркеры перерисовывают watch на photosVisible, isHeatMode и mapPhotos —
+  // дожидаемся их, чтобы открыть попап уже у готового маркера
+  await nextTick()
+
   photoMarkers.get(photo.id)?.openPopup()
 }
 
@@ -687,10 +711,13 @@ watch(activeTracks, renderTracks, { flush: 'post' })
 // высоты, поэтому линии надо перерисовать (и приблизить карту к открытому треку)
 watch(otherTrackId, renderTracks, { flush: 'post' })
 
-// Фото: маркеры выбранного трека и метки групп. Перерисовываем, когда пришли данные,
-// сменился трек или вид карты — и только после отрисовки линий и статистики
-watch(selectedPhotos, renderPhotoMarkers, { flush: 'post' })
-watch([groups, isOtherUserActive, isHeatMode], renderPhotoMarkers, { flush: 'post' })
+// Фото: маркеры всех своих снимков и метки групп. Перерисовываем, когда пришли
+// данные, сменился вид карты или фото скрыли переключателем — и только после
+// отрисовки линий и статистики
+watch(mapPhotos, renderPhotoMarkers, { flush: 'post' })
+watch([groups, isOtherUserActive, isHeatMode, photosVisible], renderPhotoMarkers, {
+  flush: 'post'
+})
 
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
@@ -1308,8 +1335,9 @@ async function onMigrateLegacyTracks() {
 }
 
 onMounted(async () => {
-  // Сохранённый режим читаем до инициализации карты, чтобы сразу показать нужный слой
+  // Сохранённые режимы читаем до инициализации карты, чтобы сразу показать нужный слой
   readViewMode()
+  readStoredPhotoVisibility()
 
   // Leaflet обращается к window при импорте, поэтому грузим его только на клиенте
   const L = (await import('leaflet')).default
@@ -1344,6 +1372,10 @@ onMounted(async () => {
 
   // Рисуем то, что выбрано переключателем: линии трека или тепловую карту
   applyViewMode()
+
+  // Фото могли загрузиться раньше карты (возврат на страницу из 3D-обзора) —
+  // тогда watcher на список уже не сработает, поэтому рисуем маркеры здесь
+  renderPhotoMarkers()
 
   // Ссылка на трек могла открыться раньше карты: приближаемся к нему уже на готовой
   if (pendingFitTrack) {
@@ -1413,7 +1445,10 @@ onBeforeUnmount(() => {
          как в 3D-обзоре (components/AllTracks3D.vue) -->
     <div class="track-map__body">
       <div class="track-map__main">
-        <div ref="mapEl" class="track-map__canvas" />
+        <div class="track-map__canvas-wrap">
+          <div ref="mapEl" class="track-map__canvas" />
+
+        </div>
 
         <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
         <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
@@ -1630,8 +1665,18 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
+/* Карта со свитчером фото: свитчер лежит поверх карты, но вне контейнера
+   Leaflet — жесты карты он не перехватывает */
+.track-map__canvas-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 240px;
+}
+
 .track-map__canvas {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 240px;
   border-radius: 12px;
   overflow: hidden;
@@ -1886,7 +1931,7 @@ onBeforeUnmount(() => {
     flex: 0 0 auto;
   }
 
-  .track-map__canvas {
+  .track-map__canvas-wrap {
     flex: 0 0 auto;
     height: 300px;
   }
@@ -1913,7 +1958,7 @@ onBeforeUnmount(() => {
     font-size: 15px;
   }
 
-  .track-map__canvas {
+  .track-map__canvas-wrap {
     height: 260px;
   }
 

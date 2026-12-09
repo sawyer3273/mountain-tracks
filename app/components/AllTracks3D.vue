@@ -392,19 +392,34 @@ function createLabels() {
 }
 
 // --- Фото в 3D -------------------------------------------------------------
-// В режиме «все треки» фото показываем только на крупном масштабе (от 12) и только
-// для выбранного трека; группы — метками «Группа: N фото». Превью подгружаются
-// лениво: в маркер и попап попадает превью 400 px, ссылка ведёт на большое фото
+// В режиме «все треки» фото показываем у всех своих треков сразу — так же, как на
+// обычной карте: видно, где сделаны снимки по всем походам. Свитчер фото
+// (components/PhotoVisibilitySwitch.vue) скрывает их целиком. Снимки из групп не
+// дублируем: у группы своя метка «Группа: N фото». Превью подгружаются лениво:
+// в маркер и попап попадает превью 400 px, ссылка ведёт на большое фото
 
-const PHOTO_MIN_ZOOM = 12
-// id → marker: фото выбранного трека и метки групп
+// id → marker: фото пользователя и метки групп
 const photoMarkers = new Map()
 const photoGroupMarkers = new Map()
 let photoPopup = null
 let photoMarkersSignature = ''
 
 // Фото пользователя: те же данные, что на странице «Фото» и на обычной карте
-const { photos, groups, loadPhotos, photosOfTrack, photosOfGroup } = usePhotos()
+const { photos, groups, placedPhotos, loadPhotos, photosOfGroup } = usePhotos()
+
+// Показывать ли фото на карте: выбор общий с обычной картой и запоминается
+const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
+
+// Снимки всех своих треков, у которых есть координаты. У чужих треков фото не
+// показываем: они принадлежат владельцу, и данных о них у нас нет
+const mapPhotos = computed(() =>
+  viewedUser.value ? [] : placedPhotos.value.filter((photo) => !photo.groupId)
+)
+
+// Свитчер нужен, только когда показывать есть что
+const hasMapPhotos = computed(
+  () => !viewedUser.value && (mapPhotos.value.length > 0 || groups.value.length > 0)
+)
 
 function destroyPhotoMarkers() {
   for (const marker of photoMarkers.values()) marker.remove()
@@ -544,18 +559,16 @@ function createGroupMarker(group) {
   photoGroupMarkers.set(group.id, marker)
 }
 
-// Подпись состояния: масштаб, выбранный трек, состав фото и групп. Пока она
-// не меняется, маркеры не пересобираются — зум и перетаскивание не тормозят
+// Подпись состояния: видимость, состав фото и групп. Пока она не меняется, маркеры
+// не пересобираются — зум и перетаскивание не тормозят
 function photoMarkersState() {
-  const zoomVisible = map && map.getZoom() >= PHOTO_MIN_ZOOM ? 1 : 0
-  const ids = selectedId.value ? photosOfTrack(selectedId.value).map((photo) => photo.id) : []
+  // Фото скрыли свитчером или открыты треки другого пользователя — маркеров нет
+  const hidden = !photosVisible.value || Boolean(viewedUser.value)
 
   return [
-    zoomVisible,
-    viewedUser.value ? 'other' : 'own',
-    selectedId.value ?? '',
-    ids.join(','),
-    groups.value.map((group) => `${group.id}:${group.photosCount}`).join(',')
+    hidden ? 'hidden' : 'shown',
+    hidden ? '' : mapPhotos.value.map((photo) => photo.id).join(','),
+    hidden ? '' : groups.value.map((group) => `${group.id}:${group.photosCount}`).join(',')
   ].join('|')
 }
 
@@ -568,15 +581,10 @@ function updatePhotoMarkers(force = false) {
   photoMarkersSignature = signature
   destroyPhotoMarkers()
 
-  // Чужие треки показываем без фото: фото принадлежат владельцу трека
-  if (viewedUser.value) return
-  if (map.getZoom() < PHOTO_MIN_ZOOM) return
+  // Фото скрыли свитчером или показываем чужого пользователя: снимки принадлежат владельцу
+  if (!photosVisible.value || viewedUser.value) return
 
-  for (const photo of selectedId.value ? photosOfTrack(selectedId.value) : []) {
-    if (photo.lat === null || photo.lng === null) continue
-
-    createPhotoMarker(photo)
-  }
+  for (const photo of mapPhotos.value) createPhotoMarker(photo)
 
   for (const group of groups.value) {
     if (group.centerLat === null || group.centerLng === null) continue
@@ -585,9 +593,10 @@ function updatePhotoMarkers(force = false) {
   }
 }
 
-// Пересобрать маркеры при смене трека и данных фото
-watch(selectedId, () => updatePhotoMarkers())
-watch([photos, groups], () => updatePhotoMarkers())
+// Пересобрать маркеры при смене данных фото, их видимости и чужого пользователя
+watch(photos, () => updatePhotoMarkers())
+watch(groups, () => updatePhotoMarkers())
+watch([photosVisible, viewedUser], () => updatePhotoMarkers())
 
 
 // Трек под точкой экрана: queryRenderedFeatures по двум слоям линий
@@ -795,13 +804,12 @@ function createMap() {
   // Наведение и клик — по слоям линий; подписи пересобираются при зуме
   map.on('mousemove', onMapHover)
   map.on('click', onMapClick)
+  // Маркеры фото от масштаба не зависят, поэтому в зум только подписи
   map.on('zoom', () => {
     updateLabels()
-    updatePhotoMarkers()
   })
   map.on('moveend', () => {
     updateLabels()
-    updatePhotoMarkers()
   })
 
   // Рельеф: таймер ожидания плиток и счётчик ошибок — в общем композабле
@@ -934,8 +942,10 @@ watch(viewedUserId, () => {
 })
 
 onMounted(async () => {
-  // Фото пользователя грузим параллельно с треками: маркеры появятся, когда
-  // масштаб станет достаточно крупным (см. updatePhotoMarkers)
+  // Выбранную видимость фото читаем до первой отрисовки маркеров, чтобы карта
+  // сразу открывалась в сохранённом состоянии. Фото грузим параллельно с треками:
+  // маркеры появятся, как только придут данные (см. updatePhotoMarkers)
+  readStoredPhotoVisibility()
   loadPhotos()
 
   await loadOverview()
@@ -1010,12 +1020,18 @@ onBeforeUnmount(() => {
 
       <!-- Легенды нет: все треки одного цвета, цвет здесь ничего не кодирует -->
 
-      <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
-      <MapViewModes
-        class="all-tracks-3d__modes"
-        :mode="VIEW_3D_TRACKS"
-        @change="onViewModeChange"
-      />
+      <!-- Свитчер фото и переключатель видов справа: свитчер тот же, что на обычной
+           карте, — выбор общий и сохраняется -->
+      <div class="all-tracks-3d__toolbar-right">
+        <PhotoVisibilitySwitch variant="plain" :visible="hasMapPhotos" />
+
+        <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
+        <MapViewModes
+          class="all-tracks-3d__modes"
+          :mode="VIEW_3D_TRACKS"
+          @change="onViewModeChange"
+        />
+      </div>
     </div>
 
     <div class="all-tracks-3d__body">
@@ -1202,9 +1218,18 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* Переключатель видов прижат вправо: тот же компонент, что и на обычной карте */
-.all-tracks-3d__modes {
+/* Свитчер фото и переключатель видов прижаты вправо одной группой */
+.all-tracks-3d__toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+
+/* Переключатель видов — тот же компонент, что и на обычной карте */
+.all-tracks-3d__modes {
+  margin-left: 0;
 }
 
 .all-tracks-3d__button {
