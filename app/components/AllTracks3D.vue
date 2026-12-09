@@ -30,7 +30,7 @@ import {
   unionBounds
 } from '~/utils/map3d'
 import { VIEW_3D_TRACKS } from '~/utils/mapViews'
-import { photoNeighbours } from '~/utils/photoSequence'
+import { photoNeighbours, photoSequence } from '~/utils/photoSequence'
 
 const emit = defineEmits(['open-track', 'show-map'])
 
@@ -397,8 +397,8 @@ function createLabels() {
 // своих или выбранного в блоке справа пользователя: видно, где сделаны снимки по
 // всем походам. Свитчер фото (components/PhotoVisibilitySwitch.vue) скрывает их
 // целиком. Снимки из групп не дублируем: у группы своя метка «Группа: N фото».
-// Превью подгружаются лениво: в маркер и попап попадает превью 400 px, ссылка
-// ведёт на большое фото
+// Превью подгружаются лениво: в маркер и попап попадает превью 400 px, а по клику
+// снимок открывается на весь экран — там уже большая версия (до 1600 px)
 
 // id → marker: фото пользователя и метки групп
 const photoMarkers = new Map()
@@ -418,6 +418,79 @@ const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
 
 // Снимки всех треков показанного пользователя, у которых есть координаты
 const mapPhotos = computed(() => placedActivePhotos.value.filter((photo) => !photo.groupId))
+
+// Снимок, открытый на весь экран: null — модалка закрыта
+const lightboxPhoto = ref(null)
+// Крестик модалки: на него переводим фокус при открытии
+const lightboxCloseEl = ref(null)
+// overflow страницы до открытия модалки — возвращаем его при закрытии
+let previousOverflow = ''
+
+// Модалка листает ту же ленту, что и стрелки в превью: последовательность одного
+// трека. position/total — счётчик «3 / 12». Лента закольцована: после последнего
+// снимка «следующее» открывает первый и наоборот. Фото вне ленты (index -1) —
+// без стрелок
+const lightbox = computed(() => {
+  const { items, index, prev, next } = photoSequence(mapPhotos.value, lightboxPhoto.value)
+  const found = index >= 0
+
+  return {
+    photo: lightboxPhoto.value,
+    prev,
+    next,
+    position: found ? index + 1 : 0,
+    total: found ? items.length : 0
+  }
+})
+
+// Клик по снимку в превью — фото на весь экран. Камеру не двигаем: за модалкой не видно
+async function openLightbox(photo) {
+  lightboxPhoto.value = photo
+
+  // Фокус в модалку: с клавиатуры крестик и стрелки доступны сразу
+  await nextTick()
+  lightboxCloseEl.value?.focus()
+}
+
+function closeLightbox() {
+  lightboxPhoto.value = null
+}
+
+// Пока модалка открыта, страница под ней не прокручивается (как в 3D-окне трека)
+watch(lightboxPhoto, (photo) => {
+  if (photo) {
+    previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
+    return
+  }
+
+  document.body.style.overflow = previousOverflow
+})
+
+// Стрелка в модалке: только листание, превью на карте остаётся прежним
+function stepLightbox(direction) {
+  const photo = direction > 0 ? lightbox.value.next : lightbox.value.prev
+
+  if (photo) lightboxPhoto.value = photo
+}
+
+// Пока модалка открыта, клавиши работают на неё: Escape закрывает, ←/→ листают
+function onLightboxKeydown(event) {
+  if (!lightboxPhoto.value) return
+
+  if (event.key === 'Escape') {
+    closeLightbox()
+
+    return
+  }
+
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+
+  // Иначе стрелки прокручивают страницу под модалкой
+  event.preventDefault()
+  stepLightbox(event.key === 'ArrowRight' ? 1 : -1)
+}
 
 // Свитчер нужен, только когда показывать есть что
 const hasMapPhotos = computed(
@@ -505,9 +578,25 @@ function photoPopupContent(photo) {
   image.src = photo.thumbUrl
   image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
   image.loading = 'lazy'
+  // Снимок открывает себя на весь экран — и мышью, и с клавиатуры
+  image.title = 'Открыть на весь экран'
+  image.tabIndex = 0
+  image.setAttribute('role', 'button')
+  image.setAttribute('aria-label', 'Открыть фото на весь экран')
+  image.addEventListener('click', (event) => {
+    // Клик по снимку не закрывает превью: после модалки возвращаемся к нему же
+    event.stopPropagation()
+    openLightbox(photo)
+  })
+  image.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+
+    event.preventDefault()
+    openLightbox(photo)
+  })
   figure.append(image)
 
-  // Стрелки — только там, где вдоль трека есть соседний снимок
+  // Стрелки листают ленту по кругу: есть, пока в ленте больше одного снимка
   const { prev, next } = photoNeighbours(mapPhotos.value, photo)
 
   if (prev) figure.append(photoNavButton('prev', prev))
@@ -522,15 +611,6 @@ function photoPopupContent(photo) {
     caption.textContent = photo.caption
     root.append(caption)
   }
-
-  const link = document.createElement('a')
-
-  link.className = 'all-tracks-3d__photo-popup-link'
-  link.href = photo.photoUrl
-  link.target = '_blank'
-  link.rel = 'noopener'
-  link.textContent = 'Открыть фото'
-  root.append(link)
 
   return root
 }
@@ -1021,6 +1101,8 @@ watch(viewedUserId, () => {
 })
 
 onMounted(async () => {
+  // Клавиши модалки фото: слушаем всё время, обработчик сам проверяет, открыта ли она
+  window.addEventListener('keydown', onLightboxKeydown)
   // Выбранную видимость фото читаем до первой отрисовки маркеров, чтобы карта
   // сразу открывалась в сохранённом состоянии. Фото грузим параллельно с треками:
   // маркеры появятся, как только придут данные (см. updatePhotoMarkers)
@@ -1055,6 +1137,9 @@ onBeforeUnmount(() => {
   clearHover()
   destroyLabels()
   destroyPhotoMarkers()
+  window.removeEventListener('keydown', onLightboxKeydown)
+  // Модалку могли закрыть не мы: страница не должна остаться заблокированной
+  document.body.style.overflow = previousOverflow
   detachRelief?.()
   detachRelief = null
 
@@ -1267,6 +1352,84 @@ onBeforeUnmount(() => {
         </TrackList>
       </section>
     </div>
+
+    <!-- Снимок на весь экран: открывается кликом по фото в превью. Стрелки листают
+         ту же ленту (снимки одного трека), что и стрелки в превью на карте -->
+    <Teleport to="body">
+      <div
+        v-if="lightbox.photo"
+        class="all-tracks-3d__lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Фото на весь экран"
+        @click.self="closeLightbox"
+      >
+        <button
+          ref="lightboxCloseEl"
+          type="button"
+          class="all-tracks-3d__lightbox-close"
+          aria-label="Закрыть фото"
+          @click="closeLightbox"
+        >
+          ×
+        </button>
+
+        <button
+          v-if="lightbox.prev"
+          type="button"
+          class="all-tracks-3d__lightbox-nav all-tracks-3d__lightbox-nav--prev"
+          aria-label="Предыдущее фото"
+          @click="stepLightbox(-1)"
+        >
+          <svg class="all-tracks-3d__lightbox-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M15 5l-7 7 7 7"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+
+        <figure class="all-tracks-3d__lightbox-figure">
+          <img
+            class="all-tracks-3d__lightbox-image"
+            :src="lightbox.photo.photoUrl"
+            :alt="lightbox.photo.caption ? `Фото: ${lightbox.photo.caption}` : 'Фото'"
+          >
+          <figcaption
+            v-if="lightbox.photo.caption || lightbox.total > 1"
+            class="all-tracks-3d__lightbox-caption"
+          >
+            <span v-if="lightbox.photo.caption">{{ lightbox.photo.caption }}</span>
+            <span v-if="lightbox.total > 1" class="all-tracks-3d__lightbox-counter">
+              {{ lightbox.position }} / {{ lightbox.total }}
+            </span>
+          </figcaption>
+        </figure>
+
+        <button
+          v-if="lightbox.next"
+          type="button"
+          class="all-tracks-3d__lightbox-nav all-tracks-3d__lightbox-nav--next"
+          aria-label="Следующее фото"
+          @click="stepLightbox(1)"
+        >
+          <svg class="all-tracks-3d__lightbox-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M9 5l7 7-7 7"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1729,6 +1892,13 @@ onBeforeUnmount(() => {
   max-height: 180px;
   border-radius: 8px;
   object-fit: cover;
+  cursor: zoom-in;
+}
+
+/* Снимок в превью — кнопка «на весь экран»: обводка нужна для клавиатуры */
+:global(.all-tracks-3d__photo-popup-image:focus-visible) {
+  outline: 2px solid #1c7ed6;
+  outline-offset: 2px;
 }
 
 :global(.all-tracks-3d__photo-popup-caption) {
@@ -1737,16 +1907,6 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-}
-
-:global(.all-tracks-3d__photo-popup-link) {
-  color: #2b6cb0;
-  font-size: 12px;
-  text-decoration: none;
-}
-
-:global(.all-tracks-3d__photo-popup-link:hover) {
-  text-decoration: underline;
 }
 
 :global(.all-tracks-3d__photo-popup-list) {
@@ -1815,6 +1975,139 @@ onBeforeUnmount(() => {
 
   .all-tracks-3d__hint {
     border-radius: 12px;
+  }
+}
+
+/* --- Снимок на весь экран -------------------------------------------------
+   Тёмный фон во весь экран, снимок по центру, стрелки по краям, крестик справа
+   сверху. Кнопки — то же тёмное стекло, что и стрелки в превью на карте */
+.all-tracks-3d__lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  /* Место под крестик и стрелки: снимок не упирается в них */
+  padding: 64px 80px 48px;
+  background: rgba(2, 6, 23, 0.92);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.all-tracks-3d__lightbox-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+}
+
+.all-tracks-3d__lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  border-radius: 10px;
+  object-fit: contain;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.all-tracks-3d__lightbox-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.all-tracks-3d__lightbox-counter {
+  color: #94a3b8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.all-tracks-3d__lightbox-nav,
+.all-tracks-3d__lightbox-close {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.6);
+  color: #f8fafc;
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: background 0.15s ease;
+}
+
+.all-tracks-3d__lightbox-nav {
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  transform: translateY(-50%);
+}
+
+.all-tracks-3d__lightbox-nav--prev {
+  left: 16px;
+}
+
+.all-tracks-3d__lightbox-nav--next {
+  right: 16px;
+}
+
+.all-tracks-3d__lightbox-close {
+  top: 16px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.all-tracks-3d__lightbox-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.all-tracks-3d__lightbox-nav:hover,
+.all-tracks-3d__lightbox-close:hover {
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.all-tracks-3d__lightbox-nav:focus-visible,
+.all-tracks-3d__lightbox-close:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* На телефоне стрелки меньше и жмутся к краям: место дороже */
+@media (max-width: 640px) {
+  .all-tracks-3d__lightbox {
+    padding: 64px 8px 40px;
+  }
+
+  .all-tracks-3d__lightbox-nav {
+    width: 40px;
+    height: 40px;
+  }
+
+  .all-tracks-3d__lightbox-nav--prev {
+    left: 8px;
+  }
+
+  .all-tracks-3d__lightbox-nav--next {
+    right: 8px;
   }
 }
 

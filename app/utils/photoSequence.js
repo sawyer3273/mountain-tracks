@@ -14,18 +14,38 @@ function sequenceKey(photo) {
   return photo.trackId ?? ''
 }
 
-// Соседи снимка вдоль трека. Нет следующего или предыдущего — null: стрелку
-// в этом направлении не показываем. photos — те же снимки, что уже стоят на карте
-export function photoNeighbours(photos, photo) {
-  if (!photo) return { prev: null, next: null }
+// Соседи снимка в ленте. Лента закольцована: после последнего снимка стрелка
+// «следующее» ведёт на первый, а с первого «предыдущее» — на последний, поэтому
+// стрелки видны всегда. Один снимок — листать некуда: оба соседа null
+function neighbours(items, index) {
+  if (index < 0 || items.length < 2) return { prev: null, next: null }
+
+  const last = items.length - 1
+
+  return {
+    prev: items[index - 1] ?? items[last],
+    next: items[index + 1] ?? items[0]
+  }
+}
+
+// Последовательность, в которой стоит снимок, его номер в ней и соседи: нужно
+// стрелкам и модалке на весь экран (счётчик «3 / 12»). photos — те же снимки,
+// что уже стоят на карте. Фото не из списка — пустая последовательность и index -1
+export function photoSequence(photos, photo) {
+  if (!photo) return { items: [], index: -1, prev: null, next: null }
 
   const key = sequenceKey(photo)
-  const sequence = (photos ?? [])
+  const items = (photos ?? [])
     .filter((item) => sequenceKey(item) === key)
     .sort((a, b) => photoTime(a) - photoTime(b) || String(a.id).localeCompare(String(b.id)))
-  const index = sequence.findIndex((item) => item.id === photo.id)
+  const index = items.findIndex((item) => item.id === photo.id)
 
-  if (index < 0) return { prev: null, next: null }
+  return { items, index, ...neighbours(items, index) }
+}
 
-  return { prev: sequence[index - 1] ?? null, next: sequence[index + 1] ?? null }
+// Соседи снимка вдоль трека по кругу: листать можно бесконечно в обе стороны
+export function photoNeighbours(photos, photo) {
+  const { prev, next } = photoSequence(photos, photo)
+
+  return { prev, next }
 }
