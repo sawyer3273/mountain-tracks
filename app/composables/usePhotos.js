@@ -228,6 +228,23 @@ export function usePhotos() {
     await loadPhotos({ force: true })
   }
 
+  // Треки рядом с точкой — список для ручного выбора привязки в редакторе фото.
+  // Радиус по умолчанию 5 км, текущая привязка добавляется, даже если она дальше:
+  // иначе в списке не было бы выбранного значения. Ответ: { radiusM, tracks }
+  async function findTracksNear(lat, lng, { include = null, radius = null } = {}) {
+    const query = { lat, lng }
+
+    if (include) query.include = include
+    if (radius) query.radius = radius
+
+    const data = await $fetch('/api/tracks/nearby', { query })
+
+    return {
+      radiusM: Number.isFinite(data?.radiusM) ? data.radiusM : 5000,
+      tracks: Array.isArray(data?.tracks) ? data.tracks : []
+    }
+  }
+
   async function removePhoto(id) {
     await $fetch(`/api/photos/${id}`, { method: 'DELETE' })
     await loadPhotos({ force: true })
@@ -261,6 +278,7 @@ export function usePhotos() {
     groupOf,
     uploadFiles,
     updatePhoto,
+    findTracksNear,
     removePhoto,
     renameGroup,
     convertGroupToTrack,

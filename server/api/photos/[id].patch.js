@@ -17,7 +17,8 @@ import { getSessionUser } from '../../utils/session'
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 
 // Ручные действия с фото: подпись, своё место на карте (lat/lng), ручная привязка
-// к треку или отвязка. При изменении положения автопривязка повторяется
+// к треку или отвязка, возврат к автопривязке (autoTrack). При изменении положения
+// автопривязка повторяется — если трек не выбран вручную
 export default defineEventHandler(async (event) => {
   const user = await getSessionUser(event)
   if (!user) return fail(event, 401, 'Требуется вход')
@@ -30,6 +31,7 @@ export default defineEventHandler(async (event) => {
 
   const patch = {}
   let manualTrackId
+  let autoTrack = false
 
   if (hasOwn(body, 'caption')) {
     if (body.caption !== null && typeof body.caption !== 'string') {
@@ -78,7 +80,18 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  if (!Object.keys(patch).length && manualTrackId === undefined) {
+  // «Автоматически»: привязку снова выбирает сервер — ближайший трек, группа
+  // соседей или «ждёт трек». Так из редактора фото можно вернуться к автопривязке
+  // после ручного выбора, не переставляя место
+  if (hasOwn(body, 'autoTrack')) {
+    if (typeof body.autoTrack !== 'boolean') {
+      return fail(event, 400, 'Флаг autoTrack должен быть boolean')
+    }
+
+    autoTrack = body.autoTrack
+  }
+
+  if (!Object.keys(patch).length && manualTrackId === undefined && !autoTrack) {
     return fail(event, 400, 'Нечего изменять')
   }
 
@@ -103,8 +116,12 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // Новое положение: снова ищем ближайший трек или соседей для группы
-  if (hasPosition) await assignPhoto(user.id, photo.id)
+  // Новое положение или «автоматически»: снова ищем ближайший трек или соседей для
+  // группы. Ручной выбор трека автопривязка не перетирает — иначе фото вернулось бы
+  // к ближайшему треку, хотя пользователь выбрал в редакторе другой
+  if (manualTrackId === undefined && (hasPosition || autoTrack)) {
+    await assignPhoto(user.id, photo.id)
+  }
 
   const updated = findPhoto(user.id, photo.id)
 

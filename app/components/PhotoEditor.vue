@@ -1,10 +1,11 @@
 <script setup>
 import { toMessage } from '~/utils/trackApi'
 
-// Редактор фото с карты: превью, подпись и место съёмки. Открывается кнопкой
+// Редактор фото с карты: превью, подпись, место съёмки и трек. Открывается кнопкой
 // «Редактировать фото» в попапе маркера (components/TrackMap.vue) — у своего снимка
 // вместо ссылки на большую версию. Место ставится кликом по карте, как в блоке
-// «Без места» на странице «Фото» (pages/photos.vue). Сохранение идёт через
+// «Без места» на странице «Фото» (pages/photos.vue), а трек выбирается из своих
+// треков в 5 км от точки (GET /api/tracks/nearby). Сохранение идёт через
 // PATCH /api/photos/:id: по новой точке сервер заново ищет ближайший трек или
 // соседние снимки для группы, поэтому карта и блок «Фото» перечитывают список
 const props = defineProps({
@@ -15,7 +16,10 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'saved'])
 
-const { updatePhoto } = usePhotos()
+const { updatePhoto, findTracksNear } = usePhotos()
+// Названия и даты начала треков: в ответе списка по точке есть название, а дата
+// различает тёзок — по одной тропе могли пройти несколько раз
+const { tracks: ownTracks } = useTracks()
 
 // Значения на момент открытия: по ним видно, есть ли что сохранять
 const initialCaption = props.photo.caption ?? ''
@@ -38,15 +42,141 @@ const isPositionChanged = computed(() => {
   return pickedPoint.value.lat !== props.photo.lat || pickedPoint.value.lng !== props.photo.lng
 })
 
-const isDirty = computed(
-  () => caption.value.trim() !== initialCaption || isPositionChanged.value
-)
-
 const positionLabel = computed(() =>
   pickedPoint.value
     ? `${pickedPoint.value.lat.toFixed(5)}, ${pickedPoint.value.lng.toFixed(5)}`
     : 'Место не отмечено — щёлкните по карте'
 )
+
+// Привязка к треку: AUTO_TRACK — автоматически (сервер сам найдёт ближайший трек
+// или группу соседей), NO_TRACK — не привязывать, иначе id выбранного трека.
+// В списке — все треки, проходящие в 5 км от точки: фото могли снять на тропе,
+// рядом с которой идут ещё несколько треков, и какой из них «тот» — виднее человеку
+const AUTO_TRACK = ''
+const NO_TRACK = 'none'
+const initialTrackSelection = props.photo.trackId ?? AUTO_TRACK
+const selectedTrack = ref(initialTrackSelection)
+// Трек поменяли, если выбрано не то, что пришло с сервера: при неизменном выборе
+// запрос про привязку не уходит и сервер сам пересчитывает её по новой точке
+const isTrackChanged = computed(() => selectedTrack.value !== initialTrackSelection)
+
+// Есть что сохранять: подпись, новое место или другой трек
+const isDirty = computed(
+  () =>
+    caption.value.trim() !== initialCaption ||
+    isPositionChanged.value ||
+    isTrackChanged.value
+)
+
+const nearbyTracks = ref([])
+const nearbyRadiusM = ref(5000)
+const isTracksLoading = ref(false)
+const tracksError = ref('')
+
+// id → трек из общего списка: дата начала и название для подписи варианта
+const trackInfo = computed(() => {
+  const info = new Map()
+
+  for (const track of ownTracks.value) info.set(track.id, track)
+
+  return info
+})
+
+// Варианты списка: треки рядом с точкой плюс текущая привязка и только что выбранный
+// трек — они могут быть и дальше радиуса, но выбранное значение должно быть в списке
+const trackOptions = computed(() => {
+  const options = [...nearbyTracks.value]
+
+  for (const id of [selectedTrack.value, props.photo.trackId]) {
+    if (!id || id === NO_TRACK) continue
+    if (options.some((track) => track.id === id)) continue
+
+    options.unshift({
+      id,
+      name: trackInfo.value.get(id)?.name ?? '',
+      distanceM: null
+    })
+  }
+
+  return options
+})
+
+function formatMeters(meters) {
+  if (!Number.isFinite(meters)) return ''
+
+  return meters < 1000
+    ? `${Math.round(meters)} м`
+    : `${(meters / 1000).toFixed(1).replace('.', ',')} км`
+}
+
+// Подпись варианта: название, дата начала (у тёзок) и расстояние до линии —
+// видно, какой трек ближе и чем отличаются треки с одинаковым названием
+function trackOptionLabel(track) {
+  const info = trackInfo.value.get(track.id)
+  const parts = [track.name || info?.name || 'Без названия']
+
+  if (info?.startedAt) parts.push(new Date(info.startedAt).toLocaleDateString('ru-RU'))
+  if (track.distanceM !== null) parts.push(formatMeters(track.distanceM))
+
+  return parts.join(' · ')
+}
+
+const radiusLabel = computed(() => formatMeters(nearbyRadiusM.value))
+
+const tracksHint = computed(() => {
+  if (tracksError.value) return tracksError.value
+  if (!pickedPoint.value) return 'Отметьте место на карте — покажем треки рядом с ним.'
+  if (isTracksLoading.value) return 'Ищем треки рядом…'
+  if (!nearbyTracks.value.length) {
+    return `В радиусе ${radiusLabel.value} треков нет — оставьте автоматическую привязку.`
+  }
+
+  return `Треки в радиусе ${radiusLabel.value} от точки: ${nearbyTracks.value.length}.`
+})
+
+// Счётчик запросов: ответ на устаревший (точку уже переставили) отбрасываем
+let nearbyRequest = 0
+let nearbyTimer = null
+
+async function loadNearbyTracks() {
+  const point = pickedPoint.value
+
+  if (!point) {
+    nearbyTracks.value = []
+    tracksError.value = ''
+    isTracksLoading.value = false
+
+    return
+  }
+
+  const request = (nearbyRequest += 1)
+
+  isTracksLoading.value = true
+  tracksError.value = ''
+
+  try {
+    const data = await findTracksNear(point.lat, point.lng, { include: props.photo.trackId })
+
+    if (request !== nearbyRequest) return
+
+    nearbyTracks.value = data.tracks
+    nearbyRadiusM.value = data.radiusM
+  } catch (error) {
+    if (request !== nearbyRequest) return
+
+    nearbyTracks.value = []
+    tracksError.value = toMessage(error, 'Не удалось получить список треков')
+  } finally {
+    if (request === nearbyRequest) isTracksLoading.value = false
+  }
+}
+
+// Точку ставят кликами по карте: запрос уходит через 300 мс после последнего, чтобы
+// перебор точек не заваливал сервер запросами
+watch(pickedPoint, () => {
+  clearTimeout(nearbyTimer)
+  nearbyTimer = setTimeout(loadNearbyTracks, 300)
+})
 
 function onPickPoint(point) {
   pickedPoint.value = point
@@ -74,6 +204,14 @@ async function save() {
   if (isPositionChanged.value) {
     patch.lat = pickedPoint.value.lat
     patch.lng = pickedPoint.value.lng
+  }
+
+  if (isTrackChanged.value) {
+    // AUTO_TRACK — «автоматически»: сервер сам найдёт ближайший трек или группу,
+    // NO_TRACK — оставить фото без трека, иначе — ручная привязка к выбранному
+    if (selectedTrack.value === AUTO_TRACK) patch.autoTrack = true
+    else if (selectedTrack.value === NO_TRACK) patch.trackId = null
+    else patch.trackId = selectedTrack.value
   }
 
   isSaving.value = true
@@ -111,9 +249,12 @@ onMounted(() => {
 
   window.addEventListener('keydown', onKeydown)
   closeButtonEl.value?.focus()
+  // Первый список треков — сразу по месту съёмки, без задержки на «перебор точек»
+  loadNearbyTracks()
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(nearbyTimer)
   window.removeEventListener('keydown', onKeydown)
   document.body.style.overflow = bodyOverflow
 })
@@ -178,13 +319,31 @@ onBeforeUnmount(() => {
                 @pick="onPickPoint"
               />
             </div>
+
+            <!-- Трек фото: в списке все треки, проходящие в 5 км от точки. Ручной
+                 выбор сервер не перетирает, «автоматически» возвращает автопривязку -->
+            <label class="photo-editor__field">
+              <span class="photo-editor__label">Трек</span>
+              <select
+                v-model="selectedTrack"
+                class="photo-editor__input photo-editor__select"
+                :disabled="isSaving || isTracksLoading"
+              >
+                <option :value="AUTO_TRACK">Автоматически — ближайший трек</option>
+                <option :value="NO_TRACK">Не привязывать</option>
+                <option v-for="track in trackOptions" :key="track.id" :value="track.id">
+                  {{ trackOptionLabel(track) }}
+                </option>
+              </select>
+              <p class="photo-editor__hint">{{ tracksHint }}</p>
+            </label>
           </div>
         </div>
 
         <footer class="photo-editor__footer">
           <p class="photo-editor__hint">
-            Щёлкните по карте, чтобы переставить место: после сохранения фото заново
-            привяжется к ближайшему треку.
+            Щёлкните по карте, чтобы переставить место, и выберите трек из списка: если
+            трек не выбран, после сохранения фото привяжется к ближайшему автоматически.
           </p>
           <p v-if="errorMessage" class="photo-editor__error" role="alert">{{ errorMessage }}</p>
           <div class="photo-editor__actions">
@@ -312,6 +471,16 @@ onBeforeUnmount(() => {
   border-color: #2b6cb0;
   outline: 2px solid #bfdbfe;
   outline-offset: 1px;
+}
+
+/* Список треков — тоже поле формы, только с курсором-рукой */
+.photo-editor__select {
+  cursor: pointer;
+}
+
+.photo-editor__select:disabled {
+  cursor: default;
+  opacity: 0.7;
 }
 
 .photo-editor__hint {
