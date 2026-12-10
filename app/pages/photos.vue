@@ -44,18 +44,6 @@ function trackLabel(trackId) {
   return name ? `${name}` : 'Привязано к треку'
 }
 
-// Подпись варианта в списке подходящих треков: название, дата начала и расстояние
-// до линии — видно, какой трек ближе и чем отличаются тёзки
-function candidateLabel(candidate) {
-  const track = trackInfo.value.get(candidate.id)
-  const parts = [candidate.name || track?.name || 'Без названия']
-
-  if (track?.startedAt) parts.push(new Date(track.startedAt).toLocaleDateString('ru-RU'))
-  if (candidate.distanceM !== null) parts.push(`${candidate.distanceM} м`)
-
-  return parts.join(' · ')
-}
-
 // «Все фото» сервер отдаёт от новых к старым по дате съёмки, а снимки без
 // EXIF-даты — в конце (server/utils/photos.ts). Фильтр по треку — здесь: у троп,
 // которые идут рядом, снимки разных треков перемешаны, и искать нужные глазами долго
@@ -237,27 +225,6 @@ function openPhotoEditor(photo) {
 // показывает новую подпись, место и привязку — остаётся закрыть редактор
 function onPhotoSaved() {
   editingPhoto.value = null
-}
-
-// Спорная привязка: фото подходит к нескольким трекам (тропы идут рядом) —
-// сохраняем выбранный. Сервер проверяет, что трек свой, снимает фото с группы
-// и возвращает обновлённый список с пересчитанными привязками
-async function onTrackChoice(photo, event) {
-  const trackId = String(event.target.value ?? '')
-  if (!trackId || trackId === photo.trackId) return
-
-  busyPhotoId.value = photo.id
-  pageError.value = ''
-
-  try {
-    await updatePhoto(photo.id, { trackId })
-  } catch (error) {
-    pageError.value = toMessage(error, 'Не удалось привязать фото к треку')
-    // Не сохранилось — возвращаем в списке прежний трек
-    event.target.value = photo.trackId ?? ''
-  } finally {
-    busyPhotoId.value = null
-  }
 }
 
 async function onDeletePhoto(photo) {
@@ -543,7 +510,8 @@ async function onConvertGroup(group) {
         </div>
       </section>
 
-      <!-- Все фото: от новых к старым по дате съёмки, фильтр по треку, подпись и удаление -->
+      <!-- Все фото: от новых к старым по дате съёмки, фильтр по треку, название
+           трека, кнопки-иконки — редактор фото и удаление -->
       <section class="photos-page__card" aria-label="Все фото">
         <div class="photos-page__card-head">
           <h2 class="photos-page__card-title">
@@ -648,28 +616,9 @@ async function onConvertGroup(group) {
 
             <p v-if="photo.caption" class="photos-page__photo-caption">{{ photo.caption }}</p>
 
-            <!-- К месту подходит несколько треков (тропы идут рядом): вместо
-                 названия — выбор, привязка сохраняется сразу при смене -->
-            <p v-if="photo.trackCandidates?.length" class="photos-page__photo-meta">
-              <label class="photos-page__track-choice">
-                <select
-                  class="photos-page__select"
-                  :value="photo.trackId ?? ''"
-                  :disabled="busyPhotoId === photo.id"
-                  @change="onTrackChoice(photo, $event)"
-                >
-                  <option
-                    v-for="candidate in photo.trackCandidates"
-                    :key="candidate.id"
-                    :value="candidate.id"
-                  >
-                    {{ candidateLabel(candidate) }}
-                  </option>
-                </select>
-              </label>
-            </p>
-
-            <p v-else class="photos-page__photo-meta">
+            <!-- Трек всегда показывается названием: сменить привязку и увидеть
+                 соседние треки можно в редакторе фото (карандаш выше) -->
+            <p class="photos-page__photo-meta">
               <template v-if="photo.trackId">{{ trackLabel(photo.trackId) }}</template>
               <template v-else-if="photo.groupId">В группе</template>
               <template v-else-if="photo.lat === null">Без места</template>
@@ -995,17 +944,6 @@ async function onConvertGroup(group) {
   /* Название трека или группы может быть длинным: переносим по словам, а не вылезаем из карточки */
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-
-/* Спорная привязка: подпись и выпадающий список подходящих треков */
-.photos-page__track-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.photos-page__track-choice-title {
-  color: #64748b;
 }
 
 .photos-page__select {
