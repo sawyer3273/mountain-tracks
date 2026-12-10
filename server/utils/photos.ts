@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { useRuntimeConfig } from '#imports'
 import { db, photoGroups, photos, type Photo, type PhotoGroup } from './db'
 import { bboxOfCoords, parseBbox } from './photoGeo'
@@ -128,8 +128,22 @@ export function findGroup(userId: string, groupId: string): PhotoGroup | null {
   )
 }
 
+// «Все фото» идут от новых к старым по дате съёмки, а снимки без EXIF-даты — в
+// конце, по времени загрузки: даты съёмки у них нет, и ставить их выше снятых
+// позже снимков было бы неверно. Даты хранятся в ISO (UTC), поэтому в SQLite
+// сравниваются как строки; второй ключ — время загрузки, чтобы снимки с
+// одинаковой датой съёмки не прыгали при перечитывании
 export function listPhotoRows(userId: string): Photo[] {
-  return db.select().from(photos).where(eq(photos.userId, userId)).orderBy(desc(photos.createdAt)).all()
+  return db
+    .select()
+    .from(photos)
+    .where(eq(photos.userId, userId))
+    .orderBy(
+      sql`case when ${photos.takenAt} is null then 1 else 0 end`,
+      sql`coalesce(${photos.takenAt}, ${photos.createdAt}) desc`,
+      desc(photos.createdAt)
+    )
+    .all()
 }
 
 export function listGroupRows(userId: string): PhotoGroup[] {
