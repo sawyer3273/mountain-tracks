@@ -1354,6 +1354,9 @@ onBeforeUnmount(() => {
 
           <!-- Калорий нет ни у одной строки: без веса в профиле их не посчитать -->
           <template #footer>
+            <!-- Сводка по трекам списка: километры, набор высоты и калории,
+                 а в раскрывающемся блоке — те же числа по годам -->
+            <TrackStats :tracks="visibleTracks" />
             <p v-if="!weightKg" class="all-tracks-3d__kcal-hint">
               Калории не считаются —
               <NuxtLink class="all-tracks-3d__link" to="/profile">
