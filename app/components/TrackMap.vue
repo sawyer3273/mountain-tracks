@@ -118,6 +118,10 @@ const hasMapPhotos = computed(
   () => mapPhotos.value.length > 0 || activeGroups.value.length > 0
 )
 
+// Правка фото из попапа: только своим снимкам — сервер меняет фото по сессии,
+// а чужие открыты лишь для просмотра (тогда в попапе остаётся ссылка на снимок)
+const canEditPhotos = computed(() => !isOtherUserActive.value && Boolean(currentUserId.value))
+
 // Фото открытого трека для 3D-окна: у своего трека — свои, у чужого — владельца
 const selectedPhotos = computed(() =>
   photosOfActiveTrack(profileTrack.value?.id ?? selectedId.value)
@@ -599,15 +603,27 @@ function photoPopupContent(photo) {
     root.append(caption)
   }
 
-  // Большая версия открывается новой вкладкой: в попапе она не поместится
-  const link = document.createElement('a')
+  // Своё фото правится прямо с карты: кнопка открывает редактор, где меняются
+  // подпись и место съёмки (components/PhotoEditor.vue). У чужого снимка кнопки
+  // нет — остаётся ссылка на большую версию, она откроется новой вкладкой
+  if (canEditPhotos.value) {
+    const editButton = document.createElement('button')
 
-  link.className = 'track-photo-popup__link'
-  link.href = photo.photoUrl
-  link.target = '_blank'
-  link.rel = 'noopener'
-  link.textContent = 'Открыть фото'
-  root.append(link)
+    editButton.type = 'button'
+    editButton.className = 'track-photo-popup__edit'
+    editButton.textContent = 'Редактировать фото'
+    editButton.addEventListener('click', () => openPhotoEditor(photo))
+    root.append(editButton)
+  } else {
+    const link = document.createElement('a')
+
+    link.className = 'track-photo-popup__link'
+    link.href = photo.photoUrl
+    link.target = '_blank'
+    link.rel = 'noopener'
+    link.textContent = 'Открыть фото'
+    root.append(link)
+  }
 
   return root
 }
@@ -681,7 +697,9 @@ function addPhotoMarker(photo) {
     title: photo.caption || 'Фото'
   })
 
-  marker.bindPopup(photoPopupContent(photo), { maxWidth: 260 })
+  // Карточка попапа — стеклянная, как у попапов 3D-карты, поэтому и кнопки закрытия
+  // в ней нет: попап закрывается кликом по карте или повторным кликом по маркеру
+  marker.bindPopup(photoPopupContent(photo), { maxWidth: 260, closeButton: false })
   marker.addTo(photoLayer)
   photoMarkers.set(photo.id, marker)
 }
@@ -694,7 +712,7 @@ function addGroupMarker(group) {
     title: group.name
   })
 
-  marker.bindPopup(groupPopupContent(group), { maxWidth: 280 })
+  marker.bindPopup(groupPopupContent(group), { maxWidth: 280, closeButton: false })
   marker.addTo(photoLayer)
 }
 
@@ -729,6 +747,33 @@ async function focusPhoto(photo) {
   await nextTick()
 
   photoMarkers.get(photo.id)?.openPopup()
+}
+
+// Редактор фото: карточка поверх страницы с превью, подписью и картой места
+// (components/PhotoEditor.vue). Открывается кнопкой в попапе маркера. Снимок
+// храним копией: список с сервера обновляется, а открытое фото подменять нельзя
+const photoEditorPhoto = ref(null)
+
+function openPhotoEditor(photo) {
+  if (!canEditPhotos.value || !photo?.id) return
+
+  // Попап закрываем: редактор всё равно закрывает собой карту
+  map?.closePopup()
+  photoEditorPhoto.value = { ...photo }
+}
+
+function closePhotoEditor() {
+  photoEditorPhoto.value = null
+}
+
+// Фото сохранили: редактор уже перечитал список (usePhotos.updatePhoto), маркеры
+// перерисованы — приближаемся к новому месту и открываем попап этого снимка
+async function onPhotoSaved(photo) {
+  photoEditorPhoto.value = null
+
+  if (!photo || photo.lat === null || photo.lng === null) return
+
+  await focusPhoto(photo)
 }
 
 function clearLayers() {
@@ -2042,6 +2087,18 @@ onBeforeUnmount(() => {
         @saved="onTrackEdited"
       />
     </ClientOnly>
+
+    <!-- Редактор фото: превью, подпись и место съёмки на карте места. Открывается
+         кнопкой «Редактировать фото» в попапе маркера; Leaflet внутри карты места
+         грузится динамически, поэтому компонент — только на клиенте -->
+    <ClientOnly>
+      <PhotoEditor
+        v-if="photoEditorPhoto"
+        :photo="photoEditorPhoto"
+        @close="closePhotoEditor"
+        @saved="onPhotoSaved"
+      />
+    </ClientOnly>
   </div>
 </template>
 
@@ -2426,6 +2483,34 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+/* Карточка попапа — то же стекло, что у попапов 3D-карты (Track3D, AllTracks3D):
+   полупрозрачный фон, светлый ободок, размытие карты под карточкой и мягкая тень.
+   Leaflet по умолчанию рисует непрозрачную белую карточку, а его поля вокруг
+   контента (13px 24px 13px 20px) при полупрозрачном фоне расплываются, поэтому
+   padding карточки — те же 5 px, что у 3D, а поля контента сняты */
+.track-map__canvas :deep(.leaflet-popup-content-wrapper) {
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.55);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+  backdrop-filter: blur(8px);
+  color: #1e293b;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.track-map__canvas :deep(.leaflet-popup-content) {
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* Носик — того же стеклянного цвета, что и ободок карточки. Своя тень у него была бы
+   второй полосой под попапом, поэтому оставляем только заливку */
+.track-map__canvas :deep(.leaflet-popup-tip) {
+  background: rgba(248, 250, 252, 0.8);
+  box-shadow: none;
+}
+
 /* Попап фото: превью, подпись и ссылка на большую версию */
 .track-map__canvas :deep(.track-photo-popup) {
   display: flex;
@@ -2453,6 +2538,32 @@ onBeforeUnmount(() => {
 .track-map__canvas :deep(.track-photo-popup__link) {
   color: #2b6cb0;
   font-size: 12px;
+}
+
+/* Кнопка редактора в попапе: та же стеклянная карточка, что и вокруг, поэтому
+   кнопка полупрозрачная — иначе она вырезала бы из неё белый прямоугольник */
+.track-map__canvas :deep(.track-photo-popup__edit) {
+  padding: 5px 10px;
+  border: 1px solid rgba(43, 108, 176, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.7);
+  color: #2b6cb0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-map__canvas :deep(.track-photo-popup__edit:hover) {
+  border-color: rgba(43, 108, 176, 0.6);
+  background: #fff;
+}
+
+.track-map__canvas :deep(.track-photo-popup__edit:focus-visible) {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 2px;
 }
 
 .track-map__canvas :deep(.track-photo-popup__list) {
