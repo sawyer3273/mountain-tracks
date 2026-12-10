@@ -7,10 +7,26 @@
 const MODE_MAP = 'map'
 const MODE_3D_TRACKS = '3d-tracks'
 const MODE_STORAGE_KEY = 'mountain-tracks.main-view'
+// Режим страницы виден в адресе: /?mode=3d открывает обзор всех треков в 3D. Такую
+// ссылку можно сохранить или передать другому — она откроет то же самое. Обычная
+// карта параметра не несёт
+const MODE_QUERY_KEY = 'mode'
+const MODE_QUERY_3D = '3d'
 
-const mode = ref(MODE_MAP)
 const route = useRoute()
 const router = useRouter()
+
+// Значение параметра из адреса страницы; пустая строка — параметра нет
+function routeParam(key) {
+  const value = route.query[key]
+  const id = Array.isArray(value) ? value[0] : value
+
+  return typeof id === 'string' ? id.trim() : ''
+}
+
+// Адрес главнее сохранённого режима: /?mode=3d открывает 3D сразу, без параметра —
+// обычную карту (сохранённый вид прочитаем в onMounted)
+const mode = ref(routeParam(MODE_QUERY_KEY) === MODE_QUERY_3D ? MODE_3D_TRACKS : MODE_MAP)
 // Вид обычной карты живёт в общем состоянии: из 3D-обзора можно вернуться сразу
 // в Heatmap или к линиям треков
 const { setViewMode } = useMapViewMode()
@@ -28,11 +44,27 @@ function persistMode() {
   }
 }
 
+// Режим в адресе: в 3D-обзоре это ?mode=3d, на карте параметра нет. Остальные
+// параметры (track, user) не трогаем — по ним открывается выбранное
+function syncModeRoute() {
+  const wanted = is3dMode() ? MODE_QUERY_3D : ''
+
+  if (routeParam(MODE_QUERY_KEY) === wanted) return
+
+  const query = { ...route.query }
+
+  if (wanted) query[MODE_QUERY_KEY] = wanted
+  else delete query[MODE_QUERY_KEY]
+
+  router.replace({ query })
+}
+
 function setMode(value) {
   if (mode.value === value) return
 
   mode.value = value
   persistMode()
+  syncModeRoute()
 }
 
 // «Открыть трек» из 3D: возвращаемся на карту, трек открывается по адресу
@@ -48,6 +80,9 @@ function openTrack(payload) {
   if (ownerId) query.user = ownerId
   else delete query.user
 
+  // Трек открывается на обычной карте — режим из адреса убираем
+  delete query[MODE_QUERY_KEY]
+
   mode.value = MODE_MAP
   persistMode()
   router.replace({ query })
@@ -61,8 +96,11 @@ function showMap(mapView) {
   setMode(MODE_MAP)
 }
 
-// Сохранённый режим читаем только на клиенте: localStorage недоступен на сервере
+// Сохранённый режим читаем только на клиенте: localStorage недоступен на сервере.
+// Если режим пришёл в адресе (/?mode=3d), адрес главный — сохранённое не применяем
 onMounted(() => {
+  if (routeParam(MODE_QUERY_KEY)) return
+
   try {
     const saved = window.localStorage.getItem(MODE_STORAGE_KEY)
 
@@ -71,6 +109,20 @@ onMounted(() => {
     // Приватный режим — остаёмся на режиме по умолчанию
   }
 })
+
+// Адрес поправили вручную или вернулись кнопкой «назад» — режим берём из адреса.
+// setMode в адрес уже пишет, поэтому здесь только чтение: запись дала бы петлю
+watch(
+  () => routeParam(MODE_QUERY_KEY),
+  (value) => {
+    const next = value === MODE_QUERY_3D ? MODE_3D_TRACKS : MODE_MAP
+
+    if (mode.value === next) return
+
+    mode.value = next
+    persistMode()
+  }
+)
 </script>
 
 <template>

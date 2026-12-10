@@ -5,7 +5,8 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 // Список треков — один и тот же блок для всей программы: панель сбоку от карты
 // в режимах «Треки» и «Heatmap» и та же панель в обзоре всех треков в 3D.
 // Разметку и стили держим в одном месте, чтобы виды выглядели одинаково:
-// те же группы по годам, те же строки с датой, метриками и калориями, те же «✎» и «×».
+// те же группы по годам, те же строки с датой, метриками и калориями, тот же
+// маленький карандаш у имени, кнопка редактора и «×» удаления.
 // Ширину и место в раскладке задаёт родитель классом на этом элементе
 const props = defineProps({
   // Заголовок панели: «Загруженные треки» на карте, «Все треки» в 3D
@@ -20,10 +21,13 @@ const props = defineProps({
   removable: { type: Boolean, default: false },
   // Трек удаляется прямо сейчас: его «×» заблокирована
   removingId: { type: String, default: null },
-  // «Карандаш» правки названия — тоже только у своих треков
+  // «Карандаш» правки названия рядом с именем — тоже только у своих треков
   renameable: { type: Boolean, default: false },
   // Название сохраняется прямо сейчас: поле и кнопки строки заблокированы
   renamingId: { type: String, default: null },
+  // Кнопка редактора точек: открывает полноэкранный редактор трека. Только у своих
+  // треков — правка геометрии требует сессии, да и чужие треки мы не трогаем
+  editable: { type: Boolean, default: false },
   // Показывать владельца трека: нужно в результатах поиска по всем пользователям —
   // в одном списке лежат чужие треки, и по строке видно, чей она
   showOwners: { type: Boolean, default: false },
@@ -31,7 +35,7 @@ const props = defineProps({
   emptyText: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select', 'remove', 'rename'])
+const emit = defineEmits(['select', 'remove', 'rename', 'edit'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -169,33 +173,84 @@ watch(
               </button>
             </form>
             <template v-else>
-              <button type="button" class="track-map__item-button" @click="emit('select', track)">
-                <span class="track-map__item-name">{{ track.name }}</span>
-                <span class="track-map__item-meta">
-                  <!-- Владелец трека: в результатах поиска рядом лежат чужие строки -->
-                  <template v-if="showOwners && track.ownerName">
-                    <span class="track-map__item-owner">{{ track.ownerName }}</span> ·
-                  </template>
-                  <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
-                  <template v-if="formatTrackDate(track)">
-                    <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
-                  </template>
-                  {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
-                  <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
-                    · {{ formatKcal(track) }}
+              <!-- Строка целиком выбирает трек: «невидимая» кнопка лежит под содержимым,
+                   поэтому рядом с именем помещается свой маленький карандаш, а клик по
+                   любому месту карточки по-прежнему открывает трек -->
+              <div class="track-map__item-card">
+                <button
+                  type="button"
+                  class="track-map__item-button"
+                  :aria-label="`Открыть трек ${track.name}`"
+                  @click="emit('select', track)"
+                />
+                <span class="track-map__item-content">
+                  <span class="track-map__item-head">
+                    <span class="track-map__item-name">{{ track.name }}</span>
+                    <!-- Название правится в самой строке: маленький карандаш рядом
+                         с именем превращает строку в поле ввода -->
+                    <button
+                      v-if="renameable"
+                      type="button"
+                      class="track-map__item-rename"
+                      :aria-label="`Переименовать трек ${track.name}`"
+                      title="Переименовать"
+                      @click="startRename(track)"
+                    >
+                      <svg
+                        class="track-map__icon track-map__icon--small"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16v4Z"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </span>
+                  <span class="track-map__item-meta">
+                    <!-- Владелец трека: в результатах поиска рядом лежат чужие строки -->
+                    <template v-if="showOwners && track.ownerName">
+                      <span class="track-map__item-owner">{{ track.ownerName }}</span> ·
+                    </template>
+                    <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
+                    <template v-if="formatTrackDate(track)">
+                      <span class="track-map__item-date">{{ formatTrackDate(track) }}</span> ·
+                    </template>
+                    {{ formatDistance(track.distanceKm) }} · {{ formatAscent(track.ascentM) }}
+                    <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
+                      · {{ formatKcal(track) }}
+                    </span>
                   </span>
                 </span>
-              </button>
-              <!-- Название правится в самой строке: «карандаш» превращает её в поле ввода -->
+              </div>
+              <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
+                   Значок — линия с точками, чтобы не путался с карандашом названия -->
               <button
-                v-if="renameable"
+                v-if="editable"
                 type="button"
                 class="track-map__item-edit"
-                :aria-label="`Переименовать трек ${track.name}`"
-                title="Переименовать"
-                @click="startRename(track)"
+                :aria-label="`Редактировать трек ${track.name}`"
+                title="Редактировать трек"
+                @click="emit('edit', track)"
               >
-                ✎
+                <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
+                  <circle cx="9" cy="11" r="1.9" fill="currentColor" />
+                  <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
+                  <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
+                </svg>
               </button>
               <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
               <button
@@ -291,7 +346,53 @@ watch(
   gap: 4px;
 }
 
+/* Строка списка — карточка: рамка и фон здесь, а сама кнопка выбора трека лежит
+   под содержимым (см. .track-map__item-button), чтобы рядом с именем мог стоять
+   свой маленький карандаш правки названия */
+.track-map__item-card {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.track-map__item-card:hover {
+  background: #f1f5f9;
+}
+
+.track-map__item--active .track-map__item-card {
+  border-color: #2b6cb0;
+  background: #ebf4ff;
+}
+
+/* Кнопка выбора трека: растянута на всю карточку и лежит под текстом, поэтому клик
+   по любому месту строки открывает трек, а карандаш перехватывает клик только свой */
 .track-map__item-button {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-map__item-button:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+/* Текст строки: над кнопкой выбора и без своих кликов — они уходят кнопке.
+   Переносится как раньше: сначала имя с карандашом, следом метрики */
+.track-map__item-content {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
@@ -299,24 +400,20 @@ watch(
   gap: 2px 10px;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  pointer-events: none;
 }
 
-.track-map__item-button:hover {
-  background: #f1f5f9;
-}
-
-.track-map__item--active .track-map__item-button {
-  border-color: #2b6cb0;
-  background: #ebf4ff;
+/* Имя трека и карандаш правки названия — в одной строке, карандаш сразу за именем */
+.track-map__item-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .track-map__item-name {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   color: #1e293b;
@@ -370,22 +467,69 @@ watch(
   opacity: 0.6;
 }
 
-/* «Карандаш» правки названия: та же форма кнопки, что и «×», но спокойного цвета */
-.track-map__item-edit {
+/* Маленький карандаш рядом с именем: тихая кнопка без рамки, клик по ней
+   перехватывается у кнопки выбора строки (pointer-events) */
+.track-map__item-rename {
+  display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #2b6cb0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.track-map__item-rename:hover {
+  background: #dbeafe;
+}
+
+.track-map__item-rename:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -1px;
+}
+
+/* Кнопка редактора точек: та же форма, что у «×», но спокойного цвета.
+   Значок — линия с точками: это редактор геометрии, а не правка названия */
+.track-map__item-edit {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
   width: 34px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   background: #fff;
   color: #2b6cb0;
-  font-size: 15px;
-  line-height: 1;
   cursor: pointer;
 }
 
 .track-map__item-edit:hover {
   background: #ebf4ff;
   border-color: #bee3f8;
+}
+
+.track-map__item-edit:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+/* Значки строки — инлайновые SVG: иконок из библиотек у нас нет, лишних
+   зависимостей не добавляем. Карандаш названия мельче кнопки редактора */
+.track-map__icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.track-map__icon--small {
+  width: 13px;
+  height: 13px;
 }
 
 /* Правка названия: строка списка становится формой — поле ввода и две кнопки.

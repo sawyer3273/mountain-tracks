@@ -423,24 +423,38 @@ watch(track3dId, () => {
   is3dOpen.value = false
 })
 
+// Правки строки (название, редактор точек, удаление) — только у своих треков и вне
+// результатов поиска: в выдаче лежат чужие строки, а с ними ничего делать нельзя
+const canEditListTracks = computed(() => !isOtherUserActive.value && !isSearchActive.value)
+
 // Редактор трека: только для своего трека — чужой править нельзя, да и список
 // своих треков без сессии не приходит. Открытый редактор хранится снимком
 // { id, name }: окно полноэкранное, страница под ним недоступна, поэтому
-// подменять трек «на лету» не нужно, а точки редактор грузит сам
+// подменять трек «на лету» не нужно, а точки редактор грузит сам.
+// Кнопка редактора стоит в строке списка, поэтому трек приходит аргументом
 const editorTrack = ref(null)
 
-const editorTrackId = computed(() =>
-  selectedTrack.value && !isOtherUserActive.value ? selectedTrack.value.id : null
-)
+function openTrackEditor(track = null) {
+  if (isOtherUserActive.value) return
 
-function openTrackEditor() {
-  const track = selectedTrack.value
+  // Кнопка в строке приносит свой трек; запасной вариант — открытый на карте
+  const target = track?.id ? track : selectedTrack.value
 
-  if (!track || isOtherUserActive.value) return
+  if (!target?.id) return
 
   // Редактор полноэкранный, как и 3D-вид: одновременно они не нужны
   is3dOpen.value = false
-  editorTrack.value = { id: track.id, name: track.name }
+  editorTrack.value = { id: target.id, name: target.name }
+}
+
+// Кнопка редактора в строке списка: трек сначала открывается на карте — после
+// закрытия редактора видно именно его линию, график и фото, — а затем редактор
+function onListedTrackEdit(track) {
+  if (!canEditListTracks.value) return
+
+  if (track?.id && track.id !== selectedTrack.value?.id) onListedTrackClick(track)
+
+  openTrackEditor(track)
 }
 
 function closeTrackEditor() {
@@ -1673,9 +1687,9 @@ onBeforeUnmount(() => {
              профиль, статистика и фото в сумме выше неё — без прокрутки блок фото
              уходил за нижний край страницы -->
         <div class="track-map__details">
-          <!-- 3D-вид и редактор открытого трека: 3D — MapLibre с рельефом в отдельном
-               окне, редактор — свои точки на Leaflet. Правка доступна только для своего
-               трека, поэтому кнопка показывается, лишь когда открыт свой -->
+          <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне. Редактор
+               точек открывается кнопкой в строке списка (components/TrackList.vue),
+               а не отсюда: правится всегда конкретный трек, и его видно в списке -->
           <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
             <button
               type="button"
@@ -1683,14 +1697,6 @@ onBeforeUnmount(() => {
               @click="open3dView"
             >
               3D
-            </button>
-            <button
-              v-if="editorTrackId"
-              type="button"
-              class="track-map__button track-map__button--edit"
-              @click="openTrackEditor"
-            >
-              Редактировать трек
             </button>
           </div>
 
@@ -1794,14 +1800,16 @@ onBeforeUnmount(() => {
           :show-group-titles="showListedTrackYears"
           :active-id="activeListId"
           :show-owners="isSearchActive"
-          :removable="!isOtherUserActive && !isSearchActive"
+          :removable="canEditListTracks"
           :removing-id="removingId"
-          :renameable="!isOtherUserActive && !isSearchActive"
+          :renameable="canEditListTracks"
           :renaming-id="renamingId"
+          :editable="canEditListTracks"
           :empty-text="listedTracksEmptyText"
           @select="onListedTrackClick"
           @remove="onRemoveTrack"
           @rename="onRenameTrack"
+          @edit="onListedTrackEdit"
         >
           <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
                найденное показывается вместо своего списка, у чужих строк — имя владельца.
@@ -1955,19 +1963,6 @@ onBeforeUnmount(() => {
 
 .track-map__button--3d:hover:not(:disabled) {
   background: #0f172a;
-}
-
-/* Кнопка редактора трека: рядом с 3D, но светлая — правка это не «обзор» */
-.track-map__button--edit {
-  padding: 6px 14px;
-  font-size: 13px;
-  background: #ffffff;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-}
-
-.track-map__button--edit:hover:not(:disabled) {
-  background: #f1f5f9;
 }
 
 .track-map__input {

@@ -63,6 +63,21 @@ function onViewModeChange(next) {
 const config = useRuntimeConfig()
 const route = useRoute()
 const router = useRouter()
+// Адрес страницы: сам режим (?mode=3d) и открытый трек (?mode=3d&track=<id>).
+// Клик по треку — в списке или по линии на карте — пишет его сюда, поэтому ссылкой
+// можно поделиться: она откроет 3D-обзор с выделенным треком
+const ROUTE_TRACK_KEY = 'track'
+const MODE_QUERY_KEY = 'mode'
+const MODE_QUERY_3D = '3d'
+
+// Значение параметра из адреса страницы; пустая строка — параметра нет
+function routeParam(key) {
+  const value = route.query[key]
+  const id = Array.isArray(value) ? value[0] : value
+
+  return typeof id === 'string' ? id.trim() : ''
+}
+
 // Адрес плиток высот — тот же, что у 3D-вида одного трека
 const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
 
@@ -299,6 +314,8 @@ function selectTrack(id) {
   selectedId.value = next
   stopFlightAnim()
   applySelection()
+  // Открытый трек сразу попадает в адрес: /?mode=3d&track=<id>
+  syncRoute()
 
   // Полную геометрию тянем только для выбранного трека — под пролёт
   if (next) ensureGeometry(next)
@@ -336,6 +353,12 @@ function focusTrack(track) {
   // «Список треков»: остаются карта и карточка трека
   if (isNarrowLayout()) isPanelOpen.value = false
 
+  flyToTrack(track)
+}
+
+// Камера к одному треку. Карты ещё нет — приблизимся, когда она поднимется
+// (см. applyRouteTrack в prepareView), поэтому здесь просто ничего не делаем
+function flyToTrack(track) {
   if (!map || !track.bbox) return
 
   map.fitBounds(track.bbox, {
@@ -345,6 +368,53 @@ function focusTrack(track) {
     maxZoom: MAX_TRACK_ZOOM,
     duration: 800
   })
+}
+
+// Открытый трек и сам режим — в адресе: /?mode=3d&track=<id>. Остальные параметры
+// (user, вид карты) не трогаем: по ним открывается выбранный пользователь
+function syncRoute() {
+  const trackId = selectedId.value ?? ''
+  const query = { ...route.query }
+
+  query[MODE_QUERY_KEY] = MODE_QUERY_3D
+
+  if (trackId) query[ROUTE_TRACK_KEY] = trackId
+  else delete query[ROUTE_TRACK_KEY]
+
+  const sameState =
+    (query[ROUTE_TRACK_KEY] ?? '') === routeParam(ROUTE_TRACK_KEY) &&
+    routeParam(MODE_QUERY_KEY) === MODE_QUERY_3D
+
+  if (sameState) return
+
+  router.replace({ query })
+}
+
+// Открываем трек из адреса. Список треков приходит с сервера позже адреса, поэтому
+// функцию зовут ещё и после загрузки, а flyToSelected нужен, когда карта поднялась
+// уже после того, как трек выделился: остаётся навести на него камеру.
+// Параметра нет — выделение снимаем: адрес здесь главный
+function applyRouteTrack({ flyToSelected = false } = {}) {
+  const trackId = routeParam(ROUTE_TRACK_KEY)
+
+  if (!trackId) {
+    if (selectedId.value) selectTrack(null)
+
+    return
+  }
+
+  const track = tracks.value.find((item) => item.id === trackId)
+
+  // Трек удалён, чужой или список ещё не загрузился — ничего не меняем и ждём
+  if (!track) return
+
+  if (selectedId.value === track.id) {
+    if (flyToSelected) flyToTrack(track)
+
+    return
+  }
+
+  focusTrack(track)
 }
 
 // Подписи названий — обычные DOM-маркеры: шрифты MapLibre (glyphs) для этого не нужны,
@@ -931,6 +1001,8 @@ function prepareView() {
   applySelection()
   createLabels()
   updatePhotoMarkers(true)
+  // Трек из адреса мог выделиться до поднятия карты — ставим камеру на него
+  applyRouteTrack({ flyToSelected: true })
   startReliefTimer()
 }
 
@@ -1024,6 +1096,8 @@ async function reloadOverview() {
   if (isUnmounted) return
 
   applyTracks()
+  // Адрес мог указывать на трек этого пользователя — открываем его снова
+  applyRouteTrack()
 }
 
 // Новые треки в источнике карты. Карта могла ещё не подняться — тогда данные
@@ -1103,11 +1177,77 @@ async function onRenameTrack({ id, name }) {
   applyTracks({ fit: false })
 }
 
+// Редактор трека — тот же, что на обычной карте (components/TrackEditor.vue):
+// полноэкранный слой со своей Leaflet-картой, поэтому MapLibre под ним не мешает.
+// Править можно только свой трек: у чужого обзора кнопки редактора нет (canEditTracks),
+// да и точки редактор запрашивает по своему адресу — по сессии
+const editorTrack = ref(null)
+
+function openTrackEditor(track = null) {
+  if (!canEditTracks.value) return
+
+  // Кнопка в строке приносит свой трек; запасной вариант — открытый на карте
+  const target = track?.id ? track : selectedTrack.value
+
+  if (!target?.id) return
+
+  // Облёт и редактор одновременно не нужны: камера уезжает под модалку
+  stopFlightAnim()
+  editorTrack.value = { id: target.id, name: target.name }
+}
+
+// Кнопка редактора в строке списка: трек сначала открывается на карте — после
+// закрытия редактора видно именно его линию и карточку, — а затем редактор.
+// На узком экране выбор трека сворачивает панель (см. focusTrack)
+function onListedTrackEdit(track) {
+  if (!canEditTracks.value) return
+
+  if (track?.id && track.id !== selectedId.value) focusTrack(track)
+
+  openTrackEditor(track)
+}
+
+function closeTrackEditor() {
+  editorTrack.value = null
+}
+
+// Редактор сохранил трек или вернул оригинал: сервер пересобрал GPX и пересчитал
+// метрики вместе с bbox и упрощённой линией. Геометрию линий и карточку берём из
+// обзора заново — в ответе редактора этих полей нет, — а выделение, поиск и камеру
+// оставляем как были: правка не должна сбрасывать вид на общий план
+async function onTrackEdited({ meta, segments }) {
+  if (!meta?.id) return
+
+  // Докачанные точки этого трека устарели: в редакторе они уже новые
+  if (Array.isArray(segments) && segments.length) fullGeometry.set(meta.id, segments)
+  else fullGeometry.delete(meta.id)
+
+  try {
+    tracks.value = await fetchTrackOverview(viewedUserId.value)
+  } catch (error) {
+    loadError.value = toMessage(error, 'Не удалось обновить трек')
+  }
+
+  if (isUnmounted) return
+
+  applyTracks({ fit: false })
+  // Фото после правки геометрии могли привязаться к другим точкам трека
+  loadPhotos({ force: true })
+}
+
 // Пока карта открыта, пользователь мог выбрать другого человека в блоке справа:
 // в 3D сразу показываем его треки — как и на обычной карте
 watch(viewedUserId, () => {
   reloadOverview()
 })
+
+// Адрес поправили вручную или вернулись кнопкой «назад» — открываем трек оттуда.
+// flush: 'post' — выделение и подписи должны встать уже на готовой карте
+watch(
+  () => routeParam(ROUTE_TRACK_KEY),
+  () => applyRouteTrack(),
+  { flush: 'post' }
+)
 
 onMounted(async () => {
   // Клавиши модалки фото: слушаем всё время, обработчик сам проверяет, открыта ли она
@@ -1121,6 +1261,10 @@ onMounted(async () => {
   await loadOverview()
 
   if (isUnmounted) return
+
+  // Открытый трек из адреса (?mode=3d&track=<id>) выделяем сразу: линия и подпись
+  // станут активными вместе с картой, а камеру наведём в prepareView
+  applyRouteTrack()
 
   try {
     // maplibre-gl грузим только на клиенте и только в этом режиме
@@ -1324,8 +1468,8 @@ onBeforeUnmount(() => {
         </button>
 
         <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
-             группы по годам, поиск, кнопки «✎» и «×» — всё как в режимах
-             «Треки» и «Heatmap» -->
+             группы по годам, поиск, маленький карандаш у имени, кнопка редактора
+             точек и «×» — всё как в режимах «Треки» и «Heatmap» -->
         <TrackList
           class="all-tracks-3d__panel-list"
           :title="panelTitle"
@@ -1336,10 +1480,12 @@ onBeforeUnmount(() => {
           :removing-id="removingId"
           :renameable="canEditTracks"
           :renaming-id="renamingId"
+          :editable="canEditTracks"
           :empty-text="emptyListText"
           @select="focusTrack"
           @remove="onRemoveTrack"
           @rename="onRenameTrack"
+          @edit="onListedTrackEdit"
         >
           <!-- Поиск по названию: поле на виду всегда -->
           <template #top>
@@ -1445,6 +1591,19 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </Teleport>
+
+    <!-- Редактор трека: свои точки на Leaflet, полноэкранный слой поверх страницы —
+         его кнопка стоит в строке списка, как и на обычной карте. leaflet грузится
+         динамически уже внутри компонента, поэтому здесь только клиент -->
+    <ClientOnly>
+      <TrackEditor
+        v-if="editorTrack"
+        :track-id="editorTrack.id"
+        :track-name="editorTrack.name"
+        @close="closeTrackEditor"
+        @saved="onTrackEdited"
+      />
+    </ClientOnly>
   </div>
 </template>
 
