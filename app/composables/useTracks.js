@@ -206,6 +206,30 @@ export function useTracks() {
     selectedId.value = tracks.value.some((track) => track.id === id) ? id : null
   }
 
+  // Правка трека в редакторе: сервер пересобрал GPX и пересчитал метрики,
+  // поэтому в списке меняем и метаданные, и точки для карты. Список заново
+  // не грузим: порядок треков и открытый трек должны остаться на месте
+  function applyTrackEdit(id, meta, segments) {
+    if (!id || !meta) return false
+
+    let found = false
+
+    tracks.value = tracks.value.map((track) => {
+      if (track.id !== id) return track
+
+      found = true
+
+      return {
+        ...track,
+        ...trackFromMeta(meta),
+        // Сервер отдал точки уже прореженными для карты
+        segments: Array.isArray(segments) ? segments : []
+      }
+    })
+
+    return found
+  }
+
   // Переносим треки прошлой версии на сервер; перенесённые из localStorage удаляем
   async function migrateLegacyTracks() {
     const pending = legacyTracks.value
@@ -307,6 +331,7 @@ export function useTracks() {
     removeTrack,
     renameTrack,
     selectTrack,
+    applyTrackEdit,
     migrateLegacyTracks
   }
 }

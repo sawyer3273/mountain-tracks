@@ -76,6 +76,7 @@ const {
   removeTrack,
   renameTrack,
   selectTrack,
+  applyTrackEdit,
   migrateLegacyTracks
 } = useTracks()
 
@@ -421,6 +422,39 @@ function open3dView() {
 watch(track3dId, () => {
   is3dOpen.value = false
 })
+
+// Редактор трека: только для своего трека — чужой править нельзя, да и список
+// своих треков без сессии не приходит. Открытый редактор хранится снимком
+// { id, name }: окно полноэкранное, страница под ним недоступна, поэтому
+// подменять трек «на лету» не нужно, а точки редактор грузит сам
+const editorTrack = ref(null)
+
+const editorTrackId = computed(() =>
+  selectedTrack.value && !isOtherUserActive.value ? selectedTrack.value.id : null
+)
+
+function openTrackEditor() {
+  const track = selectedTrack.value
+
+  if (!track || isOtherUserActive.value) return
+
+  // Редактор полноэкранный, как и 3D-вид: одновременно они не нужны
+  is3dOpen.value = false
+  editorTrack.value = { id: track.id, name: track.name }
+}
+
+function closeTrackEditor() {
+  editorTrack.value = null
+}
+
+// Редактор сохранил трек: сервер пересчитал метрики и вернул новые точки.
+// Фото после правки геометрии могли перепривязаться — перечитываем их
+async function onTrackEdited({ meta, segments }) {
+  if (!meta?.id) return
+
+  applyTrackEdit(meta.id, meta, segments)
+  await loadPhotos({ force: true })
+}
 
 // Наведение на линию открытого трека подсвечивает ближайшую точку графика —
 // обратная связь к маркеру, который двигается по наведению на сам график
@@ -1639,7 +1673,9 @@ onBeforeUnmount(() => {
              профиль, статистика и фото в сумме выше неё — без прокрутки блок фото
              уходил за нижний край страницы -->
         <div class="track-map__details">
-          <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
+          <!-- 3D-вид и редактор открытого трека: 3D — MapLibre с рельефом в отдельном
+               окне, редактор — свои точки на Leaflet. Правка доступна только для своего
+               трека, поэтому кнопка показывается, лишь когда открыт свой -->
           <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
             <button
               type="button"
@@ -1647,6 +1683,14 @@ onBeforeUnmount(() => {
               @click="open3dView"
             >
               3D
+            </button>
+            <button
+              v-if="editorTrackId"
+              type="button"
+              class="track-map__button track-map__button--edit"
+              @click="openTrackEditor"
+            >
+              Редактировать трек
             </button>
           </div>
 
@@ -1809,6 +1853,18 @@ onBeforeUnmount(() => {
         @close="is3dOpen = false"
       />
     </ClientOnly>
+
+    <!-- Редактор трека: свои точки на Leaflet, полноэкранный слой поверх страницы.
+         leaflet грузится динамически уже внутри компонента — здесь тоже только клиент -->
+    <ClientOnly>
+      <TrackEditor
+        v-if="editorTrack"
+        :track-id="editorTrack.id"
+        :track-name="editorTrack.name"
+        @close="closeTrackEditor"
+        @saved="onTrackEdited"
+      />
+    </ClientOnly>
   </div>
 </template>
 
@@ -1899,6 +1955,19 @@ onBeforeUnmount(() => {
 
 .track-map__button--3d:hover:not(:disabled) {
   background: #0f172a;
+}
+
+/* Кнопка редактора трека: рядом с 3D, но светлая — правка это не «обзор» */
+.track-map__button--edit {
+  padding: 6px 14px;
+  font-size: 13px;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+}
+
+.track-map__button--edit:hover:not(:disabled) {
+  background: #f1f5f9;
 }
 
 .track-map__input {

@@ -552,6 +552,53 @@ export async function attachPhotosToTrack(userId: string, trackId: string): Prom
   return matched.length
 }
 
+// После правки геометрии трека: фото, которые теперь лежат дальше
+// PHOTO_TRACK_RADIUS_M от новой линии, отвязываем и прогоняем через обычную
+// привязку (ближайший трек, группа соседей или «ждёт трек»), а затем привязываем
+// к треку снимки, которые к нему приблизились. Так после удаления «битых» точек
+// фото не остаются висеть над прежней, уже не существующей линией
+export async function refreshPhotosForTrack(
+  userId: string,
+  trackId: string
+): Promise<{ detached: number; attached: number }> {
+  const settings = photoSettings()
+  const tracks = await loadTrackGeometries(userId)
+  const track = tracks.find((item) => item.id === trackId)
+
+  if (!track) return { detached: 0, attached: 0 }
+
+  const rows = db
+    .select()
+    .from(photos)
+    .where(and(eq(photos.userId, userId), eq(photos.trackId, trackId)))
+    .all()
+
+  const detachedIds: string[] = []
+
+  for (const row of rows) {
+    if (row.lat === null || row.lng === null) continue
+
+    const distance = await distanceToTrack(track, row.lat, row.lng, settings.trackRadiusM)
+
+    if (distance > settings.trackRadiusM) detachedIds.push(row.id)
+  }
+
+  if (detachedIds.length) {
+    // Сначала отвязываем все сразу, потом привязываем по одному: assignPhoto может
+    // собрать из них группу, а она не должна включать фото, привязанные к треку
+    db.update(photos)
+      .set({ trackId: null, groupId: null })
+      .where(and(inArray(photos.id, detachedIds), eq(photos.userId, userId)))
+      .run()
+
+    for (const photoId of detachedIds) await assignPhoto(userId, photoId)
+  }
+
+  const attached = await attachPhotosToTrack(userId, trackId)
+
+  return { detached: detachedIds.length, attached }
+}
+
 function escapeXml(value: string): string {
   return String(value ?? '').replace(
     /[<>&'"]/g,

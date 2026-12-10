@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { and, count, desc, eq, sql } from 'drizzle-orm'
 import { createError } from 'h3'
@@ -9,7 +9,10 @@ import {
   sortTracksByDate,
   trackDateIso
 } from '#shared/utils/trackDate'
-import { db, tracks as tracksTable, users as usersTable } from './db'
+import { profileWeightKg } from '#shared/utils/profile'
+import { db, findUserById, tracks as tracksTable, users as usersTable } from './db'
+import { formatGpxFromTrackSegments } from './gpxPoints'
+import { computeTrackMetrics } from './trackMetrics'
 import { buildTrackOverview, isValidBbox, isValidOverviewCoords } from './trackOverview'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
@@ -71,6 +74,9 @@ function rowToTrack(row) {
     // запросе обзора и запишем в базу
     coords: isValidOverviewCoords(coords) ? coords : null,
     bbox: isValidBbox(bbox) ? bbox : null,
+    // Трек правили в редакторе, и сохранён ли оригинал GPX для «вернуть исходный»
+    edited: Boolean(row.pointsEditedAt),
+    hasOriginal: Boolean(row.originalGpxPath),
     gpxPath: row.gpxPath
   }
 }
@@ -378,6 +384,182 @@ export async function updateName(userId, trackId, name) {
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
 
+// Метрики и геометрия обзора по новому GPX — те же поля, что считаются при загрузке.
+// Редактор меняет точки, поэтому карточка трека и линия на карте обзора должны
+// пересчитаться, а не остаться от прежней версии
+function metricsFields(gpx, weightKg) {
+  const metrics = computeTrackMetrics(gpx, weightKg)
+  const { coords, bbox } = buildTrackOverview(gpx)
+
+  return {
+    distanceKm: normalizeDistance(metrics.distanceKm),
+    ascentM: normalizeWhole(metrics.ascentM),
+    descentM: normalizeWhole(metrics.descentM),
+    movingTimeMin: normalizeWhole(metrics.movingTimeMin),
+    kcal: normalizeKcal(metrics.kcal),
+    kcalActive: normalizeKcal(metrics.kcalActive),
+    timeEstimated: metrics.timeEstimated === true,
+    bbox: bbox ? JSON.stringify(bbox) : null,
+    simplifiedCoords: coords.length ? JSON.stringify(coords) : null
+  }
+}
+
+// Пишем GPX через временный файл: оборванная запись не должна оставить трек
+// с половиной точек — переименование в пределах каталога атомарно
+async function writeGpxAtomic(file, gpx) {
+  const tempFile = `${file}.saving`
+  await writeFile(tempFile, gpx, { mode: 0o600 })
+
+  try {
+    await rename(tempFile, file)
+  } catch (error) {
+    await rm(tempFile, { force: true })
+    throw error
+  }
+}
+
+// Сохранение отредактированных точек своего трека: GPX пересобирается целиком,
+// метрики, bbox и упрощённая линия считаются заново. Оригинал GPX сохраняем рядом
+// при первой правке (<id>.original.gpx) — из него работает «вернуть исходный трек».
+// Возвращаем метаданные и новый GPX: клиенту нужны и то, и другое
+export async function updatePoints(userId, trackId, segments) {
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  const file = gpxFilePath(row.gpxPath)
+  if (!file) throw createError({ statusCode: 404, message: 'Файл трека не найден' })
+
+  let previousGpx
+
+  try {
+    previousGpx = await readFile(file, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw createError({ statusCode: 404, message: 'Файл трека не найден' })
+    }
+
+    throw error
+  }
+
+  const gpx = formatGpxFromTrackSegments(segments, row.name)
+
+  if (Buffer.byteLength(gpx, 'utf8') > MAX_GPX_BYTES) {
+    throw createError({
+      statusCode: 413,
+      message: `Файл трека больше ${MAX_GPX_BYTES / (1024 * 1024)} МБ`
+    })
+  }
+
+  const editedAt = new Date().toISOString()
+  const weightKg = profileWeightKg(findUserById(userId)?.weightKg ?? null)
+  // Оригинал сохраняем один раз: повторные правки не затирают самую первую версию
+  const originalFile = row.originalGpxPath
+    ? null
+    : join(dirname(file), `${row.id}.original.gpx`)
+  const originalPath = row.originalGpxPath
+    ?? (originalFile ? relative(process.cwd(), originalFile) : null)
+
+  if (originalFile) await writeFile(originalFile, previousGpx, { mode: 0o600 })
+
+  try {
+    await writeGpxAtomic(file, gpx)
+
+    const updated = db.transaction((tx) =>
+      tx
+        .update(tracksTable)
+        .set({
+          ...metricsFields(gpx, weightKg),
+          originalGpxPath: originalPath,
+          pointsEditedAt: editedAt,
+          updatedAt: editedAt
+        })
+        .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
+        .returning()
+        .get()
+    )
+
+    if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+    return { meta: toPublicMeta(rowToTrack(updated)), gpx }
+  } catch (error) {
+    // Файл вернулся к прежнему виду: в базе остался старый трек, и он должен
+    // открываться как раньше. Оригинал, записанный в этой попытке, не нужен
+    await writeFile(file, previousGpx, { mode: 0o600 }).catch(() => {})
+    if (originalFile) await rm(originalFile, { force: true }).catch(() => {})
+
+    throw error
+  }
+}
+
+// «Вернуть исходный трек»: заменяем точки сохранённым оригиналом и пересчитываем
+// метрики. Сам оригинал оставляем — вернуться к нему можно ещё раз
+export async function restoreOriginalPoints(userId, trackId) {
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  if (!row.originalGpxPath) {
+    throw createError({ statusCode: 400, message: 'Исходная версия трека не сохранена' })
+  }
+
+  const file = gpxFilePath(row.gpxPath)
+  const originalFile = gpxFilePath(row.originalGpxPath)
+
+  if (!file || !originalFile) {
+    throw createError({ statusCode: 404, message: 'Файл исходной версии трека не найден' })
+  }
+
+  let gpx
+
+  try {
+    gpx = await readFile(originalFile, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw createError({ statusCode: 404, message: 'Файл исходной версии трека не найден' })
+    }
+
+    throw error
+  }
+
+  const previousGpx = await readFile(file, 'utf8').catch(() => null)
+  const restoredAt = new Date().toISOString()
+  const weightKg = profileWeightKg(findUserById(userId)?.weightKg ?? null)
+
+  try {
+    await writeGpxAtomic(file, gpx)
+
+    const updated = db.transaction((tx) =>
+      tx
+        .update(tracksTable)
+        .set({
+          ...metricsFields(gpx, weightKg),
+          pointsEditedAt: null,
+          updatedAt: restoredAt
+        })
+        .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
+        .returning()
+        .get()
+    )
+
+    if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+    return { meta: toPublicMeta(rowToTrack(updated)), gpx }
+  } catch (error) {
+    if (previousGpx !== null) await writeFile(file, previousGpx, { mode: 0o600 }).catch(() => {})
+
+    throw error
+  }
+}
+
 // Удаляем трек: false, если такого трека у пользователя нет.
 // Сначала строка в базе, потом файл: осиротевший .gpx безвреден, «фантом» в списке — нет
 export async function remove(userId, trackId) {
@@ -395,6 +577,11 @@ export async function remove(userId, trackId) {
 
   const file = gpxFilePath(row.gpxPath)
   if (file) await rm(file, { force: true })
+
+  // Сохранённый оригинал удалённого трека не нужен — файл без строки в базе
+  // иначе остался бы навсегда
+  const originalFile = gpxFilePath(row.originalGpxPath)
+  if (originalFile) await rm(originalFile, { force: true })
 
   return true
 }

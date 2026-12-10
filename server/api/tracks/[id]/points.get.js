@@ -1,18 +1,45 @@
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getQuery, getRouterParam } from 'h3'
 import { fail } from '../../../utils/apiResponse'
 import { getSessionUser } from '../../../utils/session'
 import { get as getTrack } from '../../../utils/trackStorage'
-import { formatPointsPayload, parseGpxPoints, resolvePointStep } from '../../../utils/gpxPoints'
+import {
+  formatEditorSegments,
+  formatPointsPayload,
+  parseGpxPoints,
+  parseGpxTrack,
+  resolvePointStep
+} from '../../../utils/gpxPoints'
 import { sendPayload } from '../../../utils/payloadResponse'
 
 // Точки трека для карты: только координаты и только каждая N-я точка.
-// GPX целиком отдаёт /api/tracks/:id — он же служит для скачивания
+// GPX целиком отдаёт /api/tracks/:id — он же служит для скачивания.
+// ?full=1 — все точки с высотой и временем для редактора: по ним считаются
+// скачки, рисуются маркеры и собирается новый GPX
 export default defineEventHandler(async (event) => {
   const user = await getSessionUser(event)
   if (!user) return fail(event, 401, 'Требуется вход')
 
   const found = await getTrack(user.id, getRouterParam(event, 'id'))
   if (!found) return fail(event, 404, 'Трек не найден')
+
+  const query = getQuery(event)
+
+  if (query.full === '1' || query.full === 'true') {
+    const segments = formatEditorSegments(parseGpxTrack(found.gpx))
+
+    return sendPayload(event, {
+      key: `points-full:${found.meta.id}`,
+      text: JSON.stringify({
+        segments,
+        track: {
+          id: found.meta.id,
+          edited: found.meta.edited === true,
+          hasOriginal: found.meta.hasOriginal === true
+        }
+      }),
+      contentType: 'application/json; charset=utf-8'
+    })
+  }
 
   const step = resolvePointStep(useRuntimeConfig(event).public.trackPointStep)
 
@@ -22,3 +49,4 @@ export default defineEventHandler(async (event) => {
     contentType: 'application/json; charset=utf-8'
   })
 })
+

@@ -86,6 +86,12 @@ export const tracks = sqliteTable(
     simplifiedCoords: text('simplified_coords'),
     // Сам GPX лежит на диске (data/gpx/...), в базе — только путь к нему
     gpxPath: text('gpx_path').notNull(),
+    // Оригинал GPX до первой правки точек: редактор трека сохраняет его рядом
+    // (data/gpx/.../<id>.original.gpx), чтобы можно было «вернуть исходный трек».
+    // Пусто — трек ещё ни разу не редактировали
+    originalGpxPath: text('original_gpx_path'),
+    // Когда точки трека последний раз сохраняли из редактора (ISO, UTC)
+    pointsEditedAt: text('points_edited_at'),
     uploadedAt: text('uploaded_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()

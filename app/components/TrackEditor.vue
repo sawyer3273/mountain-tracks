@@ -1,0 +1,1497 @@
+<script setup>
+// Редактор трека: полные точки на карте Leaflet, удаление и перетаскивание точек,
+// поиск и удаление «битых» точек GPS, отмена правок и возврат к исходной версии.
+// Работает только со своим треком: список своих треков и так требует сессии,
+// чужие треки на карте редактор не открывает.
+//
+// Точки приходят с сервера целиком (GET /points?full=1) в компактном виде
+// [lon, lat, ele, time] и в том же виде уходят обратно при сохранении.
+import { useTrackEditor } from '~/composables/useTrackEditor'
+import {
+  fetchTrackFullPoints,
+  restoreTrackPoints,
+  saveTrackPoints,
+  toMessage
+} from '~/utils/trackApi'
+import 'leaflet/dist/leaflet.css'
+
+const props = defineProps({
+  // Трек, который правим: точки запрашиваются заново при открытии
+  trackId: { type: String, required: true },
+  // Название для заголовка; после сохранения берётся из ответа сервера
+  trackName: { type: String, default: '' }
+})
+
+const emit = defineEmits(['close', 'saved'])
+
+const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+const OSM_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+
+// Центр карты до загрузки трека (Эльбрус) — как у основной карты
+const DEFAULT_CENTER = [43.3499, 42.4453]
+const DEFAULT_ZOOM = 8
+const FIT_PADDING = [24, 24]
+
+// Точек в треке бывает очень много: на экране рисуем не больше этого числа,
+// а на мелком масштабе — только линию. Редактировать точки удобнее вблизи,
+// поэтому маркеры появляются с POINTS_MIN_ZOOM
+const MAX_VISIBLE_POINTS = 3000
+const POINTS_MIN_ZOOM = 13
+
+const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
+const POINT_STYLE = {
+  radius: 3,
+  color: '#7c2d12',
+  weight: 1,
+  fillColor: '#ffffff',
+  fillOpacity: 0.9
+}
+// Найденные «битые» точки — красным, выбранная — крупным синим кружком
+const BROKEN_STYLE = { radius: 5, color: '#c92a2a', weight: 2, fillColor: '#ffe3e3', fillOpacity: 1 }
+const SELECTED_STYLE = { radius: 8, color: '#1d4ed8', weight: 3, fillColor: '#ffffff', fillOpacity: 1 }
+// Точки, выделенные рамкой: заметно крупнее обычных, но мельче одиночного выбора
+const BOX_STYLE = { radius: 6, color: '#1d4ed8', weight: 2, fillColor: '#bfdbfe', fillOpacity: 1 }
+
+const MODES = [
+  { value: 'select', label: 'Выбрать' },
+  { value: 'delete', label: 'Удалить' },
+  { value: 'move', label: 'Переместить' }
+]
+
+const MODE_HINTS = {
+  select: 'Клик по точке выбирает её. Shift + рамка выделяет все точки в области — их убирает кнопка «Удалить выделенное»',
+  delete: 'Клик по точке удаляет её. Shift + рамка выделяет группу точек, «Удалить выделенное» убирает их разом',
+  move: 'Клик по точке, затем перетащите появившийся маркер'
+}
+
+const {
+  segments,
+  mode,
+  selected,
+  broken,
+  boxSelection,
+  options,
+  isFindingBroken,
+  pointCount,
+  lineSegmentCount,
+  brokenCount,
+  boxCount,
+  canUndo,
+  canRedo,
+  isDirty,
+  resetState,
+  clearBoxSelection,
+  selectPoint,
+  selectPointsInBox,
+  setMode,
+  removePoints,
+  removeBoxSelection,
+  removeBrokenPoints,
+  movePoint,
+  findBrokenPoints,
+  undo,
+  redo,
+  markSaved,
+  segmentsForSave
+} = useTrackEditor()
+
+const mapEl = ref(null)
+const closeButtonEl = ref(null)
+const isLoading = ref(true)
+const isSaving = ref(false)
+const isRestoring = ref(false)
+const loadError = ref('')
+const actionError = ref('')
+const statusMessage = ref('')
+// Что подтверждаем: '' — ничего, 'close' — выйти с несохранёнными правками,
+// 'restore' — вернуть исходный трек
+const confirmState = ref('')
+const hasOriginal = ref(false)
+const name = ref(props.trackName)
+// Текущий масштаб карты: от него зависит, показывать ли маркеры точек
+const zoom = ref(0)
+
+const isBusy = computed(() => isLoading.value || isSaving.value || isRestoring.value)
+const dialogLabel = computed(() => (name.value ? `Редактор трека ${name.value}` : 'Редактор трека'))
+const modeHint = computed(() => MODE_HINTS[mode.value] ?? '')
+const isZoomLow = computed(() => zoom.value > 0 && zoom.value < POINTS_MIN_ZOOM)
+
+const selectedPoint = computed(() => {
+  const item = selected.value
+
+  return item ? segments.value[item.seg]?.[item.index] ?? null : null
+})
+
+const selectedLabel = computed(() =>
+  selected.value
+    ? `Точка ${selected.value.index + 1} · отрезок ${selected.value.seg + 1}`
+    : ''
+)
+
+const confirmText = computed(() => {
+  if (confirmState.value === 'close') return 'В треке есть несохранённые изменения.'
+  if (confirmState.value === 'restore') return 'Вернуть исходный трек? Все правки будут потеряны.'
+
+  return ''
+})
+
+const numberFormat = new Intl.NumberFormat('ru-RU')
+const coordinateFormat = new Intl.NumberFormat('ru-RU', {
+  minimumFractionDigits: 6,
+  maximumFractionDigits: 6
+})
+
+function formatCount(value) {
+  return numberFormat.format(value)
+}
+
+function formatCoordinate(value) {
+  return Number.isFinite(value) ? coordinateFormat.format(value) : '—'
+}
+
+function formatElevation(value) {
+  return Number.isFinite(value) ? `${Math.round(value)} м` : ''
+}
+
+function formatPointTime(value) {
+  return Number.isFinite(value) ? new Date(value).toLocaleString('ru-RU') : ''
+}
+
+// --- Карта Leaflet ---------------------------------------------------------
+// Leaflet импортируется динамически: до onMounted модуль на сервере не нужен,
+// а сам редактор открывается только по действию пользователя
+let map = null
+let leaflet = null
+// Один canvas на все линии и точки: на больших треках SVG-слой тормозит
+let canvasRenderer = null
+let lineLayer = null
+let pointsLayer = null
+let brokenLayer = null
+let boxLayer = null
+let selectedMarker = null
+let dragMarker = null
+let boxRectangle = null
+let boxStart = null
+let renderFrame = 0
+let bodyOverflow = ''
+
+function removeLayer(layer) {
+  if (layer) layer.remove()
+
+  return null
+}
+
+function allLatLngs() {
+  const result = []
+
+  for (const segment of segments.value) {
+    for (const point of segment) result.push([point[1], point[0]])
+  }
+
+  return result
+}
+
+function fitMap() {
+  if (!map || !leaflet) return
+
+  const points = allLatLngs()
+
+  if (!points.length) return
+
+  map.fitBounds(leaflet.latLngBounds(points), { padding: FIT_PADDING, animate: false })
+}
+
+// Линия рисуется всегда: на мелком масштабе она остаётся ориентиром, даже когда
+// маркеры точек скрыты
+function renderLines() {
+  if (!map || !leaflet) return
+
+  lineLayer = removeLayer(lineLayer)
+
+  const lines = segments.value
+    .filter((segment) => segment.length > 1)
+    .map((segment) => segment.map((point) => [point[1], point[0]]))
+
+  if (!lines.length) return
+
+  lineLayer = leaflet
+    .layerGroup(
+      lines.map((latLngs) =>
+        leaflet.polyline(latLngs, {
+          ...TRACK_STYLE,
+          renderer: canvasRenderer,
+          interactive: false
+        })
+      )
+    )
+    .addTo(map)
+}
+
+// Точки, попадающие в текущий вид. При сильном приближении их всё равно может
+// быть слишком много — тогда берём каждую N-ю, чтобы карта не подвисала.
+// Выбранная и найденные точки рисуются отдельными слоями и не теряются
+function visiblePointEntries() {
+  if (!map || map.getZoom() < POINTS_MIN_ZOOM) return []
+
+  const bounds = map.getBounds().pad(0.05)
+  const entries = []
+
+  segments.value.forEach((points, seg) => {
+    points.forEach((point, index) => {
+      if (bounds.contains([point[1], point[0]])) entries.push({ seg, index })
+    })
+  })
+
+  if (entries.length <= MAX_VISIBLE_POINTS) return entries
+
+  const step = Math.ceil(entries.length / MAX_VISIBLE_POINTS)
+  const sampled = []
+
+  for (let index = 0; index < entries.length; index += step) sampled.push(entries[index])
+
+  return sampled
+}
+
+function renderPoints() {
+  if (!map || !leaflet) return
+
+  pointsLayer = removeLayer(pointsLayer)
+  pointsLayer = leaflet.layerGroup().addTo(map)
+
+  for (const { seg, index } of visiblePointEntries()) {
+    const point = segments.value[seg][index]
+    const marker = leaflet.circleMarker([point[1], point[0]], {
+      ...POINT_STYLE,
+      renderer: canvasRenderer
+    })
+
+    marker.on('click', () => onPointClick(seg, index))
+    marker.addTo(pointsLayer)
+  }
+}
+
+// Найденные точки показываем на любом масштабе: их немного, и по ним удобно
+// оценить, где именно трек «сорвался»
+function renderBroken() {
+  if (!map || !leaflet) return
+
+  brokenLayer = removeLayer(brokenLayer)
+  brokenLayer = leaflet.layerGroup().addTo(map)
+
+  const entries = broken.value
+  const step = Math.max(1, Math.ceil(entries.length / MAX_VISIBLE_POINTS))
+
+  for (let index = 0; index < entries.length; index += step) {
+    const { seg, index: pointIndex } = entries[index]
+    const point = segments.value[seg]?.[pointIndex]
+
+    if (!point) continue
+
+    leaflet
+      .circleMarker([point[1], point[0]], {
+        ...BROKEN_STYLE,
+        renderer: canvasRenderer,
+        interactive: false
+      })
+      .addTo(brokenLayer)
+  }
+}
+
+// Точки, выделенные рамкой, подсвечиваем синим на любом масштабе: пользователь
+// должен видеть, что именно попадёт под «Удалить выделенное». Подсветку, как и
+// найденные точки, прореживаем — выделить можно и десятки тысяч точек
+function renderBoxSelection() {
+  if (!map || !leaflet) return
+
+  boxLayer = removeLayer(boxLayer)
+  boxLayer = leaflet.layerGroup().addTo(map)
+
+  const entries = boxSelection.value
+  const step = Math.max(1, Math.ceil(entries.length / MAX_VISIBLE_POINTS))
+
+  for (let position = 0; position < entries.length; position += step) {
+    const { seg, index } = entries[position]
+    const point = segments.value[seg]?.[index]
+
+    if (!point) continue
+
+    leaflet
+      .circleMarker([point[1], point[0]], {
+        ...BOX_STYLE,
+        renderer: canvasRenderer,
+        interactive: false
+      })
+      .addTo(boxLayer)
+  }
+}
+
+function renderSelection() {
+  if (!map || !leaflet) return
+
+  selectedMarker = removeLayer(selectedMarker)
+  dragMarker = removeLayer(dragMarker)
+
+  const point = selectedPoint.value
+
+  if (!point) return
+
+  const latLng = [point[1], point[0]]
+
+  selectedMarker = leaflet
+    .circleMarker(latLng, { ...SELECTED_STYLE, renderer: canvasRenderer, interactive: false })
+    .addTo(map)
+
+  // Canvas-кружок перетащить нельзя, поэтому в режиме «Переместить» поверх
+  // выбранной точки кладём маркер с divIcon — он и таскается мышью и пальцем
+  if (mode.value !== 'move') return
+
+  dragMarker = leaflet
+    .marker(latLng, {
+      draggable: true,
+      autoPan: true,
+      keyboard: false,
+      icon: leaflet.divIcon({
+        className: 'track-editor__handle-wrap',
+        html: '<span class="track-editor__handle"></span>',
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      })
+    })
+    .addTo(map)
+
+  dragMarker.on('dragend', onDragEnd)
+}
+
+function renderAll() {
+  renderLines()
+  renderPoints()
+  renderBroken()
+  renderBoxSelection()
+  renderSelection()
+}
+
+// Перерисовка точек на перемещение и зум — через requestAnimationFrame: события
+// moveend/zoomend идут пачками, и без этого карта дёргалась бы на каждом
+function schedulePointsRender() {
+  if (renderFrame) cancelAnimationFrame(renderFrame)
+
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = 0
+    zoom.value = map ? map.getZoom() : zoom.value
+    renderPoints()
+    // Маркеры точек пересоздаются последними в списке слоёв, поэтому найденные
+    // и выделенные точки перерисовываем заново — иначе они окажутся под ними
+    if (broken.value.length) renderBroken()
+    if (boxSelection.value.length) renderBoxSelection()
+    renderSelection()
+  })
+}
+
+function onViewChange() {
+  if (map) zoom.value = map.getZoom()
+
+  schedulePointsRender()
+}
+
+function onDragEnd() {
+  if (!dragMarker || !selected.value) return
+
+  const { lat, lng } = dragMarker.getLatLng()
+  const moved = movePoint(selected.value.seg, selected.value.index, lng, lat)
+
+  statusMessage.value = moved ? 'Точка перемещена' : ''
+  actionError.value = ''
+
+  // Правка не прошла (точку отпустили на месте) — возвращаем маркер к точке
+  if (!moved) renderSelection()
+}
+
+function onPointClick(seg, index) {
+  if (isBusy.value) return
+
+  if (mode.value === 'delete') {
+    const removed = removePoints([{ seg, index }])
+
+    actionError.value = ''
+    statusMessage.value = removed ? 'Точка удалена' : ''
+
+    if (removed) return
+  }
+
+  selectPoint(seg, index)
+  statusMessage.value = ''
+}
+
+
+// --- Выделение рамкой ------------------------------------------------------
+// Штатный Shift + драг в Leaflet включает boxZoom; в редакторе он выключен,
+// и тот же жест выделяет все точки в области. Дальше их судьбу решает кнопка
+// «Удалить выделенное» — случайное движение мышью больше ничего не удаляет
+function stopBox() {
+  if (map) {
+    map.off('mousemove', onBoxMove)
+    map.dragging.enable()
+  }
+
+  window.removeEventListener('mouseup', onBoxEnd)
+
+  boxRectangle = removeLayer(boxRectangle)
+  boxStart = null
+}
+
+function onBoxMove(event) {
+  if (!boxRectangle || !boxStart) return
+
+  boxRectangle.setBounds(leaflet.latLngBounds(boxStart, event.latlng))
+}
+
+function onBoxStart(event) {
+  // В режиме «Переместить» Shift + драг не перехватываем: там таскают маркер
+  if (mode.value === 'move' || isBusy.value) return
+  if (!event.originalEvent?.shiftKey) return
+
+  event.originalEvent.preventDefault()
+  // Новая рамка начинает новое выделение; старое снимаем сразу, чтобы на карте
+  // не висела подсветка от прошлого раза, пока тянется область
+  clearBoxSelection()
+  boxStart = event.latlng
+
+  map.dragging.disable()
+  boxRectangle = leaflet
+    .rectangle(leaflet.latLngBounds(boxStart, boxStart), {
+      color: '#1d4ed8',
+      weight: 1,
+      dashArray: '4 4',
+      fillColor: '#3b82f6',
+      fillOpacity: 0.12,
+      interactive: false
+    })
+    .addTo(map)
+
+  map.on('mousemove', onBoxMove)
+  // mouseup ловим на window: курсор может уйти за край карты и даже окна
+  window.addEventListener('mouseup', onBoxEnd)
+}
+
+function onBoxEnd() {
+  const rectangle = boxRectangle
+
+  if (!rectangle) {
+    stopBox()
+
+    return
+  }
+
+  const bounds = rectangle.getBounds()
+
+  stopBox()
+
+  const points = []
+
+  segments.value.forEach((segment, seg) => {
+    segment.forEach((point, index) => {
+      if (bounds.contains([point[1], point[0]])) points.push({ seg, index })
+    })
+  })
+
+  const count = selectPointsInBox(points)
+
+  if (!count) {
+    statusMessage.value = 'В рамку не попала ни одна точка'
+
+    return
+  }
+
+  actionError.value = ''
+  statusMessage.value = `Выделено точек: ${formatCount(count)}`
+}
+
+function onRemoveBoxSelection() {
+  const count = removeBoxSelection()
+
+  statusMessage.value = count ? `Удалено точек: ${formatCount(count)}` : ''
+}
+
+// --- Действия --------------------------------------------------------------
+function onModeChange(next) {
+  if (mode.value === next) return
+
+  setMode(next)
+  actionError.value = ''
+  statusMessage.value = ''
+}
+
+function onUndo() {
+  if (undo()) statusMessage.value = 'Правка отменена'
+}
+
+function onRedo() {
+  if (redo()) statusMessage.value = 'Правка возвращена'
+}
+
+async function onFindBroken() {
+  if (isBusy.value || isFindingBroken.value) return
+
+  actionError.value = ''
+  statusMessage.value = 'Ищем битые точки…'
+
+  const count = await findBrokenPoints()
+
+  statusMessage.value = count
+    ? `Найдено битых точек: ${count}. Удалите их кнопкой или увеличьте пороги`
+    : 'Битых точек не найдено'
+}
+
+function onRemoveBroken() {
+  const count = removeBrokenPoints()
+
+  statusMessage.value = count ? `Удалено битых точек: ${count}` : ''
+}
+
+function onDiscard() {
+  emit('close')
+}
+
+function onCloseRequest() {
+  if (isSaving.value || isRestoring.value) return
+
+  actionError.value = ''
+
+  if (isDirty.value) {
+    confirmState.value = 'close'
+
+    return
+  }
+
+  emit('close')
+}
+
+function onRestoreRequest() {
+  if (!hasOriginal.value || isBusy.value) return
+
+  actionError.value = ''
+  confirmState.value = 'restore'
+}
+
+function emitSaved(result) {
+  emit('saved', {
+    meta: result.meta,
+    segments: result.segments,
+    photos: result.photos
+  })
+}
+
+
+// Полная перезагрузка точек нужна после сохранения и возврата оригинала:
+// сервер пересобирает GPX и заново прореживает точки для карты
+async function reload({ fit = false } = {}) {
+  isLoading.value = true
+  loadError.value = ''
+
+  try {
+    const data = await fetchTrackFullPoints(props.trackId)
+
+    resetState(data.segments)
+    hasOriginal.value = data.track.hasOriginal
+
+    await nextTick()
+
+    if (fit) fitMap()
+
+    renderAll()
+  } catch (error) {
+    loadError.value = toMessage(error, 'Не удалось загрузить точки трека')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function onSaveRequest({ closeAfter = false } = {}) {
+  if (isBusy.value) return false
+
+  actionError.value = ''
+
+  const payload = segmentsForSave()
+
+  // Сервер отклонит трек из одной точки, поэтому проверяем до запроса
+  if (!payload.length) {
+    actionError.value = 'В треке должно остаться не меньше двух точек'
+
+    return false
+  }
+
+  isSaving.value = true
+  statusMessage.value = 'Сохраняем трек…'
+
+  try {
+    const result = await saveTrackPoints(props.trackId, payload)
+
+    // Сохранённое состояние фиксируем сразу: даже если перезагрузка точек
+    // не удастся, правки уже на сервере
+    markSaved()
+
+    if (result.track) hasOriginal.value = result.track.hasOriginal
+    if (result.meta?.name) name.value = result.meta.name
+
+    emitSaved(result)
+    confirmState.value = ''
+    await reload({ fit: false })
+    statusMessage.value = 'Трек сохранён'
+
+    if (closeAfter) emit('close')
+
+    return true
+  } catch (error) {
+    actionError.value = toMessage(error, 'Не удалось сохранить трек')
+    statusMessage.value = ''
+
+    return false
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function onRestoreConfirm() {
+  if (isBusy.value || !hasOriginal.value) return
+
+  confirmState.value = ''
+  actionError.value = ''
+  isRestoring.value = true
+  statusMessage.value = 'Возвращаем исходный трек…'
+
+  try {
+    const result = await restoreTrackPoints(props.trackId)
+
+    if (result.track) hasOriginal.value = result.track.hasOriginal
+
+    emitSaved(result)
+    await reload({ fit: false })
+    statusMessage.value = 'Исходный трек восстановлен'
+  } catch (error) {
+    actionError.value = toMessage(error, 'Не удалось вернуть исходный трек')
+    statusMessage.value = ''
+  } finally {
+    isRestoring.value = false
+  }
+}
+
+
+// --- Клавиатура и жизненный цикл ------------------------------------------
+function isFormTarget(target) {
+  const tag = target?.tagName
+
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function onKeydown(event) {
+  if (event.isComposing || isFormTarget(event.target)) return
+
+  const key = event.key.toLowerCase()
+
+  if ((event.ctrlKey || event.metaKey) && key === 'z') {
+    event.preventDefault()
+
+    if (event.shiftKey) onRedo()
+    else onUndo()
+
+    return
+  }
+
+  if ((event.ctrlKey || event.metaKey) && key === 'y') {
+    event.preventDefault()
+    onRedo()
+
+    return
+  }
+
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (boxCount.value) {
+      event.preventDefault()
+      onRemoveBoxSelection()
+
+      return
+    }
+
+    if (selected.value) {
+      event.preventDefault()
+
+      const removed = removePoints([selected.value])
+
+      if (removed) statusMessage.value = 'Точка удалена'
+    }
+
+    return
+  }
+
+  if (event.key === 'Escape') {
+    if (confirmState.value) confirmState.value = ''
+    else if (boxCount.value) clearBoxSelection()
+    else onCloseRequest()
+  }
+}
+
+// Предупреждаем о несохранённых правках и при закрытии вкладки
+function onBeforeUnload(event) {
+  if (!isDirty.value) return
+
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(async () => {
+  bodyOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('beforeunload', onBeforeUnload)
+
+  const L = (await import('leaflet')).default
+
+  if (!mapEl.value) return
+
+  leaflet = L
+  map = L.map(mapEl.value, {
+    center: DEFAULT_CENTER,
+    zoom: DEFAULT_ZOOM,
+    // boxZoom занят под удаление рамкой
+    boxZoom: false
+  })
+
+  map.attributionControl.setPrefix(false)
+  L.tileLayer(OSM_URL, { maxZoom: 19, attribution: OSM_ATTRIBUTION }).addTo(map)
+  canvasRenderer = L.canvas({ padding: 0.5 })
+
+  map.on('moveend zoomend', onViewChange)
+  map.on('mousedown', onBoxStart)
+
+  zoom.value = map.getZoom()
+
+  await reload({ fit: true })
+  closeButtonEl.value?.focus()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+
+  document.body.style.overflow = bodyOverflow
+
+  if (renderFrame) cancelAnimationFrame(renderFrame)
+
+  stopBox()
+
+  if (map) {
+    map.remove()
+    map = null
+  }
+
+  leaflet = null
+  canvasRenderer = null
+})
+
+// Правка меняет верхний массив сегментов — перерисовываем всё; смена выбранной
+// точки перерисовывает только выделение и маркер перетаскивания
+watch(segments, renderAll)
+watch([selected, mode], renderSelection)
+watch(broken, renderBroken)
+watch(boxSelection, renderBoxSelection)
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="track-editor" role="dialog" aria-modal="true" :aria-label="dialogLabel">
+      <header class="track-editor__bar">
+        <div class="track-editor__heading">
+          <p class="track-editor__title">
+            {{ name || 'Трек' }}
+            <span class="track-editor__subtitle">· редактор</span>
+          </p>
+          <p class="track-editor__counters">
+            <span>Точек: {{ formatCount(pointCount) }}</span>
+            <span>Отрезков: {{ lineSegmentCount }}</span>
+            <span v-if="brokenCount" class="track-editor__badge">
+              Битых: {{ formatCount(brokenCount) }}
+            </span>
+            <span v-if="isDirty" class="track-editor__badge track-editor__badge--dirty">
+              Не сохранено
+            </span>
+          </p>
+        </div>
+
+        <div class="track-editor__bar-actions">
+          <button
+            type="button"
+            class="track-editor__button track-editor__button--primary"
+            :disabled="isBusy || !isDirty"
+            @click="onSaveRequest()"
+          >
+            {{ isSaving ? 'Сохраняем…' : 'Сохранить' }}
+          </button>
+          <button type="button" class="track-editor__button" @click="onCloseRequest">
+            Отмена
+          </button>
+          <button
+            ref="closeButtonEl"
+            type="button"
+            class="track-editor__button track-editor__button--close"
+            aria-label="Закрыть редактор"
+            @click="onCloseRequest"
+          >
+            ×
+          </button>
+        </div>
+      </header>
+
+      <div class="track-editor__toolbar">
+        <div class="track-editor__group" role="group" aria-label="Режим редактирования">
+          <button
+            v-for="item in MODES"
+            :key="item.value"
+            type="button"
+            class="track-editor__button track-editor__button--mode"
+            :class="{ 'is-active': mode === item.value }"
+            :aria-pressed="mode === item.value"
+            @click="onModeChange(item.value)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+
+        <div class="track-editor__group">
+          <button type="button" class="track-editor__button" :disabled="!canUndo" @click="onUndo">
+            Отменить
+          </button>
+          <button type="button" class="track-editor__button" :disabled="!canRedo" @click="onRedo">
+            Вернуть
+          </button>
+        </div>
+
+        <div class="track-editor__group track-editor__group--find">
+          <label class="track-editor__field">
+            <span>Скорость, м/с</span>
+            <input
+              v-model.number="options.maxSpeedMps"
+              type="range"
+              min="1"
+              max="40"
+              step="1"
+              :disabled="isBusy"
+            >
+            <output>{{ options.maxSpeedMps }}</output>
+          </label>
+
+          <label class="track-editor__field">
+            <span>Скачок, м</span>
+            <input
+              v-model.number="options.maxJumpM"
+              type="range"
+              min="50"
+              max="2000"
+              step="50"
+              :disabled="isBusy"
+            >
+            <output>{{ options.maxJumpM }}</output>
+          </label>
+
+          <button
+            type="button"
+            class="track-editor__button"
+            :disabled="isBusy || isFindingBroken"
+            @click="onFindBroken"
+          >
+            {{ isFindingBroken ? 'Ищем…' : 'Найти битые точки' }}
+          </button>
+
+          <button
+            v-if="brokenCount"
+            type="button"
+            class="track-editor__button track-editor__button--danger"
+            :disabled="isBusy"
+            @click="onRemoveBroken"
+          >
+            Удалить найденные ({{ formatCount(brokenCount) }})
+          </button>
+        </div>
+
+        <button
+          v-if="hasOriginal"
+          type="button"
+          class="track-editor__button track-editor__button--ghost"
+          :disabled="isBusy"
+          @click="onRestoreRequest"
+        >
+          Вернуть исходный трек
+        </button>
+      </div>
+
+      <div class="track-editor__body">
+        <div ref="mapEl" class="track-editor__map" />
+
+        <div v-if="isLoading" class="track-editor__overlay">
+          <p>Загружаем точки трека…</p>
+        </div>
+
+        <div v-else-if="loadError" class="track-editor__overlay">
+          <p class="track-editor__error" role="alert">{{ loadError }}</p>
+          <button type="button" class="track-editor__button" @click="reload()">
+            Повторить
+          </button>
+        </div>
+
+        <p v-else-if="isZoomLow" class="track-editor__note track-editor__note--top">
+          Приблизьте карту до масштаба {{ POINTS_MIN_ZOOM }}, чтобы точки стали доступны
+        </p>
+
+        <p
+          v-if="selectedPoint && !isLoading && !loadError"
+          class="track-editor__note track-editor__note--bottom"
+        >
+          {{ selectedLabel }}: {{ formatCoordinate(selectedPoint[1]) }},
+          {{ formatCoordinate(selectedPoint[0]) }}
+          <template v-if="formatElevation(selectedPoint[2])">
+            · {{ formatElevation(selectedPoint[2]) }}
+          </template>
+          <template v-if="formatPointTime(selectedPoint[3])">
+            · {{ formatPointTime(selectedPoint[3]) }}
+          </template>
+        </p>
+
+        <div
+          v-if="confirmState"
+          class="track-editor__confirm"
+          role="alertdialog"
+          :aria-label="confirmText"
+        >
+          <p>{{ confirmText }}</p>
+          <div class="track-editor__confirm-actions">
+            <template v-if="confirmState === 'close'">
+              <button
+                type="button"
+                class="track-editor__button track-editor__button--primary"
+                :disabled="isBusy"
+                @click="onSaveRequest({ closeAfter: true })"
+              >
+                Сохранить и выйти
+              </button>
+              <button
+                type="button"
+                class="track-editor__button track-editor__button--danger"
+                :disabled="isBusy"
+                @click="onDiscard"
+              >
+                Выйти без сохранения
+              </button>
+            </template>
+
+            <button
+              v-else
+              type="button"
+              class="track-editor__button track-editor__button--danger"
+              :disabled="isBusy"
+              @click="onRestoreConfirm"
+            >
+              Вернуть исходный трек
+            </button>
+
+            <button
+              type="button"
+              class="track-editor__button"
+              :disabled="isBusy"
+              @click="confirmState = ''"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="boxCount && !confirmState"
+          class="track-editor__selection"
+          role="group"
+          aria-label="Выделенные точки"
+        >
+          <span class="track-editor__selection-count">
+            Выделено: {{ formatCount(boxCount) }}
+          </span>
+          <button
+            type="button"
+            class="track-editor__button track-editor__button--danger"
+            :disabled="isBusy"
+            @click="onRemoveBoxSelection"
+          >
+            Удалить выделенное
+          </button>
+          <button
+            type="button"
+            class="track-editor__button"
+            :disabled="isBusy"
+            @click="clearBoxSelection"
+          >
+            Снять выделение
+          </button>
+        </div>
+      </div>
+
+      <footer class="track-editor__footer">
+        <p class="track-editor__hint">{{ modeHint }}</p>
+        <p v-if="actionError" class="track-editor__error" role="alert">{{ actionError }}</p>
+        <p v-else-if="statusMessage" class="track-editor__status" role="status">
+          {{ statusMessage }}
+        </p>
+      </footer>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+/* Редактор — полноэкранный слой поверх приложения: карте нужно много места,
+   а тёмная подложка не даёт спутать её с основной картой страницы */
+.track-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #f1f5f9;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.track-editor__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.track-editor__heading {
+  min-width: 0;
+}
+
+.track-editor__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-editor__subtitle {
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+.track-editor__counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+}
+
+.track-editor__badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(192, 42, 42, 0.25);
+  color: #fecaca;
+}
+
+.track-editor__badge--dirty {
+  background: rgba(217, 119, 6, 0.25);
+  color: #fde68a;
+}
+
+.track-editor__bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.track-editor__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.track-editor__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-right: 8px;
+  border-right: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.track-editor__group:last-of-type {
+  border-right: 0;
+}
+
+.track-editor__group--find {
+  gap: 10px;
+}
+
+.track-editor__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.track-editor__field input[type='range'] {
+  width: 96px;
+  accent-color: #38bdf8;
+}
+
+.track-editor__field output {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  color: #f1f5f9;
+}
+
+.track-editor__button {
+  padding: 6px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  background: rgba(51, 65, 85, 0.9);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-editor__button:hover:not(:disabled) {
+  background: rgba(71, 85, 105, 1);
+  border-color: rgba(148, 163, 184, 0.7);
+}
+
+.track-editor__button:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.track-editor__button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.track-editor__button--mode.is-active {
+  background: #0284c7;
+  border-color: #38bdf8;
+  font-weight: 600;
+}
+
+.track-editor__button--primary {
+  background: #0284c7;
+  border-color: #38bdf8;
+  font-weight: 600;
+}
+
+.track-editor__button--primary:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.track-editor__button--danger {
+  background: rgba(153, 27, 27, 0.9);
+  border-color: rgba(248, 113, 113, 0.6);
+}
+
+.track-editor__button--danger:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 1);
+}
+
+.track-editor__button--ghost {
+  margin-left: auto;
+  background: transparent;
+}
+
+.track-editor__button--close {
+  padding: 4px 10px;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.track-editor__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.track-editor__map {
+  position: absolute;
+  inset: 0;
+}
+
+/* Перетаскиваемый маркер выбранной точки: divIcon создаётся в Leaflet, поэтому
+   стили достаём через :deep, иначе scoped-атрибут на нём не окажется */
+.track-editor__map :deep(.track-editor__handle-wrap) {
+  background: transparent;
+  border: 0;
+}
+
+.track-editor__map :deep(.track-editor__handle) {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: #1d4ed8;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.5);
+  cursor: grab;
+}
+
+.track-editor__map :deep(.track-editor__handle):active {
+  cursor: grabbing;
+}
+
+.leaflet-container {
+  font-family: inherit;
+}
+
+/* Загрузка закрывает карту от случайных кликов, а подсказки мышь не
+   перехватывают: сквозь них видно трек */
+.track-editor__overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  background: rgba(226, 232, 240, 0.85);
+  color: #1e293b;
+}
+
+.track-editor__overlay .track-editor__button {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.track-editor__note {
+  position: absolute;
+  z-index: 500;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.track-editor__note--top {
+  top: 12px;
+}
+
+.track-editor__note--bottom {
+  bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.track-editor__confirm {
+  position: absolute;
+  z-index: 600;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: min(420px, calc(100% - 24px));
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #1e293b;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.45);
+}
+
+.track-editor__confirm p {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+}
+
+.track-editor__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.track-editor__confirm-actions .track-editor__button {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+.track-editor__confirm-actions .track-editor__button--primary {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.track-editor__confirm-actions .track-editor__button--danger {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+/* Выделение рамкой: панель с действиями висит над картой, пока подсветка жива.
+   Кнопка «Удалить выделенное» появляется вместе с ней, а не сразу после драга */
+.track-editor__selection {
+  position: absolute;
+  z-index: 600;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(96, 165, 250, 0.6);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.45);
+}
+
+.track-editor__selection-count {
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #dbeafe;
+}
+
+.track-editor__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.6em;
+  padding: 0 4px;
+  font-size: 0.78rem;
+}
+
+.track-editor__hint {
+  margin: 0;
+  color: #94a3b8;
+}
+
+.track-editor__status,
+.track-editor__error {
+  margin: 0;
+}
+
+.track-editor__status {
+  color: #a5f3fc;
+}
+
+.track-editor__error {
+  color: #fca5a5;
+}
+
+.track-editor__overlay .track-editor__error {
+  color: #b91c1c;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .track-editor {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .track-editor__bar,
+  .track-editor__toolbar {
+    padding: 8px;
+  }
+
+  /* Инструментов на телефоне много: строки переносятся, а панель при
+     необходимости прокручивается сама — карта сохраняет свою высоту */
+  .track-editor__toolbar {
+    max-height: 38vh;
+    overflow-y: auto;
+  }
+
+  .track-editor__title {
+    font-size: 0.95rem;
+  }
+
+  .track-editor__toolbar,
+  .track-editor__group {
+    gap: 6px;
+  }
+
+  .track-editor__group {
+    padding-right: 0;
+    border-right: 0;
+    width: 100%;
+  }
+
+  .track-editor__button {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+  }
+
+  .track-editor__button--close {
+    flex: 0 0 auto;
+  }
+
+  .track-editor__field {
+    flex: 1 1 100%;
+  }
+
+  .track-editor__field input[type='range'] {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  .track-editor__button--ghost {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  /* Панель выделения на телефоне — во всю ширину карты: кнопки переносятся,
+     но не вылезают за край */
+  .track-editor__selection {
+    left: 8px;
+    right: 8px;
+    bottom: 12px;
+    transform: none;
+    max-width: none;
+    border-radius: 10px;
+  }
+
+  .track-editor__footer {
+    font-size: 0.72rem;
+  }
+}
+</style>
+

@@ -120,3 +120,59 @@ export function parseGpxTrack(gpx) {
 
   return segments
 }
+
+// Точки трека из редактора: [lon, lat, ele, time], где ele/time могут быть null.
+// Формат совпадает с parseGpxTrack, только массивом — так ответ редактору и тело
+// сохранения короче в разы
+export function formatEditorSegments(segments) {
+  return (Array.isArray(segments) ? segments : []).map((points) =>
+    (Array.isArray(points) ? points : []).map((point) => [
+      Number(point?.lon),
+      Number(point?.lat),
+      Number.isFinite(point?.ele) ? Number(point.ele) : null,
+      Number.isFinite(point?.time) ? Number(point.time) : null
+    ])
+  )
+}
+
+function escapeXml(value) {
+  return String(value ?? '').replace(
+    /[<>&'"]/g,
+    (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[char]
+  )
+}
+
+// Высота без хвостовых нулей: 1234.5 вместо 1234.500000
+function formatElevation(value) {
+  return String(Math.round(value * 1000) / 1000)
+}
+
+// GPX из отредактированных точек: сегменты и точки идут в том же порядке, что и
+// в редакторе. Время пишем ISO, высоту — только если она известна
+export function formatGpxFromTrackSegments(segments, name = '') {
+  const body = (Array.isArray(segments) ? segments : [])
+    .map((points) => {
+      const items = points.map(([lon, lat, ele, time]) => {
+        const parts = []
+
+        if (Number.isFinite(ele)) parts.push(`<ele>${formatElevation(ele)}</ele>`)
+        if (Number.isFinite(time)) parts.push(`<time>${new Date(time).toISOString()}</time>`)
+
+        const latText = Number(lat).toFixed(7)
+        const lonText = Number(lon).toFixed(7)
+
+        return `<trkpt lat="${latText}" lon="${lonText}">${parts.join('')}</trkpt>`
+      })
+
+      return `<trkseg>${items.join('')}</trkseg>`
+    })
+    .join('')
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<gpx version="1.1" creator="Mountain Tracks" xmlns="http://www.topografix.com/GPX/1/1">',
+    `<trk><name>${escapeXml(name)}</name>${body}</trk>`,
+    '</gpx>'
+  ].join('\n')
+}
+

@@ -59,6 +59,9 @@ export function trackFromMeta(meta) {
     kcal: numberOrNull(meta.kcal),
     kcalActive: numberOrNull(meta.kcalActive),
     timeEstimated: meta.timeEstimated === true,
+    // Трек уже правили в редакторе, и сохранён ли оригинал GPX для возврата к нему
+    edited: meta.edited === true,
+    hasOriginal: meta.hasOriginal === true,
     segments: []
   }
 }
@@ -221,5 +224,95 @@ export async function renameTrack(trackId, name) {
 // Ошибку сервера отдаём исключением — сообщение для человека решает вызывающий
 export async function deleteTrack(trackId) {
   await $fetch(`/api/tracks/${encodeURIComponent(trackId)}`, { method: 'DELETE' })
+}
+
+// --- Редактор трека ---------------------------------------------------------
+// Полные точки для редактора приходят сегментами [[ [lon, lat, ele, time], ... ]].
+// Высота и время могут быть null: в GPX их могло не быть. Формат совпадает с тем,
+// что сервер ждёт при сохранении, поэтому точки правятся и отправляются как есть
+
+function editorPoint(value) {
+  if (!Array.isArray(value)) return null
+
+  const lon = Number(value[0])
+  const lat = Number(value[1])
+
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null
+
+  const elevation = Number(value[2])
+  const time = Number(value[3])
+
+  return [
+    lon,
+    lat,
+    value[2] === null || value[2] === undefined || !Number.isFinite(elevation) ? null : elevation,
+    value[3] === null || value[3] === undefined || !Number.isFinite(time) ? null : time
+  ]
+}
+
+// Ответ сервера проверяем ещё раз: битая точка в редакторе — это ошибка на карте
+export function normalizeEditorSegments(value) {
+  if (!Array.isArray(value)) return []
+
+  return value
+    .map((segment) =>
+      Array.isArray(segment) ? segment.map(editorPoint).filter(Boolean) : []
+    )
+    .filter((segment) => segment.length > 0)
+}
+
+// «Есть исходная версия» и «трек уже правили» нужны кнопке «Вернуть исходный трек»
+function editorTrack(value, trackId) {
+  return {
+    id: typeof value?.id === 'string' ? value.id : trackId,
+    edited: value?.edited === true,
+    hasOriginal: value?.hasOriginal === true
+  }
+}
+
+// Полные точки трека с высотой и временем — только для своего трека (редактор)
+export async function fetchTrackFullPoints(trackId) {
+  const data = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/points`, {
+    query: { full: 1 }
+  })
+
+  return {
+    segments: normalizeEditorSegments(data?.segments),
+    track: editorTrack(data?.track, trackId)
+  }
+}
+
+// Общий разбор ответа сохранения и возврата оригинала: метаданные, прореженные
+// точки для карты и счётчики перепривязанных фото
+function editorSaveResult(data, trackId) {
+  return {
+    meta: data?.track ?? null,
+    segments: normalizeSegments(data?.segments),
+    photos: {
+      detached: Number(data?.photos?.detached) || 0,
+      attached: Number(data?.photos?.attached) || 0
+    },
+    track: editorTrack(data?.track, trackId)
+  }
+}
+
+// Сохранение точек, отредактированных на карте: сервер пересобирает GPX,
+// пересчитывает метрики и возвращает точки, уже прореженные для карты
+export async function saveTrackPoints(trackId, segments) {
+  const data = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/points`, {
+    method: 'PUT',
+    body: { segments }
+  })
+
+  return editorSaveResult(data, trackId)
+}
+
+// Возврат к сохранённому оригиналу GPX: правки отменяются, метрики пересчитываются
+export async function restoreTrackPoints(trackId) {
+  const data = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/points/restore`, {
+    method: 'POST'
+  })
+
+  return editorSaveResult(data, trackId)
 }
 
