@@ -36,6 +36,72 @@ export function editorSegmentsForSave(segments) {
     .map((segment) => segment.map(copyPoint))
 }
 
+// Метры в одном градусе широты — по ним считаем расстояния при поиске ближайшего
+// места линии. Долгота «короче» широты тем сильнее, чем ближе к полюсу, поэтому
+// её масштаб умножается на косинус широты клика
+const METERS_PER_DEGREE = 111320
+
+// Ближайшее место трека к клику по карте: перебираем пары соседних точек и ищем
+// минимальное расстояние до отрезка между ними, прижатое к его концам. Возвращает
+// { seg, index, t, single } (index — номер начальной точки отрезка, t — доля пути
+// от неё, single — сегмент из одной точки, у которого отрезка нет) и nearest —
+// ближайшую существующую точку: по ней редактор понимает, что клик пришёлся
+// на маркер, и не ставит точку поверх точки
+function nearestLineGap(list, lon, lat) {
+  const lonScale = METERS_PER_DEGREE * Math.cos((lat * Math.PI) / 180)
+  const px = lon * lonScale
+  const py = lat * METERS_PER_DEGREE
+  let best = null
+  let nearest = null
+
+  list.forEach((points, seg) => {
+    for (let index = 0; index < points.length; index += 1) {
+      const start = points[index]
+      const ax = start[0] * lonScale
+      const ay = start[1] * METERS_PER_DEGREE
+      const toPoint = Math.hypot(ax - px, ay - py)
+
+      if (!nearest || toPoint < nearest.distance) nearest = { seg, index, distance: toPoint }
+
+      const end = points[index + 1]
+
+      // Отрезка после этой точки нет: у сегмента из одной точки он отсутствует
+      // вовсе, поэтому такая точка сама считается «щелью» в своём конце
+      if (!end) {
+        if (points.length === 1 && (!best || toPoint < best.distance)) {
+          best = { seg, index: 0, t: 1, distance: toPoint, single: true }
+        }
+
+        continue
+      }
+
+      const dx = end[0] * lonScale - ax
+      const dy = end[1] * METERS_PER_DEGREE - ay
+      const squared = dx * dx + dy * dy
+      // Проекция клика на отрезок, прижатая к его концам: так находится и середина
+      // отрезка, и его край, если клик пришёлся мимо
+      const raw = squared ? ((px - ax) * dx + (py - ay) * dy) / squared : 0
+      const t = Math.min(1, Math.max(0, raw))
+      const distance = Math.hypot(px - (ax + dx * t), py - (ay + dy * t))
+
+      if (!best || distance < best.distance) best = { seg, index, t, distance, single: false }
+    }
+  })
+
+  return best ? { ...best, nearest } : null
+}
+
+// Высота и время новой точки: если у соседей они есть, берём значение по тому же
+// пути, что и координаты (так не появляется скачок скорости и профиля высоты);
+// если хотя бы у одного соседа значения нет — оставляем пусто, как в исходном GPX
+function interpolateValue(from, to, t, digits) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null
+
+  const factor = 10 ** digits
+
+  return Math.round((from + (to - from) * t) * factor) / factor
+}
+
 export function useTrackEditor() {
   const segments = ref([])
   // Выбрать точку, удалить её или перетащить. Поиск битых точек — отдельное
@@ -240,6 +306,55 @@ export function useTrackEditor() {
     return true
   }
 
+  // Добавление точки кликом по карте. Точка встаёт в ближайшее место линии: между
+  // теми двумя соседними точками, к отрезку которых клик ближе всего, — так трек
+  // не «перескакивает» через полкарты. Высота и время берутся по соседям; сервер
+  // при сохранении всё равно пересчитает метрики и перезапишет GPX.
+  // toleranceMeters — радиус попадания в существующую точку: клик по маркеру не
+  // создаёт дубль, а просто выбирает точку. Возвращает { seg, index, existing }
+  function addPoint(lon, lat, toleranceMeters = 0) {
+    const nextLon = Number(lon)
+    const nextLat = Number(lat)
+
+    if (!Number.isFinite(nextLon) || !Number.isFinite(nextLat)) return null
+    if (nextLon < -180 || nextLon > 180 || nextLat < -90 || nextLat > 90) return null
+
+    const gap = nearestLineGap(segments.value, nextLon, nextLat)
+
+    if (!gap) return null
+
+    if (gap.nearest && toleranceMeters > 0 && gap.nearest.distance <= toleranceMeters) {
+      boxSelection.value = []
+      selected.value = { seg: gap.nearest.seg, index: gap.nearest.index }
+
+      return { ...selected.value, existing: true }
+    }
+
+    const points = segments.value[gap.seg]
+    // Сегмент из одной точки: новая точка дописывается в его конец
+    const index = gap.single ? points.length : gap.index + 1
+    const before = points[index - 1] ?? null
+    // У сегмента из одной точки соседа справа нет — высоту и время берём у него
+    // самого (t = 1), иначе новая точка линии осталась бы без значений
+    const after = points[index] ?? (gap.single ? before : null)
+    const next = segments.value.slice()
+
+    next[gap.seg] = points.slice()
+    next[gap.seg].splice(index, 0, [
+      nextLon,
+      nextLat,
+      interpolateValue(before?.[2], after?.[2], gap.t, 1),
+      interpolateValue(before?.[3], after?.[3], gap.t, 0)
+    ])
+
+    commit(next)
+
+    // Новая точка сразу выбрана: подпись под картой показывает её координаты
+    selected.value = { seg: gap.seg, index }
+
+    return { ...selected.value, existing: false }
+  }
+
   function selectPoint(seg, index) {
     if (!segments.value[seg]?.[index]) return
 
@@ -351,6 +466,7 @@ export function useTrackEditor() {
     removeBoxSelection,
     removeBrokenPoints,
     movePoint,
+    addPoint,
     findBrokenPoints,
     undo,
     redo,

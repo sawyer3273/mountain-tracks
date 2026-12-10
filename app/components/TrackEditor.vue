@@ -38,6 +38,8 @@ const FIT_PADDING = [24, 24]
 // поэтому маркеры появляются с POINTS_MIN_ZOOM
 const MAX_VISIBLE_POINTS = 3000
 const POINTS_MIN_ZOOM = 13
+// Радиус попадания в маркер: кружок точки рисуется радиусом 3 px, плюс 1 px «на промах»
+const POINT_HIT_PX = 4
 
 const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
 const POINT_STYLE = {
@@ -56,13 +58,15 @@ const BOX_STYLE = { radius: 6, color: '#1d4ed8', weight: 2, fillColor: '#bfdbfe'
 const MODES = [
   { value: 'select', label: 'Выбрать' },
   { value: 'delete', label: 'Удалить' },
-  { value: 'move', label: 'Переместить' }
+  { value: 'move', label: 'Переместить' },
+  { value: 'add', label: 'Добавить точку' }
 ]
 
 const MODE_HINTS = {
   select: 'Клик по точке выбирает её. Shift + рамка выделяет все точки в области — их убирает кнопка «Удалить выделенное»',
   delete: 'Клик по точке удаляет её. Shift + рамка выделяет группу точек, «Удалить выделенное» убирает их разом',
-  move: 'Клик по точке, затем перетащите появившийся маркер'
+  move: 'Клик по точке, затем перетащите появившийся маркер',
+  add: 'Клик по карте добавляет точку: она встаёт в ближайшее место линии, высота и время берутся между соседними точками'
 }
 
 const {
@@ -89,6 +93,7 @@ const {
   removeBoxSelection,
   removeBrokenPoints,
   movePoint,
+  addPoint,
   findBrokenPoints,
   undo,
   redo,
@@ -263,7 +268,10 @@ function renderPoints() {
     const point = segments.value[seg][index]
     const marker = leaflet.circleMarker([point[1], point[0]], {
       ...POINT_STYLE,
-      renderer: canvasRenderer
+      renderer: canvasRenderer,
+      // Клик по маркеру не должен «просачиваться» на карту: в режиме «Добавить
+      // точку» это добавило бы новую точку рядом с существующей
+      bubblingMouseEvents: false
     })
 
     marker.on('click', () => onPointClick(seg, index))
@@ -423,11 +431,53 @@ function onPointClick(seg, index) {
   statusMessage.value = ''
 }
 
+// Радиус попадания в маркер в метрах. В проекции Меркатора пиксель экрана стоит
+// одинаково по обеим осям, поэтому достаточно двух соседних точек экрана на широте
+// клика. На мелком масштабе кружки точек не рисуются — попадать некуда, и допуск
+// нулевой: клик ставит новую точку, а не выбирает невидимую
+function hitToleranceMeters(lat) {
+  if (!map || map.getZoom() < POINTS_MIN_ZOOM) return 0
+
+  const point = map.latLngToContainerPoint([lat, map.getCenter().lng])
+
+  return map.distance(
+    map.containerPointToLatLng(point),
+    map.containerPointToLatLng(point.add([POINT_HIT_PX, 0]))
+  )
+}
+
+// Клик по карте в режиме «Добавить точку»: точка встаёт в ближайшее место линии.
+// Масштаб может быть мелким, поэтому после правки ничего не приближаем — точку
+// видно в счётчике точек и в подписи выбранной точки
+function onMapClick(event) {
+  if (isBusy.value || mode.value !== 'add') return
+  // Двойной клик — это ещё и зум карты: второй клик серии не должен ставить
+  // точку поверх первой (в браузере он приходит с detail = 2)
+  if (event.originalEvent?.detail > 1) return
+
+  const { lat, lng } = event.latlng
+  const added = addPoint(lng, lat, hitToleranceMeters(lat))
+
+  actionError.value = ''
+
+  if (!added) {
+    statusMessage.value = 'Добавить точку не удалось: в треке нет линии'
+
+    return
+  }
+
+  // Клик в пределах маркера не плодит точку поверх точки — она просто выбирается
+  statusMessage.value = added.existing
+    ? 'Здесь уже есть точка — она выбрана'
+    : 'Точка добавлена'
+}
+
 
 // --- Выделение рамкой ------------------------------------------------------
 // Штатный Shift + драг в Leaflet включает boxZoom; в редакторе он выключен,
-// и тот же жест выделяет все точки в области. Дальше их судьбу решает кнопка
-// «Удалить выделенное» — случайное движение мышью больше ничего не удаляет
+// и тот же жест в режимах «Выбрать» и «Удалить» выделяет все точки в области.
+// Дальше их судьбу решает кнопка «Удалить выделенное» — случайное движение мышью
+// больше ничего не удаляет
 function stopBox() {
   if (map) {
     map.off('mousemove', onBoxMove)
@@ -447,8 +497,9 @@ function onBoxMove(event) {
 }
 
 function onBoxStart(event) {
-  // В режиме «Переместить» Shift + драг не перехватываем: там таскают маркер
-  if (mode.value === 'move' || isBusy.value) return
+  // Рамка — инструмент режимов «Выбрать» и «Удалить»: в «Переместить» Shift + драг
+  // прокручивал бы карту, а в «Добавить точку» клик ставит точку и выделять нечего
+  if (isBusy.value || (mode.value !== 'select' && mode.value !== 'delete')) return
   if (!event.originalEvent?.shiftKey) return
 
   event.originalEvent.preventDefault()
@@ -764,6 +815,8 @@ onMounted(async () => {
 
   map.on('moveend zoomend', onViewChange)
   map.on('mousedown', onBoxStart)
+  // Клик по карте нужен только режиму «Добавить точку» — проверка внутри
+  map.on('click', onMapClick)
 
   zoom.value = map.getZoom()
 
@@ -926,7 +979,11 @@ watch(boxSelection, renderBoxSelection)
       </div>
 
       <div class="track-editor__body">
-        <div ref="mapEl" class="track-editor__map" />
+        <div
+          ref="mapEl"
+          class="track-editor__map"
+          :class="{ 'is-add-mode': mode === 'add' }"
+        />
 
         <div v-if="isLoading" class="track-editor__overlay">
           <p>Загружаем точки трека…</p>
@@ -1242,6 +1299,12 @@ watch(boxSelection, renderBoxSelection)
 .track-editor__map {
   position: absolute;
   inset: 0;
+}
+
+/* В режиме «Добавить точку» курсор показывает, что клик по карте ставит точку */
+.track-editor__map.is-add-mode,
+.track-editor__map.is-add-mode.leaflet-grab {
+  cursor: crosshair;
 }
 
 /* Перетаскиваемый маркер выбранной точки: divIcon создаётся в Leaflet, поэтому
