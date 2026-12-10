@@ -43,10 +43,13 @@ const METERS_PER_DEGREE = 111320
 
 // Ближайшее место трека к клику по карте: перебираем пары соседних точек и ищем
 // минимальное расстояние до отрезка между ними, прижатое к его концам. Возвращает
-// { seg, index, t, single } (index — номер начальной точки отрезка, t — доля пути
-// от неё, single — сегмент из одной точки, у которого отрезка нет) и nearest —
-// ближайшую существующую точку: по ней редактор понимает, что клик пришёлся
-// на маркер, и не ставит точку поверх точки
+// { seg, index, t, raw, single } (index — номер начальной точки отрезка, t — доля
+// пути от неё, прижатая к концам, raw — та же доля без прижатия, single — сегмент
+// из одной точки, у которого отрезка нет) и nearest — ближайшую существующую
+// точку: по ней редактор понимает, что клик пришёлся на маркер, и не ставит точку
+// поверх точки. По raw видно, что клик был за концом отрезка (raw > 1) или перед
+// его началом (raw < 0) — там точка не вставляется между соседями, а продлевает
+// трек
 function nearestLineGap(list, lon, lat) {
   const lonScale = METERS_PER_DEGREE * Math.cos((lat * Math.PI) / 180)
   const px = lon * lonScale
@@ -69,7 +72,7 @@ function nearestLineGap(list, lon, lat) {
       // вовсе, поэтому такая точка сама считается «щелью» в своём конце
       if (!end) {
         if (points.length === 1 && (!best || toPoint < best.distance)) {
-          best = { seg, index: 0, t: 1, distance: toPoint, single: true }
+          best = { seg, index: 0, t: 1, raw: 1, distance: toPoint, single: true }
         }
 
         continue
@@ -78,13 +81,14 @@ function nearestLineGap(list, lon, lat) {
       const dx = end[0] * lonScale - ax
       const dy = end[1] * METERS_PER_DEGREE - ay
       const squared = dx * dx + dy * dy
-      // Проекция клика на отрезок, прижатая к его концам: так находится и середина
-      // отрезка, и его край, если клик пришёлся мимо
+      // Проекция клика на отрезок. t прижата к его концам: так находится и середина
+      // отрезка, и его край, если клик пришёлся мимо. raw остаётся как есть — по ней
+      // видно, что клик был за концом отрезка (raw > 1) или перед его началом (raw < 0)
       const raw = squared ? ((px - ax) * dx + (py - ay) * dy) / squared : 0
       const t = Math.min(1, Math.max(0, raw))
       const distance = Math.hypot(px - (ax + dx * t), py - (ay + dy * t))
 
-      if (!best || distance < best.distance) best = { seg, index, t, distance, single: false }
+      if (!best || distance < best.distance) best = { seg, index, t, raw, distance, single: false }
     }
   })
 
@@ -100,6 +104,16 @@ function interpolateValue(from, to, t, digits) {
   const factor = 10 ** digits
 
   return Math.round((from + (to - from) * t) * factor) / factor
+}
+
+// Высота (field = 2) и время (field = 3) новой точки. Между двумя соседями значение
+// берётся по тому же пути, что и координаты. У крайней точки трека сосед один —
+// значение копируется с него (продолжение линии не остаётся без высоты и времени).
+// Если значения нет ни у одного соседа, оно остаётся пустым, как в исходном GPX
+function neighborValue(before, after, field, t, digits) {
+  if (!before || !after) return finiteOrNull((before ?? after)?.[field])
+
+  return interpolateValue(before[field], after[field], t, digits)
 }
 
 export function useTrackEditor() {
@@ -308,10 +322,14 @@ export function useTrackEditor() {
 
   // Добавление точки кликом по карте. Точка встаёт в ближайшее место линии: между
   // теми двумя соседними точками, к отрезку которых клик ближе всего, — так трек
-  // не «перескакивает» через полкарты. Высота и время берутся по соседям; сервер
-  // при сохранении всё равно пересчитает метрики и перезапишет GPX.
+  // не «перескакивает» через полкарты. Клик за концом линии дописывает точку в
+  // конец трека, а клик перед началом — в начало: иначе продление вставлялось бы
+  // перед последней точкой и линия делала бы петлю назад. Высота и время берутся
+  // по соседям; сервер при сохранении всё равно пересчитает метрики и перепишет GPX.
   // toleranceMeters — радиус попадания в существующую точку: клик по маркеру не
-  // создаёт дубль, а просто выбирает точку. Возвращает { seg, index, existing }
+  // создаёт дубль, а просто выбирает точку.
+  // Возвращает { seg, index, existing, edge }, где edge — 'start'/'end', если точка
+  // встала на край трека, и null, если между соседями
   function addPoint(lon, lat, toleranceMeters = 0) {
     const nextLon = Number(lon)
     const nextLat = Number(lat)
@@ -331,20 +349,23 @@ export function useTrackEditor() {
     }
 
     const points = segments.value[gap.seg]
-    // Сегмент из одной точки: новая точка дописывается в его конец
-    const index = gap.single ? points.length : gap.index + 1
+    // Клик мимо конца линии (или сегмент из одной точки) — точка дописывается в
+    // конец сегмента, мимо начала — в начало. Проекция raw считалась без прижатия
+    // к концам отрезка, поэтому значение за его пределами и означает «мимо»
+    const append = gap.single || (gap.raw >= 1 && gap.index === points.length - 2)
+    const prepend = !append && gap.raw <= 0 && gap.index === 0
+    const index = append ? points.length : prepend ? 0 : gap.index + 1
+    // Соседи новой точки: у середины линии их два, у крайней точки — один
     const before = points[index - 1] ?? null
-    // У сегмента из одной точки соседа справа нет — высоту и время берём у него
-    // самого (t = 1), иначе новая точка линии осталась бы без значений
-    const after = points[index] ?? (gap.single ? before : null)
+    const after = points[index] ?? null
     const next = segments.value.slice()
 
     next[gap.seg] = points.slice()
     next[gap.seg].splice(index, 0, [
       nextLon,
       nextLat,
-      interpolateValue(before?.[2], after?.[2], gap.t, 1),
-      interpolateValue(before?.[3], after?.[3], gap.t, 0)
+      neighborValue(before, after, 2, gap.t, 1),
+      neighborValue(before, after, 3, gap.t, 0)
     ])
 
     commit(next)
@@ -352,7 +373,11 @@ export function useTrackEditor() {
     // Новая точка сразу выбрана: подпись под картой показывает её координаты
     selected.value = { seg: gap.seg, index }
 
-    return { ...selected.value, existing: false }
+    return {
+      ...selected.value,
+      existing: false,
+      edge: append ? 'end' : prepend ? 'start' : null
+    }
   }
 
   function selectPoint(seg, index) {
