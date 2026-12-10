@@ -12,15 +12,32 @@ const emit = defineEmits(['show-on-map'])
 const { photosOfTrack, updatePhoto, removePhoto } = usePhotos()
 
 const list = computed(() => photosOfTrack(props.trackId))
-// Блок свёрнут по умолчанию: под картой и статистикой сетка снимков не помещалась
-// на экране. Открывает и закрывает её кнопка-заголовок со счётчиком
+// Блок свёрнут по умолчанию: под картой и статистикой сетка снимков занимает много
+// места. Открывает и закрывает её кнопка-заголовок со счётчиком, а если раскрытый
+// блок не помещается, прокручивается область под картой в components/TrackMap.vue
 const isOpen = ref(false)
+// Корень блока нужен, чтобы после раскрытия показать сетку: на невысоком экране
+// она оказывается ниже видимой части области под картой (components/TrackMap.vue)
+const rootEl = ref(null)
 // id содержимого нужен aria-controls у кнопки-заголовка
 const contentId = useId()
 const editingId = ref(null)
 const draftCaption = ref('')
 const busyId = ref(null)
 const errorMessage = ref('')
+
+// Раскрытие и сворачивание блока. После раскрытия прокручиваем блок в видимую
+// часть — но только если он в неё не помещается: если помещается, прокрутки нет
+async function toggle() {
+  if (isOpen.value) {
+    isOpen.value = false
+    return
+  }
+
+  isOpen.value = true
+  await nextTick()
+  rootEl.value?.scrollIntoView({ block: 'nearest' })
+}
 
 function startEdit(photo) {
   editingId.value = photo.id
@@ -63,7 +80,7 @@ async function onDelete(photo) {
 </script>
 
 <template>
-  <section class="track-photos" aria-label="Фото трека">
+  <section ref="rootEl" class="track-photos" aria-label="Фото трека">
     <!-- Заголовок-кнопка вместо блока с информацией: в свёрнутом виде это одна
          строка со счётчиком, поэтому карта и статистика помещаются на экране -->
     <button
@@ -71,7 +88,7 @@ async function onDelete(photo) {
       class="track-photos__toggle"
       :aria-expanded="isOpen"
       :aria-controls="contentId"
-      @click="isOpen = !isOpen"
+      @click="toggle"
     >
       <span class="track-photos__title">Фото</span>
       <span class="track-photos__count">{{ list.length }}</span>
@@ -168,17 +185,14 @@ async function onDelete(photo) {
 <style scoped>
 .track-photos {
   margin-top: 12px;
-  /* Свёрнутый блок — одна строка, поэтому внутренние отступы меньше */
+  /* Внутренние отступы меньше обычной карточки: свёрнутый блок — одна строка.
+     Высота — по содержимому: когда места под картой не хватает, прокручивается
+     общая область (.track-map__details в components/TrackMap.vue) */
   padding: 8px 12px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   background: #fff;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  /* Колонка карты фиксированной высоты: если места мало, ужимается именно этот
-     блок, а сетка прокручивается внутри него (см. .track-photos__content) */
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
 }
 
 /* Заголовок-кнопка: в свёрнутом виде это строка «Фото · 12 · Показать ▾» */
@@ -225,15 +239,12 @@ async function onDelete(photo) {
   transform: rotate(180deg);
 }
 
-/* Раскрытая сетка прокручивается сама: иначе длинный список снимков вытолкнул бы
-   карту и статистику с экрана */
+/* Раскрытая сетка идёт в общем потоке: своей прокрутки у неё нет, иначе внутри
+   колонки карты было бы две полосы прокрутки. Длинный список снимков листается
+   вместе со всей областью под картой */
 .track-photos__content {
-  flex: 1 1 auto;
-  max-height: min(46vh, 360px);
-  min-height: 0;
   margin-top: 8px;
   padding-top: 8px;
-  overflow-y: auto;
   border-top: 1px solid #edf2f7;
 }
 

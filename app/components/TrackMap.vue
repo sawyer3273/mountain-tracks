@@ -1634,85 +1634,95 @@ onBeforeUnmount(() => {
           <PhotoVisibilitySwitch variant="floating" :visible="hasMapPhotos" />
         </div>
 
-        <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
-        <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
-          <button type="button" class="track-map__button track-map__button--3d" @click="open3dView">
-            3D
-          </button>
+        <!-- Всё, что стоит под картой, — в отдельной прокручиваемой области: колонка
+             карты занимает ровно высоту экрана (pages/index.vue), и на невысоких окнах
+             профиль, статистика и фото в сумме выше неё — без прокрутки блок фото
+             уходил за нижний край страницы -->
+        <div class="track-map__details">
+          <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне -->
+          <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
+            <button
+              type="button"
+              class="track-map__button track-map__button--3d"
+              @click="open3dView"
+            >
+              3D
+            </button>
+          </div>
+
+          <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
+               точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
+               «нет высоты») -->
+          <ElevationProfile
+            v-if="profileTrack && profileTrack.segments?.length"
+            ref="profileEl"
+            :key="profileTrack.id"
+            :segments="profileTrack.segments"
+            :accent="profileAccent"
+            @hover="onProfileHover"
+            @leave="clearProfileMarker"
+          />
+
+          <p v-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
+
+          <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
+            <p class="track-map__migration-text">
+              В браузере остались треки прошлой версии: {{ legacyTracks.length }}. Перенесите их
+              на сервер, иначе они останутся только в этом браузере.
+            </p>
+            <button
+              type="button"
+              class="track-map__button"
+              :disabled="isMigrating || isUploading"
+              @click="onMigrateLegacyTracks"
+            >
+              {{ isMigrating ? 'Переносим…' : 'Загрузить на сервер' }}
+            </button>
+          </div>
+
+          <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
+          <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
+
+          <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
+          <template v-if="selectedTrack && !isOtherUserActive">
+            <dl class="track-map__stats">
+              <!-- Дату похода не показываем, только если её нет совсем (старый трек без createdAt) -->
+              <div v-if="formatTrackDate(selectedTrack)" class="track-map__stat">
+                <dt>Дата похода</dt>
+                <dd>{{ formatTrackDate(selectedTrack) }}</dd>
+              </div>
+              <div class="track-map__stat">
+                <dt>Длина трека</dt>
+                <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
+              </div>
+              <div class="track-map__stat">
+                <dt>Набор высоты</dt>
+                <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
+              </div>
+              <div class="track-map__stat">
+                <dt>Время в движении</dt>
+                <dd>{{ formatMovingTime(selectedTrack) }}</dd>
+              </div>
+              <div class="track-map__stat">
+                <dt>Калории</dt>
+                <!-- Без веса в профиле калории не считаются: вместо числа — ссылка на профиль -->
+                <dd v-if="formatKcal(selectedTrack)" class="track-map__kcal" :title="KCAL_HINT">
+                  {{ formatKcal(selectedTrack) }}
+                </dd>
+                <dd v-else>
+                  <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+                </dd>
+              </div>
+            </dl>
+          </template>
+
+          <!-- Фото трека: сетка превью, подпись, удаление и «Показать на карте» -->
+          <TrackPhotos
+            v-if="selectedTrack && !isOtherUserActive"
+            :track-id="selectedTrack.id"
+            @show-on-map="focusPhoto"
+          />
         </div>
-
-        <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
-             точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
-             «нет высоты») -->
-        <ElevationProfile
-          v-if="profileTrack && profileTrack.segments?.length"
-          ref="profileEl"
-          :key="profileTrack.id"
-          :segments="profileTrack.segments"
-          :accent="profileAccent"
-          @hover="onProfileHover"
-          @leave="clearProfileMarker"
-        />
-
-        <p v-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
-
-        <div v-if="legacyTracks.length && !authRequired" class="track-map__migration">
-          <p class="track-map__migration-text">
-            В браузере остались треки прошлой версии: {{ legacyTracks.length }}. Перенесите их на
-            сервер, иначе они останутся только в этом браузере.
-          </p>
-          <button
-            type="button"
-            class="track-map__button"
-            :disabled="isMigrating || isUploading"
-            @click="onMigrateLegacyTracks"
-          >
-            {{ isMigrating ? 'Переносим…' : 'Загрузить на сервер' }}
-          </button>
-        </div>
-
-        <p v-if="errorMessage" class="track-map__error" role="alert">{{ errorMessage }}</p>
-        <p v-if="tracksError" class="track-map__error" role="alert">{{ tracksError }}</p>
-
-        <!-- Статистика своего трека: пока на карте чужой пользователь, своего трека там нет -->
-        <template v-if="selectedTrack && !isOtherUserActive">
-          <dl class="track-map__stats">
-            <!-- Дату похода не показываем, только если её нет совсем (старый трек без createdAt) -->
-            <div v-if="formatTrackDate(selectedTrack)" class="track-map__stat">
-              <dt>Дата похода</dt>
-              <dd>{{ formatTrackDate(selectedTrack) }}</dd>
-            </div>
-            <div class="track-map__stat">
-              <dt>Длина трека</dt>
-              <dd>{{ formatDistance(selectedTrack.distanceKm) }}</dd>
-            </div>
-            <div class="track-map__stat">
-              <dt>Набор высоты</dt>
-              <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
-            </div>
-            <div class="track-map__stat">
-              <dt>Время в движении</dt>
-              <dd>{{ formatMovingTime(selectedTrack) }}</dd>
-            </div>
-            <div class="track-map__stat">
-              <dt>Калории</dt>
-              <!-- Без веса в профиле калории не считаются: вместо числа — ссылка на профиль -->
-              <dd v-if="formatKcal(selectedTrack)" class="track-map__kcal" :title="KCAL_HINT">
-                {{ formatKcal(selectedTrack) }}
-              </dd>
-              <dd v-else>
-                <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
-              </dd>
-            </div>
-          </dl>
-        </template>
-
-        <!-- Фото трека: сетка превью, подпись, удаление и «Показать на карте» -->
-        <TrackPhotos
-          v-if="selectedTrack && !isOtherUserActive"
-          :track-id="selectedTrack.id"
-          @show-on-map="focusPhoto"
-        />
       </div>
 
       <!-- Список треков: тот же блок, что и в 3D-обзоре (components/TrackList.vue),
@@ -1836,6 +1846,21 @@ onBeforeUnmount(() => {
   gap: 8px;
   min-width: 0;
   min-height: 0;
+}
+
+/* Всё, что стоит под картой: кнопка 3D, профиль высоты, подсказки, статистика и фото.
+   Область прокручивается сама, если не помещается: колонка карты занимает ровно
+   высоту экрана, поэтому длинный профиль со сводкой и фото раньше уводили последний
+   блок за нижний край страницы. Карта при этом остаётся на месте — ужимается до
+   своей минимальной высоты не она, а эта область */
+.track-map__details {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .track-map__button {
@@ -2242,6 +2267,12 @@ onBeforeUnmount(() => {
 
   .track-map__main {
     flex: 0 0 auto;
+  }
+
+  /* Страница на узком экране прокручивается целиком (pages/index.vue), высота
+     области под картой ничем не ограничена — своя прокрутка ей не нужна */
+  .track-map__details {
+    overflow: visible;
   }
 
   .track-map__canvas-wrap {
