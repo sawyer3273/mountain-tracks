@@ -58,7 +58,9 @@ const LABELS_MIN_ZOOM = 11
 const LABELS_HIDDEN_CLASS = 'labels-hidden'
 const LABEL_CLASS = 'track-label'
 const LABEL_ACTIVE_CLASS = 'track-label--active'
-const LABEL_OPTIONS = { permanent: true, direction: 'top', offset: [0, -10] }
+// interactive: подпись — ещё один способ открыть трек: клик по названию на карте
+// выбирает трек так же, как клик по его линии или строке списка
+const LABEL_OPTIONS = { permanent: true, interactive: true, direction: 'top', offset: [0, -10] }
 // Название трека приходит от пользователя: в tooltip оно попадает только текстом
 const LABEL_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
@@ -156,14 +158,9 @@ const pointStep = trackPointStep()
 
 let map = null
 let leaflet = null
-// Слой выбранного своего трека
-let trackLayer = null
-// Слой остальных своих треков: они приглушены и лежат под выбранным
-let mutedLayer = null
-// Слой треков пользователя из блока справа
-let othersLayer = null
-// Слой открытого чужого трека: лежит поверх остальных его треков
-let otherFocusLayer = null
+// Слои линий на карте — по одному на трек: у каждой линии свой обработчик клика.
+// Порядок в массиве задаёт порядок в SVG: остальные свои треки внизу, выбранный — сверху
+let trackLayers = []
 let heatLayer = null
 // Маркер точки трека под курсором графика высоты
 let profileMarker = null
@@ -527,11 +524,15 @@ function labelPoint(latLngSegments) {
   return points.length ? points[Math.floor(points.length / 2)] : null
 }
 
-// Подпись трека: постоянный tooltip над серединой линии
+// Подпись трека: постоянный tooltip над серединой линии. Клик по названию открывает
+// трек — ровно как клик по его линии: трек становится выбранным, попадает в адрес
+// страницы, под картой появляются его статистика и график высоты, а строка в списке
+// подсвечивается
 function addLabel(entry) {
   const point = labelPoint(entry.segments)
   if (!point) return
 
+  const id = entry.track.id
   const className = entry.active ? `${LABEL_CLASS} ${LABEL_ACTIVE_CLASS}` : LABEL_CLASS
 
   const tooltip = leaflet
@@ -540,7 +541,15 @@ function addLabel(entry) {
     .setContent(labelText(entry.track.name))
     .addTo(map)
 
-  labelTooltips.set(entry.track.id, tooltip)
+  // Трек ищем среди нарисованных: подпись живёт дольше объекта трека — переименование
+  // заменяет объект, а подпись остаётся той же
+  tooltip.on('click', () => {
+    const current = drawnTracks().find((item) => item.track.id === id)
+
+    if (current) onTrackClick(current.track)
+  })
+
+  labelTooltips.set(id, tooltip)
 }
 
 // --- Фото на карте ---------------------------------------------------------
@@ -723,14 +732,9 @@ async function focusPhoto(photo) {
 }
 
 function clearLayers() {
-  for (const layer of [mutedLayer, othersLayer, otherFocusLayer, trackLayer]) {
-    if (layer) layer.remove()
-  }
+  for (const layer of trackLayers) layer.remove()
 
-  mutedLayer = null
-  othersLayer = null
-  otherFocusLayer = null
-  trackLayer = null
+  trackLayers = []
 
   // Маркер точки с графика живёт на карте отдельно от линий
   clearProfileMarker()
@@ -786,6 +790,29 @@ function fitBoundsNow(bounds) {
   map.fitBounds(bounds, { padding: FIT_PADDING, animate: false })
 }
 
+// Отрезки группы треков. Нужны, чтобы приблизить карту к открытому треку или ко всем
+// линиям сразу: у каждого трека свой слой, а границы считаются по общему набору точек
+function segmentsOf(entries) {
+  const segments = []
+
+  for (const entry of entries) segments.push(...entry.segments)
+
+  return segments
+}
+
+// Линия одного трека. Клик по линии открывает трек так же, как клик по строке списка:
+// трек становится выбранным, в адрес страницы попадает его id (/?track=<id> или
+// /?user=<id>&track=<id>), под картой появляются его статистика, фото и график
+// высоты, а строка в списке подсвечивается
+function addTrackLine(entry, style, handlers = null) {
+  const layer = layerFromSegments(entry.segments, style, {
+    ...handlers,
+    click: () => onTrackClick(entry.track)
+  })
+
+  trackLayers.push(layer.addTo(map))
+}
+
 // Линии на карте: все свои треки (выбранный — толще и поверх остальных) и все треки
 // пользователя из блока справа. Для каждой линии сразу ставим подпись с названием
 function renderTracks() {
@@ -802,26 +829,23 @@ function renderTracks() {
   const entries = drawnTrackEntries()
   if (!entries.length) return
 
-  const mutedSegments = []
-  const ownSegments = []
-  const otherSegments = []
+  const mutedEntries = []
+  const ownEntries = []
+  const otherEntries = []
   // Линии открытого чужого трека (ссылка или клик в списке): карта должна показывать его
-  const focusedOtherSegments = []
+  const focusedOtherEntries = []
   const labelled = new Set()
 
   for (const entry of entries) {
     if (entry.own) {
       // Выбранный трек собираем отдельно: он рисуется последним и ложится сверху
-      if (entry.active) {
-        ownSegments.push(...entry.segments)
-      } else {
-        mutedSegments.push(...entry.segments)
-      }
+      if (entry.active) ownEntries.push(entry)
+      else mutedEntries.push(entry)
     } else if (entry.active) {
       // Открытый чужой трек тоже отдельно: у него график высоты и своя толщина линии
-      focusedOtherSegments.push(...entry.segments)
+      focusedOtherEntries.push(entry)
     } else {
-      otherSegments.push(...entry.segments)
+      otherEntries.push(entry)
     }
 
     // Свои треки можно открыть и из блока справа — тогда трек попадает в список дважды,
@@ -833,32 +857,25 @@ function renderTracks() {
   }
 
   // Порядок добавления задаёт порядок в SVG: остальные свои — внизу, выбранный — сверху
-  if (mutedSegments.length) {
-    mutedLayer = layerFromSegments(mutedSegments, OWN_MUTED_STYLE).addTo(map)
+  for (const entry of mutedEntries) addTrackLine(entry, OWN_MUTED_STYLE)
+
+  for (const entry of otherEntries) addTrackLine(entry, OTHER_TRACK_STYLE)
+
+  // Открытый чужой трек — поверх остальных треков пользователя, с графиком высоты:
+  // по наведению на его линию график подсвечивает соответствующую точку
+  for (const entry of focusedOtherEntries) {
+    addTrackLine(entry, OTHER_FOCUSED_STYLE, profileLineHandlers())
   }
 
-  if (otherSegments.length) {
-    othersLayer = layerFromSegments(otherSegments, OTHER_TRACK_STYLE).addTo(map)
-  }
+  // У выбранного трека есть график высоты — по наведению на его линию график
+  // подсвечивает соответствующую точку
+  for (const entry of ownEntries) addTrackLine(entry, TRACK_STYLE, profileLineHandlers())
 
-  if (focusedOtherSegments.length) {
-    // Открытый чужой трек — поверх остальных треков пользователя, с графиком высоты:
-    // по наведению на его линию график подсвечивает соответствующую точку
-    otherFocusLayer = layerFromSegments(
-      focusedOtherSegments,
-      OTHER_FOCUSED_STYLE,
-      profileLineHandlers()
-    ).addTo(map)
-  }
-
-  if (ownSegments.length) {
-    // У выбранного трека есть график высоты — по наведению на его линию график
-    // подсвечивает соответствующую точку
-    trackLayer = layerFromSegments(ownSegments, TRACK_STYLE, profileLineHandlers()).addTo(map)
-  }
+  const ownSegments = segmentsOf(ownEntries)
+  const focusedOtherSegments = segmentsOf(focusedOtherEntries)
 
   // Все нарисованные отрезки: по ним карта вписывает треки целиком
-  const lines = [...mutedSegments, ...otherSegments, ...focusedOtherSegments, ...ownSegments]
+  const lines = segmentsOf(entries)
 
   // Открытый трек показываем крупно: свой выбранный или чужой, к которому приблизились
   // кликом или ссылкой. Если открытого трека нет — вписываем в карту все линии.
@@ -1444,7 +1461,8 @@ function focusOtherTrack(track) {
   fitToTrack(track)
 }
 
-// Клик по строке списка: свой трек выбираем и приближаем к нему карту, к чужому — приближаем
+// Клик по треку — по строке списка или по его линии на карте: свой трек выбираем
+// и приближаем к нему карту, к чужому — приближаем и записываем владельца в адрес
 function onTrackClick(track) {
   if (isOtherUserActive.value) {
     focusOtherTrack(track)
@@ -1532,6 +1550,69 @@ async function onRenameTrack({ id, name }) {
     renamingId.value = null
   }
 }
+
+// Название открытого трека правится прямо под картой — тем же приёмом, что и строка
+// списка: текст превращается в поле ввода, Enter сохраняет, Esc отменяет. Сохраняет
+// сервер через onRenameTrack, поэтому обе точки правки ведут себя одинаково
+const isOpenTrackRenaming = ref(false)
+const openTrackNameDraft = ref('')
+const openTrackNameInput = ref(null)
+// Запрос уже отправлен: поле закроется, когда сервер ответит (см. watch ниже)
+let openTrackRenameSent = false
+
+function startOpenTrackRename() {
+  const track = profileTrack.value
+
+  // Чужие треки не правим: карандаша у них и нет, но проверка не помешает
+  if (!track || !canEditListTracks.value) return
+
+  openTrackRenameSent = false
+  isOpenTrackRenaming.value = true
+  openTrackNameDraft.value = track.name
+
+  // Поле появляется на следующем кадре — фокус ставим после обновления разметки,
+  // а текст выделяем, чтобы новое имя можно было набрать сразу
+  nextTick(() => {
+    openTrackNameInput.value?.focus()
+    openTrackNameInput.value?.select()
+  })
+}
+
+function cancelOpenTrackRename() {
+  openTrackRenameSent = false
+  isOpenTrackRenaming.value = false
+  openTrackNameDraft.value = ''
+}
+
+// Пустое название сервер не примет, поэтому проверяем здесь же; неизменённое имя
+// просто закрывает поле, без запроса
+function submitOpenTrackRename() {
+  const track = profileTrack.value
+
+  if (!track) return cancelOpenTrackRename()
+  if (renamingId.value === track.id) return
+
+  const name = openTrackNameDraft.value.trim()
+
+  if (!name) return
+
+  if (name === track.name) return cancelOpenTrackRename()
+
+  openTrackRenameSent = true
+  onRenameTrack({ id: track.id, name })
+}
+
+// Сервер ответил (или отказал) — поле закрываем в любом случае. Об ошибке сообщает
+// общий блок сообщений трека, название при отказе остаётся прежним
+watch(renamingId, (value) => {
+  if (!value && openTrackRenameSent) cancelOpenTrackRename()
+})
+
+// Открыли другой трек — незаконченная правка прежнего названия не остаётся висеть
+watch(
+  () => profileTrack.value?.id,
+  () => cancelOpenTrackRename()
+)
 
 // Переносим треки, оставшиеся в localStorage от прошлой версии
 async function onMigrateLegacyTracks() {
@@ -1687,17 +1768,105 @@ onBeforeUnmount(() => {
              профиль, статистика и фото в сумме выше неё — без прокрутки блок фото
              уходил за нижний край страницы -->
         <div class="track-map__details">
-          <!-- 3D-вид открытого трека: MapLibre с рельефом в отдельном окне. Редактор
-               точек открывается кнопкой в строке списка (components/TrackList.vue),
-               а не отсюда: правится всегда конкретный трек, и его видно в списке -->
-          <div v-if="profileTrack && profileTrack.segments?.length" class="track-map__tools">
-            <button
-              type="button"
-              class="track-map__button track-map__button--3d"
-              @click="open3dView"
+          <!-- Открытый трек и его название: рядом с названием — карандаш, как в строке
+               списка (components/TrackList.vue). Правка идёт там же на месте: строка
+               превращается в поле ввода, Enter сохраняет, Esc отменяет -->
+          <div v-if="profileTrack" class="track-map__tools">
+            <form
+              v-if="isOpenTrackRenaming"
+              class="track-map__rename"
+              @submit.prevent="submitOpenTrackRename"
             >
-              3D
-            </button>
+              <input
+                ref="openTrackNameInput"
+                v-model="openTrackNameDraft"
+                class="track-map__rename-input"
+                type="text"
+                autocomplete="off"
+                maxlength="120"
+                :aria-label="`Название трека ${profileTrack.name}`"
+                :disabled="renamingId === profileTrack.id"
+                @keydown.esc.prevent="cancelOpenTrackRename"
+              >
+              <button
+                type="submit"
+                class="track-map__rename-save"
+                :disabled="renamingId === profileTrack.id || !openTrackNameDraft.trim()"
+                aria-label="Сохранить название"
+                title="Сохранить"
+              >
+                ОК
+              </button>
+              <button
+                type="button"
+                class="track-map__rename-cancel"
+                :disabled="renamingId === profileTrack.id"
+                aria-label="Отменить переименование"
+                title="Отменить"
+                @click="cancelOpenTrackRename"
+              >
+                ✕
+              </button>
+            </form>
+            <template v-else>
+              <!-- Имя и карандаш — одним блоком: карандаш стоит сразу за названием,
+                   а не уезжает к правому краю строки -->
+              <span class="track-map__track-head">
+                <span class="track-map__track-name" :title="profileTrack.name">
+                  {{ profileTrack.name }}
+                </span>
+                <!-- Чужие треки не переименовываем: карандаш только у своих -->
+                <button
+                  v-if="canEditListTracks"
+                  type="button"
+                  class="track-map__track-rename"
+                  :aria-label="`Переименовать трек ${profileTrack.name}`"
+                  title="Переименовать"
+                  @click="startOpenTrackRename"
+                >
+                  <svg
+                    class="track-map__track-rename-icon"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16v4Z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+              </span>
+              <!-- Редактор точек открытого трека — тот же, что открывает кнопка в
+                   строке списка (components/TrackList.vue): трек берётся открытый
+                   на карте, а не выбранный в списке -->
+              <button
+                v-if="canEditListTracks && profileTrack.segments?.length"
+                type="button"
+                class="track-map__button track-map__button--edit"
+                :aria-label="`Редактировать трек ${profileTrack.name}`"
+                title="Редактировать трек"
+                @click="openTrackEditor(profileTrack)"
+              >
+                <svg class="track-map__button-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
+                  <circle cx="9" cy="11" r="1.9" fill="currentColor" />
+                  <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
+                  <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
+                </svg>
+                Редактировать
+              </button>
+            </template>
           </div>
 
           <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
@@ -1948,21 +2117,191 @@ onBeforeUnmount(() => {
   opacity: 0.7;
 }
 
-/* Кнопка 3D-вида над профилем высоты: относится к открытому треку, а не к загрузке */
+/* Название открытого трека над профилем высоты: слева имя с карандашом вплотную,
+   справа — кнопка редактора точек. Правка названия идёт на месте, без окон,
+   как в строке списка (components/TrackList.vue) */
 .track-map__tools {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
-.track-map__button--3d {
-  padding: 6px 14px;
+/* Имя и карандаш вместе: блок занимает только нужную ширину, поэтому карандаш стоит
+   сразу за названием, а не у правого края строки */
+.track-map__track-head {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.track-map__track-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #1e293b;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-map__track-rename {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #2b6cb0;
+  cursor: pointer;
+}
+
+.track-map__track-rename:hover {
+  border-color: #bee3f8;
+  background: #ebf4ff;
+}
+
+.track-map__track-rename:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+.track-map__track-rename-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* Кнопка редактора точек — рядом с названием и карандашом: светлая, со значком линии
+   и точек, тем же, что у кнопки редактора в строке списка (components/TrackList.vue) */
+.track-map__button--edit {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  /* Кнопка уходит к правому краю строки: имя с карандашом остаются слева вместе */
+  margin-left: auto;
+  padding: 6px 12px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #2b6cb0;
   font-size: 13px;
-  background: #1e293b;
 }
 
-.track-map__button--3d:hover:not(:disabled) {
-  background: #0f172a;
+.track-map__button--edit:hover:not(:disabled) {
+  border-color: #bee3f8;
+  background: #ebf4ff;
+}
+
+.track-map__button--edit:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+.track-map__button-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* Поле правки названия занимает ту же строку: имя и карандаш заменяются вводом и
+   кнопками «ОК» / «✕» — как в строке списка, только ниже по размеру */
+.track-map__rename {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.track-map__rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid #2b6cb0;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.track-map__rename-input:focus {
+  outline: 2px solid #bee3f8;
+  outline-offset: -1px;
+}
+
+.track-map__rename-save,
+.track-map__rename-cancel {
+  flex: 0 0 auto;
+  min-width: 38px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.track-map__rename-save {
+  border-color: #c6f6d5;
+  color: #2f855a;
+  font-weight: 600;
+}
+
+.track-map__rename-save:hover:enabled {
+  background: #f0fff4;
+}
+
+.track-map__rename-cancel {
+  color: #64748b;
+  font-size: 15px;
+}
+
+.track-map__rename-cancel:hover:enabled {
+  background: #f1f5f9;
+}
+
+.track-map__rename-save:disabled,
+.track-map__rename-cancel:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* На узком экране имя не растягивает карандаш и не ломает строку: оно по-прежнему
+   обрезается многоточием, а поле правки занимает всю ширину */
+@media (max-width: 640px) {
+  .track-map__rename {
+    flex-wrap: wrap;
+  }
+
+  .track-map__rename-input {
+    flex: 1 1 100%;
+  }
+
+  /* Кнопке редактора хватает значка: подпись «Редактировать» на телефоне лишняя,
+     а название трека и так стоит рядом */
+  .track-map__button--edit {
+    padding: 6px 8px;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .track-map__button-icon {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 .track-map__input {
@@ -2020,8 +2359,10 @@ onBeforeUnmount(() => {
   /* Стрелки у подписи нет, поэтому отступ leaflet.css под неё (margin-top: -6px
      у .leaflet-tooltip-top) не нужен: подпись стоит ровно на offset из addLabel */
   margin: 0;
-  /* Подпись не должна перехватывать клики и перетаскивание карты */
-  pointer-events: none;
+  /* Подпись кликабельна: по названию трек открывается так же, как по линии
+     (см. addLabel и LABEL_OPTIONS.interactive) */
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 /* Постоянной подписи стрелка не нужна — она только цепляет взгляд */
