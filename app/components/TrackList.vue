@@ -359,7 +359,6 @@ watch(
 
 /* Год — как заголовок раздела, но мельче: липнет к верху прокручиваемого списка */
 .track-map__group-title {
-  position: sticky;
   top: 0;
   z-index: 1;
   margin: 0;
