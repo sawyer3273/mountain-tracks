@@ -6,7 +6,7 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 // в режимах «Треки» и «Heatmap» и та же панель в обзоре всех треков в 3D.
 // Разметку и стили держим в одном месте, чтобы виды выглядели одинаково:
 // те же группы по годам, те же строки с датой, метриками и калориями, тот же
-// маленький карандаш у имени, кнопка редактора и «×» удаления.
+// маленький карандаш у имени, кнопки скачивания и редактора и «×» удаления.
 // Ширину и место в раскладке задаёт родитель классом на этом элементе
 const props = defineProps({
   // Заголовок панели: «Загруженные треки» на карте, «Все треки» в 3D
@@ -28,6 +28,9 @@ const props = defineProps({
   // Кнопка редактора точек: открывает полноэкранный редактор трека. Только у своих
   // треков — правка геометрии требует сессии, да и чужие треки мы не трогаем
   editable: { type: Boolean, default: false },
+  // Кнопка «Скачать трек» — прямо перед редактором. GPX сервер отдаёт только владельцу
+  // трека, поэтому кнопка тоже есть только у своих строк
+  downloadable: { type: Boolean, default: false },
   // Показывать владельца трека: нужно в результатах поиска по всем пользователям —
   // в одном списке лежат чужие треки, и по строке видно, чей она
   showOwners: { type: Boolean, default: false },
@@ -35,7 +38,7 @@ const props = defineProps({
   emptyText: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select', 'remove', 'rename', 'edit'])
+const emit = defineEmits(['select', 'remove', 'rename', 'edit', 'download'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -227,6 +230,42 @@ watch(
                   </span>
                 </span>
               </div>
+              <!-- Скачать трек: сервер отдаёт GPX текущей версии (с правками редактора)
+                   файлом, а имя файла собирает клиент — по названию трека.
+                   Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
+              <button
+                v-if="downloadable"
+                type="button"
+                class="track-map__item-download"
+                :aria-label="`Скачать трек ${track.name}`"
+                title="Скачать трек (GPX)"
+                @click="emit('download', track)"
+              >
+                <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M12 4v10"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M7.5 10.5 12 15l4.5-4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M5 19h14"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
               <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
                    Значок — линия с точками, чтобы не путался с карандашом названия -->
               <button
@@ -492,6 +531,31 @@ watch(
 .track-map__item-rename:focus-visible {
   outline: 2px solid #2b6cb0;
   outline-offset: -1px;
+}
+
+/* Кнопка скачивания GPX: та же форма, что у редактора и «×», и стоит прямо перед
+   редактором. Значок — стрелка вниз, цвет такой же спокойный, как у других действий */
+.track-map__item-download {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #2b6cb0;
+  cursor: pointer;
+}
+
+.track-map__item-download:hover {
+  background: #ebf4ff;
+  border-color: #bee3f8;
+}
+
+.track-map__item-download:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
 }
 
 /* Кнопка редактора точек: та же форма, что у «×», но спокойного цвета.

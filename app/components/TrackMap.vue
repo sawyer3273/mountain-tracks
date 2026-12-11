@@ -72,6 +72,7 @@ const {
   uploadTracks,
   removeTrack,
   renameTrack,
+  downloadTrack,
   selectTrack,
   applyTrackEdit,
   addTrack,
@@ -1852,11 +1853,13 @@ onBeforeUnmount(() => {
           :renameable="canEditListTracks"
           :renaming-id="renamingId"
           :editable="canEditListTracks"
+          :downloadable="canEditListTracks"
           :empty-text="listedTracksEmptyText"
           @select="onListedTrackClick"
           @remove="onRemoveTrack"
           @rename="onRenameTrack"
           @edit="onListedTrackEdit"
+          @download="downloadTrack"
         >
           <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
                найденное показывается вместо своего списка, у чужих строк — имя владельца.

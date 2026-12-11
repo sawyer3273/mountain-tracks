@@ -226,6 +226,41 @@ export async function deleteTrack(trackId) {
   await $fetch(`/api/tracks/${encodeURIComponent(trackId)}`, { method: 'DELETE' })
 }
 
+// Имя файла для скачивания: сервер в заголовке пишет только id, а человеку нужен
+// трек по названию. Запрещённые в файловых системах символы заменяем пробелом,
+// пустое название сохраняется как «трек.gpx»
+function gpxFileName(name) {
+  const safe = String(name ?? '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+
+  return `${safe || 'трек'}.gpx`
+}
+
+// Скачивание своего трека: `GET /api/tracks/:id` отдаёт текущую версию GPX целиком
+// (с правками редактора, если они были). Файл забираем блобом и сохраняем из браузера —
+// так имя файла задаём сами, а не берём id из заголовка сервера. Работает только в браузере
+export async function downloadTrackGpx(track) {
+  const blob = await $fetch(`/api/tracks/${encodeURIComponent(track?.id)}`, {
+    responseType: 'blob'
+  })
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+
+  link.href = url
+  link.download = gpxFileName(track?.name)
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
+
+  // Ссылку освобождаем не сразу: браузер ещё читает файл из блоба
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
 // --- Редактор трека ---------------------------------------------------------
 // Полные точки для редактора приходят сегментами [[ [lon, lat, ele, time], ... ]].
 // Высота и время могут быть null: в GPX их могло не быть. Формат совпадает с тем,

@@ -14,6 +14,7 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useTrackUpload } from '~/composables/useTrackUpload'
 import {
   deleteTrack,
+  downloadTrackGpx,
   fetchTrackOverview,
   fetchTrackSegments,
   isUnauthorized,
@@ -1195,6 +1196,21 @@ async function onRenameTrack({ id, name }) {
   applyTracks({ fit: false })
 }
 
+// Скачивание трека прямо из списка 3D-обзора: сервер отдаёт GPX текущей версии,
+// файл сохраняет браузер. Чужой трек сервер не отдаст, поэтому кнопка есть только
+// у своих строк (canEditTracks) и проверка повторяется здесь же
+async function onDownloadTrack(track) {
+  if (!canEditTracks.value || !track?.id) return
+
+  loadError.value = ''
+
+  try {
+    await downloadTrackGpx(track)
+  } catch (error) {
+    loadError.value = toMessage(error, 'Не удалось скачать трек')
+  }
+}
+
 // Редактор трека — тот же, что на обычной карте (components/TrackEditor.vue):
 // полноэкранный слой со своей Leaflet-картой, поэтому MapLibre под ним не мешает.
 // Править можно только свой трек: у чужого обзора кнопки редактора нет (canEditTracks),
@@ -1584,8 +1600,8 @@ onBeforeUnmount(() => {
         </button>
 
         <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
-             группы по годам, поиск, маленький карандаш у имени, кнопка редактора
-             точек и «×» — всё как в режимах «Треки» и «Heatmap» -->
+             группы по годам, поиск, маленький карандаш у имени, кнопки скачивания
+             и редактора точек и «×» — всё как в режимах «Треки» и «Heatmap» -->
         <TrackList
           class="all-tracks-3d__panel-list"
           :title="panelTitle"
@@ -1597,11 +1613,13 @@ onBeforeUnmount(() => {
           :renameable="canEditTracks"
           :renaming-id="renamingId"
           :editable="canEditTracks"
+          :downloadable="canEditTracks"
           :empty-text="emptyListText"
           @select="focusTrack"
           @remove="onRemoveTrack"
           @rename="onRenameTrack"
           @edit="onListedTrackEdit"
+          @download="onDownloadTrack"
         >
           <!-- Поиск по названию: поле на виду всегда -->
           <template #top>

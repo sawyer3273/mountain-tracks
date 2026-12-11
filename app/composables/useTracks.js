@@ -1,6 +1,7 @@
 import { buildGpx } from '~/utils/gpx'
 import {
   deleteTrack,
+  downloadTrackGpx,
   fetchTracks,
   isUnauthorized,
   renameTrack as renameTrackRequest,
@@ -202,6 +203,19 @@ export function useTracks() {
     return true
   }
 
+  // Скачивание своего трека: сервер отдаёт GPX текущей версии (с правками редактора),
+  // файл сохраняет браузер. Список и карта не меняются — показываем только ошибку,
+  // если трек не отдался
+  async function downloadTrack(track) {
+    errorMessage.value = ''
+
+    try {
+      await downloadTrackGpx(track)
+    } catch (error) {
+      errorMessage.value = toMessage(error, 'Не удалось скачать трек')
+    }
+  }
+
   function selectTrack(id) {
     selectedId.value = tracks.value.some((track) => track.id === id) ? id : null
   }
@@ -344,6 +358,7 @@ export function useTracks() {
     uploadTracks,
     removeTrack,
     renameTrack,
+    downloadTrack,
     selectTrack,
     applyTrackEdit,
     addTrack,
