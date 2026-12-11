@@ -7,7 +7,7 @@ import {
   formatPointsPayload,
   parseGpxPoints,
   parseGpxTrack,
-  resolvePointStep
+  pointStepForGpx
 } from '../../../utils/gpxPoints'
 import { sendPayload } from '../../../utils/payloadResponse'
 
@@ -41,7 +41,9 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const step = resolvePointStep(useRuntimeConfig(event).public.trackPointStep)
+  // Точки для карты: короткий трек (нарисованный вручную) отдаём целиком, длинный
+  // прореживаем — шаг берётся из настроек приложения
+  const step = pointStepForGpx(found.gpx, useRuntimeConfig(event).public.trackPointStep)
 
   return sendPayload(event, {
     key: `points:${found.meta.id}:${step}`,

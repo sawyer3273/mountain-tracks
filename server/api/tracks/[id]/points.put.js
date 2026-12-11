@@ -1,7 +1,7 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
 import { fail, failFromError } from '../../../utils/apiResponse'
 import { getSessionUser } from '../../../utils/session'
-import { parseGpxPoints, resolvePointStep } from '../../../utils/gpxPoints'
+import { parseGpxPoints, pointStepForGpx } from '../../../utils/gpxPoints'
 import { normalizeEditorSegments } from '../../../utils/trackEdit'
 import { updatePoints } from '../../../utils/trackStorage'
 import { refreshPhotosForTrack } from '../../../utils/photoLinking'
@@ -45,7 +45,8 @@ export default defineEventHandler(async (event) => {
     console.error('[tracks] Не удалось обновить привязку фото после правки', error)
   }
 
-  const step = resolvePointStep(useRuntimeConfig(event).public.trackPointStep)
+  // То же правило, что и у /points: нарисованный вручную (короткий) трек отдаём целиком
+  const step = pointStepForGpx(result.gpx, useRuntimeConfig(event).public.trackPointStep)
 
   return {
     ok: true,

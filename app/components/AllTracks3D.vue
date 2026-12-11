@@ -11,6 +11,7 @@ import {
   sortTracksByDate
 } from '#shared/utils/trackDate'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
+import { useTrackUpload } from '~/composables/useTrackUpload'
 import {
   deleteTrack,
   fetchTrackOverview,
@@ -135,6 +136,23 @@ const isPreparingFlight = ref(false)
 const removingId = ref(null)
 // id трека, у которого сейчас сохраняется новое название: его поле ввода заблокировано
 const renamingId = ref(null)
+// Загрузка GPX прямо из 3D-обзора: кнопка та же, что на обычной карте, логика общая
+// (composables/useTrackUpload.js). Здесь — только поле выбора файлов и обновление
+// обзора после сохранения
+const uploadInputEl = ref(null)
+const {
+  isParsing,
+  isUploading,
+  drafts: uploadDrafts,
+  error: uploadError,
+  uploadButtonLabel,
+  openFileDialog,
+  onFileChange,
+  onDraftRename,
+  onDraftDate,
+  saveDrafts,
+  cancelDrafts
+} = useTrackUpload()
 
 // 3D показывает те же треки, что и обычная карта: если в блоке справа выбран
 // другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
@@ -1218,6 +1236,17 @@ function closeTrackEditor() {
 async function onTrackEdited({ meta, segments }) {
   if (!meta?.id) return
 
+  // Трек, нарисованный вручную, в обзоре ещё не значится — выделять и обновлять
+  // нужно именно его. Смотрим чужого пользователя: созданный трек принадлежит
+  // текущему, поэтому сначала возвращаемся к своим — как после загрузки GPX
+  const isNew = !tracks.value.some((track) => track.id === meta.id)
+
+  if (isNew && viewedUserId.value) {
+    showOwnTracks()
+
+    return
+  }
+
   // Докачанные точки этого трека устарели: в редакторе они уже новые
   if (Array.isArray(segments) && segments.length) fullGeometry.set(meta.id, segments)
   else fullGeometry.delete(meta.id)
@@ -1231,12 +1260,52 @@ async function onTrackEdited({ meta, segments }) {
   if (isUnmounted) return
 
   applyTracks({ fit: false })
+
+  // Новый трек сразу открывается карточкой — так же, как после загрузки файла
+  if (isNew) selectTrack(meta.id)
+
   // Фото после правки геометрии могли привязаться к другим точкам трека
   loadPhotos({ force: true })
 }
 
 // Пока карта открыта, пользователь мог выбрать другого человека в блоке справа:
 // в 3D сразу показываем его треки — как и на обычной карте
+// Сохранили выбранные файлы: обзор перечитываем — линии и строки списка берутся
+// с сервера вместе с упрощённой геометрией. Смотрим чужого — сначала возвращаемся
+// к своим трекам: загруженные принадлежат текущему пользователю
+async function onDraftsSave() {
+  const { added } = await saveDrafts()
+
+  if (!added.length) return
+
+  if (viewedUserId.value) {
+    // Обзор перечитает watcher viewedUserId — список своих треков придёт целиком
+    showOwnTracks()
+
+    return
+  }
+
+  await loadOverview()
+
+  if (isUnmounted) return
+
+  // Новый трек сразу выделяем: он же открывается карточкой, как и после загрузки
+  // на обычной карте. Камера остаётся на общем плане, чтобы новый трек было видно
+  selectedId.value = added[0].id
+  applyTracks()
+}
+
+// Ручное создание трека: тот же редактор, что и для правки (components/TrackEditor.vue),
+// только пустой — сохранение в нём создаёт новый трек. Кнопка стоит рядом с загрузкой
+// GPX: оба пути добавляют трек, не выходя из 3D-обзора
+function openNewTrackEditor() {
+  if (authRequired.value) return
+
+  // Пока открыт редактор, облёт по выбранному треку не нужен
+  stopFlightAnim()
+  editorTrack.value = { id: '', name: '' }
+}
+
 watch(viewedUserId, () => {
   reloadOverview()
 })
@@ -1308,7 +1377,38 @@ onBeforeUnmount(() => {
   <div class="all-tracks-3d">
     <div class="all-tracks-3d__toolbar">
       <div class="all-tracks-3d__actions">
+        <!-- Загрузка GPX: та же кнопка и та же панель черновиков, что на обычной
+             карте, — треки можно добавить, не выходя из 3D-обзора -->
         <button
+          type="button"
+          class="all-tracks-3d__button all-tracks-3d__button--upload"
+          :disabled="isParsing || isUploading || authRequired"
+          :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
+          @click="openFileDialog(uploadInputEl)"
+        >
+          {{ uploadButtonLabel }}
+        </button>
+        <input
+          ref="uploadInputEl"
+          class="all-tracks-3d__upload-input"
+          type="file"
+          accept=".gpx,application/gpx+xml"
+          multiple
+          @change="onFileChange"
+        >
+        <!-- Второй способ добавить трек: нарисовать его вручную в том же редакторе,
+             что и правка точек, — файл для этого не нужен -->
+        <button
+          type="button"
+          class="all-tracks-3d__button all-tracks-3d__button--upload"
+          :disabled="authRequired"
+          :title="authRequired ? 'Войдите, чтобы создавать треки' : undefined"
+          @click="openNewTrackEditor"
+        >
+          Создать трек
+        </button>
+        <button
+         v-if="false"
           type="button"
           class="all-tracks-3d__button"
           :disabled="!isMapReady || !tracks.length"
@@ -1351,6 +1451,22 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
+
+    <!-- Ошибка чтения файлов и черновики выбранных треков: та же панель, что и на
+         обычной карте (components/TrackDrafts.vue) -->
+    <p v-if="uploadError" class="all-tracks-3d__upload-error" role="alert">
+      {{ uploadError }}
+    </p>
+
+    <TrackDrafts
+      v-if="uploadDrafts.length"
+      :drafts="uploadDrafts"
+      :is-saving="isUploading"
+      @rename="onDraftRename"
+      @date="onDraftDate"
+      @save="onDraftsSave"
+      @cancel="cancelDrafts"
+    />
 
     <div class="all-tracks-3d__body">
       <div class="all-tracks-3d__map-wrap">
@@ -1670,8 +1786,34 @@ onBeforeUnmount(() => {
 }
 
 .all-tracks-3d__button:focus-visible {
-  outline: 2px solid #93c5fd;
+  outline: 2px solid #040404;
   outline-offset: 2px;
+}
+
+/* Поле выбора GPX скрытое: его открывает кнопка загрузки */
+.all-tracks-3d__upload-input {
+  display: none;
+}
+
+/* Загрузка GPX — та же синяя кнопка, что и на обычной карте (components/TrackMap.vue):
+   действие заметное и не путается с нейтральными «Показать все» и «Пролёт» */
+.all-tracks-3d__button--upload {
+  background: #2b6cb0;
+  color: #fff;
+}
+
+.all-tracks-3d__button--upload:hover:not(:disabled) {
+  background: #2c5282;
+}
+
+/* Ошибка чтения файлов и сохранения — та же плашка, что и на обычной карте */
+.all-tracks-3d__upload-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fff5f5;
+  color: #c53030;
+  font-size: 14px;
 }
 
 .all-tracks-3d__button--primary {

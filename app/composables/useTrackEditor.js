@@ -337,6 +337,15 @@ export function useTrackEditor() {
     if (!Number.isFinite(nextLon) || !Number.isFinite(nextLat)) return null
     if (nextLon < -180 || nextLon > 180 || nextLat < -90 || nextLat > 90) return null
 
+    // Новый трек начинается с пустого состояния: первая точка открывает первую
+    // линию, а дальше клики работают как обычно — дописываются в её конец
+    if (!segments.value.some((segment) => segment.length)) {
+      commit([[[nextLon, nextLat, null, null]]])
+      selected.value = { seg: 0, index: 0 }
+
+      return { seg: 0, index: 0, existing: false, edge: 'start' }
+    }
+
     const gap = nearestLineGap(segments.value, nextLon, nextLat)
 
     if (!gap) return null

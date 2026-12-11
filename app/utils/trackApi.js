@@ -316,3 +316,15 @@ export async function restoreTrackPoints(trackId) {
   return editorSaveResult(data, trackId)
 }
 
+// Новый трек, нарисованный вручную в редакторе: точек из GPX здесь нет, поэтому
+// сервер собирает файл сам по присланным точкам и возвращает метаданные с готовым id.
+// Ответ разбирается так же, как сохранение правок: точки уже прорежены для карты
+export async function createTrackFromPoints({ name, startedAt = null, segments }) {
+  const data = await $fetch('/api/tracks/manual', {
+    method: 'POST',
+    body: { name, startedAt, segments }
+  })
+
+  return editorSaveResult(data, data?.track?.id)
+}
+

@@ -230,6 +230,20 @@ export function useTracks() {
     return found
   }
 
+  // Трек, нарисованный вручную в редакторе: сервер уже посчитал метрики и вернул
+  // метаданные, поэтому кладём трек первым в список и сразу открываем его — так же,
+  // как после загрузки GPX
+  function addTrack(meta, segments) {
+    if (!meta?.id) return null
+
+    const track = { ...trackFromMeta(meta), segments: Array.isArray(segments) ? segments : [] }
+
+    tracks.value = [track, ...tracks.value.filter((item) => item.id !== track.id)]
+    selectedId.value = track.id
+
+    return track
+  }
+
   // Переносим треки прошлой версии на сервер; перенесённые из localStorage удаляем
   async function migrateLegacyTracks() {
     const pending = legacyTracks.value
@@ -332,6 +346,7 @@ export function useTracks() {
     renameTrack,
     selectTrack,
     applyTrackEdit,
+    addTrack,
     migrateLegacyTracks
   }
 }

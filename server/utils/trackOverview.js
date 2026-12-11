@@ -113,13 +113,24 @@ function countPoints(lines) {
   return lines.reduce((sum, line) => sum + line.length, 0)
 }
 
+// В обзор попадают только линии и только с округлёнными координатами
+function toOverviewLines(lines) {
+  return lines
+    .filter((line) => line.length > 1)
+    .map((line) => line.map(roundPoint))
+}
+
 // Упрощаем все сегменты трека и укладываемся в лимит точек: сначала растёт допуск,
-// потом линии прореживаются равномерно. Пустые сегменты в обзор не попадают
+// потом линии прореживаются равномерно. Пустые сегменты в обзор не попадают.
+// Короткие треки (нарисованные вручную в редакторе) не упрощаем вовсе: точек в них
+// немного, а каждая — вершина рисунка, которую допуск 11 м выбрасывал бы зазря
 export function simplifySegments(segments) {
   const lines = (Array.isArray(segments) ? segments : [])
     .filter((line) => Array.isArray(line) && line.length > 1)
 
   if (!lines.length) return []
+
+  if (countPoints(lines) <= MAX_OVERVIEW_POINTS) return toOverviewLines(lines)
 
   let tolerance = SIMPLIFY_TOLERANCE
   let result = lines.map((line) => simplifyLine(line, tolerance))
@@ -137,9 +148,7 @@ export function simplifySegments(segments) {
     guard += 1
   }
 
-  return result
-    .filter((line) => line.length > 1)
-    .map((line) => line.map(roundPoint))
+  return toOverviewLines(result)
 }
 
 // Границы линии: [[minLon, minLat], [maxLon, maxLat]] или null, если точек нет

@@ -7,6 +7,11 @@
 // По умолчанию — каждая пятая точка
 const DEFAULT_POINT_STEP = 5
 
+// Треки, нарисованные вручную, состоят из кликов: точек в них немного, но каждая —
+// вершина рисунка, и шаг 5 съедал бы до 80% линии. Такие треки отдаём целиком,
+// пока они укладываются в лимит (400 точек — это ~9 КБ JSON, экономить нечего)
+export const MAX_FULL_POINTS = 400
+
 // Шаг прореживания — та же настройка, что и у клиента (NUXT_PUBLIC_TRACK_POINT_STEP):
 // 1 — все точки, пустое или некорректное значение — значение по умолчанию
 export function resolvePointStep(value) {
@@ -15,6 +20,20 @@ export function resolvePointStep(value) {
   const step = Math.floor(Number(value))
 
   return Number.isFinite(step) && step >= 1 ? step : DEFAULT_POINT_STEP
+}
+
+const POINT_TAG_RE = /<(?:trkpt|rtept)\b/gi
+
+// Сколько точек в GPX: считаем сами теги, не разбирая файл в массивы — для
+// мегабайтных треков это в разы дешевле полного разбора
+export function countGpxPoints(gpx) {
+  return String(gpx ?? '').match(POINT_TAG_RE)?.length ?? 0
+}
+
+// Шаг прореживания именно для этого трека: короткие треки (нарисованные вручную
+// в редакторе) отдаём целиком, длинные — с шагом из настроек приложения
+export function pointStepForGpx(gpx, configuredValue) {
+  return countGpxPoints(gpx) <= MAX_FULL_POINTS ? 1 : resolvePointStep(configuredValue)
 }
 
 // Точка трека или маршрута: <trkpt .../> , <trkpt ...>...</trkpt> , <rtept ...>

@@ -958,12 +958,8 @@ async function onConvertGroup(group) {
   font-size: 13px;
 }
 
-.photos-page__select:disabled {
-  cursor: progress;
-  opacity: 0.6;
-}
-
-/* Фильтр «Все фото»: список треков шире, чем поле спорной привязки в карточке */
+/* Список выбора в фильтре страницы — единственное поле select на странице:
+   привязка фото к треку правится в редакторе фото (карандаш), а не в карточке */
 .photos-page__select--filter {
   width: 100%;
   min-width: 0;

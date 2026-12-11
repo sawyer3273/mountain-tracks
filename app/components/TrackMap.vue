@@ -1,20 +1,15 @@
 <script setup>
 import { naismithMinutes } from '#shared/utils/trackCalories'
 import {
-  dateInputValue,
-  discoverStartDate,
   formatTrackDate,
   groupTracksByYear,
-  isoFromDateInput,
-  sortTracksByDate,
-  trackDateIso
+  sortTracksByDate
 } from '#shared/utils/trackDate'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
+import { useTrackUpload } from '~/composables/useTrackUpload'
 import { buildHeatPoints } from '~/utils/heatPoints'
-import { findKeyPoints, parseGpx } from '~/utils/gpx'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
 import { isUnauthorized, searchAllTracks, toMessage } from '~/utils/trackApi'
-import { decimateSegments, trackPointStep } from '~/utils/trackPoints'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -79,6 +74,7 @@ const {
   renameTrack,
   selectTrack,
   applyTrackEdit,
+  addTrack,
   migrateLegacyTracks
 } = useTracks()
 
@@ -142,12 +138,21 @@ const mapEl = ref(null)
 const fileInputEl = ref(null)
 // График высоты: его методы нужны, чтобы подсвечивать точку при наведении на линию
 const profileEl = ref(null)
-// Разбор выбранных файлов; отправку на сервер показывает isUploading из useTracks
-const isParsing = ref(false)
-// Разобранные файлы ждут подтверждения названия: на сервер они уйдут по кнопке «Сохранить»
-const drafts = ref([])
-// Счётчик ключей: у выбранного файла нет собственного идентификатора
-let draftSeq = 0
+// Загрузка GPX общая с 3D-обзором: выбор файлов, разбор, черновики и отправка —
+// в composables/useTrackUpload.js, здесь только разметка и переход к загруженному
+// треку. isUploading и authRequired уже пришли из useTracks — они те же
+const {
+  isParsing,
+  drafts,
+  error: uploadError,
+  uploadButtonLabel,
+  openFileDialog,
+  onFileChange,
+  onDraftRename,
+  onDraftDate,
+  saveDrafts,
+  cancelDrafts
+} = useTrackUpload()
 const errorMessage = ref('')
 // id трека, который сейчас удаляется: кнопка «×» на это время недоступна
 const removingId = ref(null)
@@ -156,9 +161,6 @@ const renamingId = ref(null)
 // Вид карты (треки или тепловая карта) живёт в общем состоянии: переключатель
 // стоит над картой, а выбор переживает переход в 3D-обзор и обратно
 const { viewMode, isHeatMode, setViewMode, readStoredViewMode } = useMapViewMode()
-// Шаг прореживания точек при отрисовке: NUXT_PUBLIC_TRACK_POINT_STEP,
-// по умолчанию каждая пятая точка — см. app/utils/trackPoints.js
-const pointStep = trackPointStep()
 
 let map = null
 let leaflet = null
@@ -458,6 +460,16 @@ function onListedTrackEdit(track) {
   openTrackEditor(track)
 }
 
+// Ручное создание трека: тот же редактор, только пустой — сохранение в нём создаёт
+// новый трек (POST /api/tracks/manual). Кнопка стоит рядом с загрузкой GPX: оба
+// пути добавляют трек в список и сразу открывают его
+function openNewTrackEditor() {
+  if (authRequired.value) return
+
+  is3dOpen.value = false
+  editorTrack.value = { id: '', name: '' }
+}
+
 function closeTrackEditor() {
   editorTrack.value = null
 }
@@ -467,7 +479,16 @@ function closeTrackEditor() {
 async function onTrackEdited({ meta, segments }) {
   if (!meta?.id) return
 
-  applyTrackEdit(meta.id, meta, segments)
+  // Трек, нарисованный вручную, в списке ещё не значится — добавляем его первым,
+  // как после загрузки GPX. Открытые чужие треки при этом уступают место своим:
+  // новый трек принадлежит текущему пользователю
+  if (!applyTrackEdit(meta.id, meta, segments)) {
+    if (isOtherUserActive.value) clearActiveUser()
+
+    addTrack(meta, segments)
+    syncRoute()
+  }
+
   await loadPhotos({ force: true })
 }
 
@@ -478,18 +499,6 @@ function profileLineHandlers() {
     mousemove: (event) => profileEl.value?.highlightNearest(event.latlng),
     mouseout: () => profileEl.value?.clearHighlight()
   }
-}
-
-// Текст кнопки загрузки: показываем, на каком шаге она сейчас
-const uploadButtonLabel = computed(() => {
-  if (isParsing.value) return 'Читаем файлы…'
-  if (isUploading.value) return 'Сохраняем на сервере…'
-
-  return 'Выбрать GPX-файлы'
-})
-
-function openFileDialog() {
-  fileInputEl.value?.click()
 }
 
 // Отрезки трека в формате Leaflet: [lat, lon]. Слишком короткие рисовать нечего
@@ -1279,203 +1288,12 @@ function onViewModeChange(next) {
   setViewMode(next)
 }
 
-// Название из имени файла: запасной вариант, пока карта не подсказала своё
-function baseNameOf(fileName) {
-  return fileName.replace(/\.[^.]+$/, '').trim()
-}
-
-// Разбираем один GPX-файл в черновик: текст уйдёт на сервер после подтверждения названия,
-// точки для карты берём прореженными — как и у треков, загруженных с сервера
-async function readDraft(file) {
-  const gpx = await file.text()
-
-  // parseGpx бросает ошибку с текстом для пользователя, если файл не разобрался
-  const { segments, distanceKm, ascentM, name: gpxName } = parseGpx(gpx)
-  // Название подбираем по всем точкам, а не по прореженным: вершина может попасть
-  // между ними
-  const { start, highest } = findKeyPoints(segments)
-  // Дату похода ищем теми же правилами, что и сервер: в форме сразу стоит та дата,
-  // которая попадёт в метаданные, и её можно поправить
-  const { startedAt, dateSource } = discoverStartDate(gpx)
-  const date = dateInputValue(startedAt)
-
-  return {
-    key: (draftSeq += 1),
-    fileName: file.name,
-    gpx,
-    gpxName,
-    segments: decimateSegments(segments, pointStep),
-    distanceKm,
-    ascentM,
-    start,
-    highest,
-    // Пока название не подобрано, в поле стоит название из GPX, иначе — имя файла
-    name: gpxName || baseNameOf(file.name) || 'Новый трек',
-    edited: false,
-    // Откуда взялось название: 'peak' | 'area' | 'gpx' | 'filename'
-    source: '',
-    // Дата похода: значение для <input type="date">, исходное значение (чтобы понять,
-    // что её изменили) и источник — 'gpx' | 'metadata' | 'upload'
-    date,
-    dateInitial: date,
-    dateSource,
-    dateEdited: false,
-    isSuggesting: false
-  }
-}
-
-// Спрашиваем название у сервера: он сходит в Nominatim, а если не получится — вернёт
-// название из GPX или имя файла, так что ошибка запроса ничего не ломает
-async function suggestDraftName(draft) {
-  // Ни старта, ни высоты нет — подбирать не по чему, остаётся название из файла
-  if (!draft.start && !draft.highest) return
-
-  draft.isSuggesting = true
-
-  try {
-    const { name, source } = await $fetch('/api/track-name', {
-      method: 'POST',
-      body: {
-        start: draft.start,
-        highest: draft.highest,
-        fileName: draft.fileName,
-        gpxName: draft.gpxName
-      }
-    })
-
-    // Черновик уже сохранили или убрали — ответ не нужен
-    if (!drafts.value.some((item) => item.key === draft.key)) return
-
-    // Введённое пользователем название не перезаписываем
-    if (!draft.edited && typeof name === 'string' && name.trim()) {
-      draft.name = name.trim()
-      draft.source = typeof source === 'string' ? source : ''
-    }
-  } catch {
-    // Подсказка не пришла — остаётся название из GPX или имя файла
-  } finally {
-    draft.isSuggesting = false
-  }
-}
-
-async function onFileChange(event) {
-  // Пользователь может выбрать сразу несколько файлов
-  const files = Array.from(event.target.files ?? [])
-  // Сбрасываем input, чтобы повторный выбор тех же файлов снова вызывал change
-  event.target.value = ''
-
-  if (!files.length) return
-
-  errorMessage.value = ''
-  isParsing.value = true
-
-  const parsed = []
-  const failed = []
-
-  try {
-    // Файлы читаем по очереди: так понятно, какой именно файл не разобрался,
-    // и в памяти не оказываются сразу все тексты GPX
-    for (const file of files) {
-      try {
-        parsed.push(await readDraft(file))
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : 'не удалось прочитать'
-        failed.push(`${file.name} (${reason})`)
-      }
-    }
-  } finally {
-    isParsing.value = false
-  }
-
-  // Неразобранные файлы не мешают остальным — просто перечисляем их в ошибке
-  if (failed.length) errorMessage.value = `Не удалось прочитать: ${failed.join('; ')}`
-
-  if (!parsed.length) return
-
-  // Черновики показываем сразу с именем файла, названия по карте придут следом.
-  // Дальше работаем с реактивными копиями из drafts: правки должны попадать в разметку
-  drafts.value = [...drafts.value, ...parsed]
-
-  const added = drafts.value.slice(-parsed.length)
-
-  // Подбираем названия по очереди: сервер и сам сдерживает внешние запросы,
-  // но пачку параллельных запросов ему отправлять незачем
-  for (const draft of added) {
-    await suggestDraftName(draft)
-  }
-}
-
-// Пользователь правит поле: его вариант названия важнее подсказки
-function onDraftRename(key, value) {
-  const draft = drafts.value.find((item) => item.key === key)
-  if (!draft) return
-
-  draft.name = value
-  draft.edited = true
-}
-
-// Правка даты похода: своё значение важнее найденного в GPX. Вернули исходную
-// дату — значит ничего не меняли, и источник останется прежним
-function onDraftDate(key, value) {
-  const draft = drafts.value.find((item) => item.key === key)
-  if (!draft) return
-
-  draft.date = value
-  draft.dateEdited = value !== draft.dateInitial
-}
-
-// Выбранная в календаре дата в виде ISO; null — поле пустое или дата вне границ
-// (раньше 2000 года, позже завтрашнего дня)
-function draftStartedAt(draft) {
-  const iso = isoFromDateInput(draft.date)
-
-  return iso && trackDateIso(iso) ? iso : null
-}
-
-// Сохраняем на сервер ровно то, что осталось в полях ввода
+// Сохранили файлы на сервер: useTracks уже показал первый загруженный трек, а
+// ссылка в адресе должна вести на него — как при открытии трека из списка
 async function onDraftsSave() {
-  // Непоправленную дату не отправляем — её определит сервер по GPX. Изменённую
-  // отправляем как startedAt: сервер запишет её и поставит источник "manual"
-  const changed = drafts.value.filter((draft) => draft.dateEdited)
-  const badDate = changed.find((draft) => !draftStartedAt(draft))
+  const { added } = await saveDrafts()
 
-  if (badDate) {
-    const title = badDate.name.trim() || badDate.fileName
-
-    errorMessage.value = `Проверьте дату похода у трека «${title}»: не раньше 2000 года и не позже завтрашнего дня`
-
-    return
-  }
-
-  const payloads = drafts.value.map((draft) => ({
-    name: draft.name.trim() || baseNameOf(draft.fileName) || 'Новый трек',
-    gpx: draft.gpx,
-    startedAt: draft.dateEdited ? draftStartedAt(draft) : null,
-    distanceKm: draft.distanceKm,
-    ascentM: draft.ascentM,
-    segments: draft.segments
-  }))
-
-  errorMessage.value = ''
-
-  const { added, failed } = await uploadTracks(payloads)
-
-  // Файлы уже на сервере (или получили отказ) — держать их в памяти незачем
-  drafts.value = []
-
-  if (failed.length) {
-    errorMessage.value = added.length
-      ? `Загружено ${added.length} из ${payloads.length}. Не удалось: ${failed.join('; ')}`
-      : `Не удалось загрузить: ${failed.join('; ')}`
-  }
-
-  // Загруженный трек сразу открывается — пусть ссылка в адресе ведёт на него
-  syncRoute()
-}
-
-// Отмена: разобранные файлы выбрасываем, на сервер ничего не уходит
-function onDraftsCancel() {
-  drafts.value = []
+  if (added.length) syncRoute()
 }
 
 // Приближаем карту к одному треку: в режиме линий по сегментам, в Heatmap по точкам
@@ -1755,7 +1573,7 @@ onBeforeUnmount(() => {
         class="track-map__button"
         :disabled="isParsing || isUploading || authRequired"
         :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
-        @click="openFileDialog"
+        @click="openFileDialog(fileInputEl)"
       >
         {{ uploadButtonLabel }}
       </button>
@@ -1767,6 +1585,17 @@ onBeforeUnmount(() => {
         multiple
         @change="onFileChange"
       >
+      <!-- Второй путь добавить трек: нарисовать его вручную в том же редакторе,
+           что и правка точек, — файл для этого не нужен -->
+      <button
+        type="button"
+        class="track-map__button"
+        :disabled="authRequired"
+        :title="authRequired ? 'Войдите, чтобы создавать треки' : undefined"
+        @click="openNewTrackEditor"
+      >
+        Создать трек
+      </button>
       <!-- Вид карты: линии треков, тепловая карта или обзор всех треков в 3D -->
       <MapViewModes
         class="track-map__modes"
@@ -1787,6 +1616,10 @@ onBeforeUnmount(() => {
       </NuxtLink>
     </p>
 
+    <!-- Черновики выбранных файлов и ошибка чтения: кнопка и панель — на месте,
+         логика общая с 3D-обзором (composables/useTrackUpload.js) -->
+    <p v-if="uploadError" class="track-map__error" role="alert">{{ uploadError }}</p>
+
     <TrackDrafts
       v-if="drafts.length"
       :drafts="drafts"
@@ -1794,7 +1627,7 @@ onBeforeUnmount(() => {
       @rename="onDraftRename"
       @date="onDraftDate"
       @save="onDraftsSave"
-      @cancel="onDraftsCancel"
+      @cancel="cancelDrafts"
     />
 
     <!-- Карта с профилем слева, список треков — вертикальной панелью справа,

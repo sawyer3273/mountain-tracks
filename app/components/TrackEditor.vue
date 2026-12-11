@@ -4,10 +4,16 @@
 // Работает только со своим треком: список своих треков и так требует сессии,
 // чужие треки на карте редактор не открывает.
 //
+// Тот же редактор создаёт и новый трек: если trackId не передан, он открывается
+// пустым, клики по карте ставят точки, а сохранение собирает трек на сервере
+// (POST /api/tracks/manual) — в нём же задаются название и дата похода.
+//
 // Точки приходят с сервера целиком (GET /points?full=1) в компактном виде
 // [lon, lat, ele, time] и в том же виде уходят обратно при сохранении.
+import { dateInputValue, isoFromDateInput, maxDateInput, trackDateIso } from '#shared/utils/trackDate'
 import { useTrackEditor } from '~/composables/useTrackEditor'
 import {
+  createTrackFromPoints,
   fetchTrackFullPoints,
   restoreTrackPoints,
   saveTrackPoints,
@@ -16,13 +22,17 @@ import {
 import 'leaflet/dist/leaflet.css'
 
 const props = defineProps({
-  // Трек, который правим: точки запрашиваются заново при открытии
-  trackId: { type: String, required: true },
+  // Трек, который правим: точки запрашиваются заново при открытии. Без id редактор
+  // открывается пустым — сохранение создаст новый трек
+  trackId: { type: String, default: '' },
   // Название для заголовка; после сохранения берётся из ответа сервера
   trackName: { type: String, default: '' }
 })
 
 const emit = defineEmits(['close', 'saved'])
+
+// Нового трека ещё нет на сервере: редактор работает как «создать», а не «править»
+const isCreating = computed(() => !props.trackId)
 
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
@@ -110,7 +120,8 @@ const {
 
 const mapEl = ref(null)
 const closeButtonEl = ref(null)
-const isLoading = ref(true)
+// Новый трек нечего грузить с сервера: редактор сразу готов к кликам по карте
+const isLoading = ref(!isCreating.value)
 const isSaving = ref(false)
 const isRestoring = ref(false)
 const loadError = ref('')
@@ -121,13 +132,26 @@ const statusMessage = ref('')
 const confirmState = ref('')
 const hasOriginal = ref(false)
 const name = ref(props.trackName)
+// Дата похода нового трека: в нарисованном вручную треке времени точек нет, поэтому
+// её выбирают в форме. По умолчанию — сегодняшний день
+const date = ref(isCreating.value ? dateInputValue(Date.now()) : '')
+const maxDate = maxDateInput()
 // Текущий масштаб карты: от него зависит, показывать ли маркеры точек
 const zoom = ref(0)
 
 const isBusy = computed(() => isLoading.value || isSaving.value || isRestoring.value)
-const dialogLabel = computed(() => (name.value ? `Редактор трека ${name.value}` : 'Редактор трека'))
+const dialogLabel = computed(() => {
+  if (isCreating.value) return 'Новый трек'
+
+  return name.value ? `Редактор трека ${name.value}` : 'Редактор трека'
+})
 const modeHint = computed(() => MODE_HINTS[mode.value] ?? '')
 const isZoomLow = computed(() => zoom.value > 0 && zoom.value < POINTS_MIN_ZOOM)
+// Сохранять есть что: в новом треке — когда нарисована хотя бы одна линия,
+// в существующем — когда остались несохранённые правки
+const canSave = computed(() =>
+  isCreating.value ? lineSegmentCount.value > 0 : isDirty.value
+)
 
 const selectedPoint = computed(() => {
   const item = selected.value
@@ -168,6 +192,14 @@ function formatElevation(value) {
 
 function formatPointTime(value) {
   return Number.isFinite(value) ? new Date(value).toLocaleString('ru-RU') : ''
+}
+
+// Выбранная в календаре дата → ISO; null — поле пустое или дата вне границ
+// (раньше 2000 года, позже завтрашнего дня)
+function startedAtIso() {
+  const iso = isoFromDateInput(date.value)
+
+  return iso && trackDateIso(iso) ? iso : null
 }
 
 // --- Карта Leaflet ---------------------------------------------------------
@@ -669,6 +701,54 @@ async function reload({ fit = false } = {}) {
   }
 }
 
+// Создание трека, нарисованного вручную: GPX, метрики и bbox собирает сервер по
+// точкам, а название и дату похода задаёт форма. После создания редактор закрывается —
+// новый трек уже стоит первым в списке и открыт (где именно — решает компонент карты)
+async function createTrack() {
+  const trackName = name.value.trim()
+
+  if (!trackName) {
+    actionError.value = 'Укажите название трека'
+
+    return false
+  }
+
+  const startedAt = startedAtIso()
+
+  if (!startedAt) {
+    actionError.value = 'Проверьте дату похода: не раньше 2000 года и не позже завтрашнего дня'
+
+    return false
+  }
+
+  isSaving.value = true
+  statusMessage.value = 'Сохраняем трек…'
+
+  try {
+    const result = await createTrackFromPoints({
+      name: trackName,
+      startedAt,
+      segments: segmentsForSave()
+    })
+
+    if (result.meta?.name) name.value = result.meta.name
+
+    markSaved()
+    emitSaved(result)
+    statusMessage.value = 'Трек создан'
+    emit('close')
+
+    return true
+  } catch (error) {
+    actionError.value = toMessage(error, 'Не удалось создать трек')
+    statusMessage.value = ''
+
+    return false
+  } finally {
+    isSaving.value = false
+  }
+}
+
 async function onSaveRequest({ closeAfter = false } = {}) {
   if (isBusy.value) return false
 
@@ -682,6 +762,9 @@ async function onSaveRequest({ closeAfter = false } = {}) {
 
     return false
   }
+
+  // Нового трека на сервере ещё нет: сохранение здесь — это создание
+  if (isCreating.value) return createTrack()
 
   isSaving.value = true
   statusMessage.value = 'Сохраняем трек…'
@@ -831,7 +914,11 @@ onMounted(async () => {
 
   zoom.value = map.getZoom()
 
-  await reload({ fit: true })
+  // Новый трек: точек с сервера нет — сразу включаем режим «Добавить точку»,
+  // чтобы первый клик по карте начал линию
+  if (isCreating.value) setMode('add')
+  else await reload({ fit: true })
+
   closeButtonEl.value?.focus()
 })
 
@@ -868,8 +955,8 @@ watch(boxSelection, renderBoxSelection)
       <header class="track-editor__bar">
         <div class="track-editor__heading">
           <p class="track-editor__title">
-            {{ name || 'Трек' }}
-            <span class="track-editor__subtitle">· редактор</span>
+            {{ isCreating ? 'Новый трек' : name || 'Трек' }}
+            <span class="track-editor__subtitle">· {{ isCreating ? 'создание' : 'редактор' }}</span>
           </p>
           <p class="track-editor__counters">
             <span>Точек: {{ formatCount(pointCount) }}</span>
@@ -883,14 +970,34 @@ watch(boxSelection, renderBoxSelection)
           </p>
         </div>
 
+        <!-- Новый трек: название и дата похода задаются здесь — взять их неоткуда,
+             времени точек и имени файла у нарисованного вручную трека нет -->
+        <div v-if="isCreating" class="track-editor__fields">
+          <label class="track-editor__field track-editor__field--text">
+            <span>Название</span>
+            <input
+              v-model="name"
+              type="text"
+              maxlength="120"
+              placeholder="Например, Кругозор Мурды"
+              :disabled="isBusy"
+            >
+          </label>
+
+          <label class="track-editor__field">
+            <span>Дата похода</span>
+            <input v-model="date" type="date" :max="maxDate" :disabled="isBusy">
+          </label>
+        </div>
+
         <div class="track-editor__bar-actions">
           <button
             type="button"
             class="track-editor__button track-editor__button--primary"
-            :disabled="isBusy || !isDirty"
+            :disabled="isBusy || !canSave"
             @click="onSaveRequest()"
           >
-            {{ isSaving ? 'Сохраняем…' : 'Сохранить' }}
+            {{ isSaving ? 'Сохраняем…' : isCreating ? 'Создать трек' : 'Сохранить' }}
           </button>
           <button type="button" class="track-editor__button" @click="onCloseRequest">
             Отмена
@@ -1007,8 +1114,14 @@ watch(boxSelection, renderBoxSelection)
           </button>
         </div>
 
-        <p v-else-if="isZoomLow" class="track-editor__note track-editor__note--top">
+        <p v-else-if="isZoomLow && !isCreating" class="track-editor__note track-editor__note--top">
           Приблизьте карту до масштаба {{ POINTS_MIN_ZOOM }}, чтобы точки стали доступны
+        </p>
+
+        <!-- Новый трек: пока не поставлена первая точка, подсказываем, что делать.
+             В режиме правки такой подсказки нет — там точки уже нарисованы -->
+        <p v-else-if="isCreating && !pointCount" class="track-editor__note track-editor__note--top">
+          Кликните по карте: первая точка начнёт трек, следующие продлят линию
         </p>
 
         <p
@@ -1232,6 +1345,41 @@ watch(boxSelection, renderBoxSelection)
   min-width: 3ch;
   font-variant-numeric: tabular-nums;
   color: #f1f5f9;
+}
+
+/* Новый трек: единственные поля формы в редакторе — название и дата похода.
+   Поле названия тянется, дата занимает своё — на узком экране строка переносится */
+.track-editor__fields {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 260px;
+  gap: 12px;
+  align-items: center;
+}
+
+.track-editor__fields .track-editor__field input {
+  padding: 5px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.track-editor__fields .track-editor__field input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+.track-editor__field--text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.track-editor__field--text input {
+  width: 100%;
+  min-width: 0;
 }
 
 .track-editor__button {
