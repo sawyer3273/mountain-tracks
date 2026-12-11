@@ -5,7 +5,7 @@ import { fail, failFromError } from '../../../utils/apiResponse'
 import { listEmbedPhotos } from '../../../utils/embedPhotos'
 import { sendPayload } from '../../../utils/payloadResponse'
 import { trackGeometry } from '../../../utils/trackStorage'
-import { assertEmbedAccess, markWidgetView } from '../../../utils/widgetAccess'
+import { assertEmbedAccess } from '../../../utils/widgetAccess'
 import { parseWidgetSettings } from '../../../utils/widgets'
 
 // Данные трека для встроенного виджета: упрощённая линия, габариты, метрики
@@ -52,9 +52,9 @@ export default defineEventHandler(async (event) => {
     return fail(event, 403, 'Этот трек закрыт для встраивания')
   }
 
-  // Показ считаем здесь: страница виджета ничего своего не присылает,
-  // а повторы в пределах получаса отсекает markWidgetView
-  markWidgetView(event, widget.id, found.track.id)
+  // Показ считает отдельный эндпоинт /api/embed/view: страница виджета шлёт
+  // отметку, когда 3D-карта действительно загрузилась. Здесь её быть не должно —
+  // иначе один показ считался бы дважды, и «Повторить» добавлял бы показы
 
   const options = embedOptions(getQuery(event), parseWidgetSettings(widget.settings))
   const track = found.track

@@ -22,6 +22,9 @@ const props = defineProps({
   texts: { type: Object, default: () => ({}) }
 })
 
+// Карта загрузилась: страница по этому событию отмечает показ виджета
+const emit = defineEmits(['ready'])
+
 const config = useRuntimeConfig()
 
 const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
@@ -215,6 +218,8 @@ function prepareView() {
   viewPrepared = true
   isReady.value = true
   isLoading.value = false
+  // Показ виджета отмечает страница — ровно один раз за открытие окна
+  emit('ready')
   // Иконка курсора нужна до первого облёта: добавить её можно только по загруженному стилю
   addFlightCursorImage(map)
   createPhotoMarkers()

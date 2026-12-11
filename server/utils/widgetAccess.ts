@@ -1,17 +1,19 @@
-// Проверка доступа к данным виджета: ключ, активность, план владельца, домен
-// страницы и лимиты запросов. Здесь же счётчик показов.
+// Проверка доступа к виджету: ключ, активность, план владельца, домен страницы
+// и лимиты запросов. Счётчик показов — отдельно, в registerWidgetView
+// (server/utils/widgets.ts): отметку присылает страница, когда карта загрузилась
 //
 // Домен проверяем по хосту, который страница виджета узнала у браузера
 // (window.location.ancestorOrigins или document.referrer) и прислала заголовком
 // X-MT-Parent-Host: запросы из iframe приходят с нашим же Referer, поэтому
 // по нему чужой сайт не отличить от нашего. Прямой запрос к /api/embed/* без
-// этого заголовка — не из виджета, и данные ему не нужны.
+// этого заголовка — не из виджета, и данные ему не нужны. Исключение — виджет
+// «без ограничений по домену» (в списке '*': сверять нечего, хост не обязателен).
 import { createError, getHeader, getQuery, getRequestIP, getRequestURL, type H3Event } from 'h3'
-import { domainAllowed, hostFromOrigin, normalizeDomain, readDomainList } from '#shared/utils/widgetDomains'
+import { allowsAnyDomain, domainAllowed, hostFromOrigin, normalizeDomain, readDomainList } from '#shared/utils/widgetDomains'
 import { readWidgetKey } from '#shared/utils/widgetKeys'
 import type { Widget } from './db'
 import { hitLimit } from './rateLimit'
-import { canCreateWidgets, findActiveWidgetByKey, registerWidgetView } from './widgets'
+import { canCreateWidgets, findActiveWidgetByKey } from './widgets'
 
 export const PARENT_HOST_HEADER = 'x-mt-parent-host'
 
@@ -112,34 +114,22 @@ export function assertEmbedAccess(event: H3Event): EmbedAccess {
   }
 
   const host = requestParentHost(event)
+  const domains = readDomainList(found.widget.allowedDomains)
 
-  if (!host) {
-    throw createError({ statusCode: 403, message: 'Не удалось определить домен страницы с виджетом' })
-  }
+  // Виджет «без ограничений по домену» проверять не с чем: страница может
+  // прятать Referer, а браузер — не знать ancestorOrigins, и это нормально
+  if (!allowsAnyDomain(domains)) {
+    if (!host) {
+      throw createError({ statusCode: 403, message: 'Не удалось определить домен страницы с виджетом' })
+    }
 
-  const own = ownHosts(event)
-  const allowed = own.includes(host) || domainAllowed(host, readDomainList(found.widget.allowedDomains))
+    const own = ownHosts(event)
+    const allowed = own.includes(host) || domainAllowed(host, domains)
 
-  if (!allowed) {
-    throw createError({ statusCode: 403, message: `Домен ${host} не разрешён для этого виджета` })
+    if (!allowed) {
+      throw createError({ statusCode: 403, message: `Домен ${host} не разрешён для этого виджета` })
+    }
   }
 
   return { widget: found.widget, key, host }
-}
-
-// Сколько времени один посетитель не добавляет новый показ: перезагрузка
-// страницы и повторные заходы в пределах получаса считаются одним показом
-export const VIEW_DEDUPE_MS = 30 * 60 * 1000
-
-// Счётчик показов. Ничего личного не храним: только короткий ключ в памяти
-// процесса и строка «виджет + трек + день» в базе
-export function markWidgetView(event: H3Event, widgetId: string, trackId: string): boolean {
-  const visitor = `${widgetId}|${trackId}|${requestIp(event)}|${String(getHeader(event, 'user-agent') ?? '').slice(0, 80)}`
-  const limit = hitLimit(`embed:view:${visitor}`, 1, VIEW_DEDUPE_MS)
-
-  if (!limit.allowed) return false
-
-  registerWidgetView(widgetId, trackId)
-
-  return true
 }

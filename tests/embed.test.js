@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  allowsAnyDomain,
   domainAllowed,
   frameAncestorsDirective,
   hostFromOrigin,
@@ -68,7 +69,14 @@ test('CSP frame-ancestors: домены, свой порт и «любой до�
     frameAncestorsDirective(['example.ru'], { host: 'localhost', port: '3000' }),
     'frame-ancestors https://example.ru http://example.ru'
   )
-  assert.equal(frameAncestorsDirective(['*'], { host: 'localhost', port: '3000' }), 'frame-ancestors *')
+  // «Любой домен»: звёздочка не покрывает схему file:, а страницу с диска
+  // (file:///…/test.html) браузер считает отдельным источником — без file:
+  // в iframe вместо карты появляется «localhost refused to connect»
+  assert.equal(
+    frameAncestorsDirective(['*'], { host: 'localhost', port: '3000' }),
+    'frame-ancestors * file:'
+  )
+
   assert.equal(frameAncestorsDirective([]), "frame-ancestors 'none'")
   assert.equal(frameAncestorsDirective(['example.ru']), 'frame-ancestors https://example.ru http://example.ru')
 })
@@ -81,6 +89,24 @@ test('список доменов из формы и из JSON-колонки', 
   assert.deepEqual(readDomainList('["example.ru","*.tours.ru"]'), ['example.ru', '*.tours.ru'])
   assert.deepEqual(readDomainList('example.ru tours.ru'), ['example.ru', 'tours.ru'])
   assert.deepEqual(readDomainList(null), [])
+})
+
+test('виджет без ограничений по домену: «*» в списке', () => {
+  // Звёздочка перебивает остальные домены и хранится одна: список рядом не нужен
+  assert.deepEqual(parseDomainList('example.ru, *'), ['*'])
+  assert.deepEqual(parseDomainList(['*']), ['*'])
+  assert.equal(serializeDomainList(['*']), '["*"]')
+  assert.deepEqual(readDomainList('["*"]'), ['*'])
+
+  assert.equal(allowsAnyDomain(['*']), true)
+  assert.equal(allowsAnyDomain('["*"]'), true)
+  assert.equal(allowsAnyDomain('*'), true)
+  assert.equal(allowsAnyDomain(['example.ru']), false)
+  assert.equal(allowsAnyDomain([]), false)
+
+  // Любой хост проходит, но только при звёздочке: пустой список — не «любой»
+  assert.equal(domainAllowed('any-client.example', readDomainList('["*"]')), true)
+  assert.equal(domainAllowed('any-client.example', readDomainList('[]')), false)
 })
 
 test('ключ виджета: 32 символа hex', () => {

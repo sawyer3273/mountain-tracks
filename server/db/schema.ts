@@ -208,8 +208,9 @@ export const widgets = sqliteTable(
 )
 
 // Показы виджета по дням — из них выставляются счета. date — 'YYYY-MM-DD' в UTC,
-// count — сколько раз виджет открывали (один посетитель считается один раз в
-// 30 минут, см. server/utils/widgets.ts). track_id без внешнего ключа: история
+// count — сколько раз открывали виджет: одну строку за день дополняет
+// registerWidgetView, показ отмечает страница виджета, когда загрузилась карта
+// (server/api/embed/view.post.js). track_id без внешнего ключа: история
 // показов должна пережить удаление трека
 export const widgetViews = sqliteTable(
   'widget_views',

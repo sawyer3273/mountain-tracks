@@ -307,6 +307,19 @@ export async function get(userId, trackId) {
   }
 }
 
+// Метаданные трека без чтения GPX: нужны там, где важны только владелец и
+// видимость, а координаты не нужны. Так считает показы виджет: отдавать линию
+// ради одного счётчика — лишняя работа с файлом на каждый показ
+export function findTrackMeta(userId, trackId) {
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  return row ? rowToTrack(row) : null
+}
+
 // Владелец трека по его id: ссылка на трек (?track=<id>) владельца не несёт, а
 // открыть её может и гость, и вошедший под другим аккаунтом. Поэтому у трека
 // спрашивают владельца, чтобы дальше показать его треки по открытому ?user=<id>.

@@ -101,24 +101,44 @@ async function load() {
   data.value = null
   parentHost.value = detectParentHost()
 
-  if (!parentHost.value) {
-    isLoading.value = false
-    error.value = texts.value.host
-
-    return
-  }
-
   try {
     data.value = await $fetch(`/api/embed/track/${encodeURIComponent(trackId.value)}`, {
       // Ключ и оформление из адреса: сервер проверит ключ и домен, а лишние
-      // параметры просто не примет
+      // параметры просто не примет. Заголовок с доменом необязателен: у виджета
+      // «без ограничений по домену» сверять нечего, а браузер может скрыть реферер
       query: { ...route.query },
-      headers: { 'x-mt-parent-host': parentHost.value }
+      headers: parentHost.value ? { 'x-mt-parent-host': parentHost.value } : undefined
     })
   } catch (requestError) {
-    error.value = requestError?.data?.message || texts.value.failed
+    // Домена нет — объясняем это словами страницы: у сервера та же причина,
+    // но текст рассчитан на разработчика, а не на посетителя сайта
+    error.value = parentHost.value ? requestError?.data?.message || texts.value.failed : texts.value.host
   } finally {
     isLoading.value = false
+  }
+}
+
+// Показ виджета: отметку шлём, когда 3D-карта действительно загрузилась, и только
+// один раз за открытие окна. Перерисовка карты и кнопка «Повторить» внутри уже
+// открытого окна второй показ не добавляют, поэтому счётчик в кабинете — это число
+// открытий виджета, а не число обращений к данным
+let viewSent = false
+
+async function markView() {
+  if (viewSent) return
+
+  viewSent = true
+
+  try {
+    await $fetch('/api/embed/view', {
+      method: 'POST',
+      // Ключ и оформление — в адресе, как у запроса данных: сервер сам проверит
+      // ключ, домен и лимиты
+      query: { ...route.query, track: trackId.value },
+      headers: parentHost.value ? { 'x-mt-parent-host': parentHost.value } : undefined
+    })
+  } catch {
+    // Показ не записался — посетителю об этом знать нечего: карта уже открыта
   }
 }
 
@@ -153,7 +173,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div class="embed-page" :class="{ 'embed-page--dark': isDark }">
       <!-- MapLibre грузится динамически, поэтому компонент карты — только на клиенте -->
       <ClientOnly>
-        <EmbedTrack3D v-if="data" :data="data" :texts="texts" />
+        <EmbedTrack3D v-if="data" :data="data" :texts="texts" @ready="markView" />
       </ClientOnly>
 
       <div v-if="isLoading" class="embed-page__status">{{ texts.loading }}</div>
@@ -248,7 +268,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .embed-page__close {
   position: absolute;
   top: 10px;
-  right: 10px;
+  right: 50px;
   z-index: 20;
   display: inline-flex;
   align-items: center;

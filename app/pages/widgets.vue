@@ -1,10 +1,18 @@
 <script setup>
 // Кабинет клиента: виджеты для встраивания 3D-треков на сайт туроператора.
-// Один виджет — один сайт: ключ, список разрешённых доменов и оформление.
-// Код вставки собирается для выбранного трека; предпросмотр — та же карта,
-// которую увидит посетитель сайта клиента после нажатия на кнопку
+// Один виджет — один сайт: ключ, список разрешённых доменов (или режим «любой
+// домен») и оформление. Код вставки собирается для выбранного трека;
+// предпросмотр — та же карта, которую увидит посетитель сайта клиента после
+// нажатия на кнопку
 import { buildEmbedSnippet, embedButtonAttributes, normalizeEmbedOptions } from '#shared/utils/embedOptions'
-import { DOMAIN_EMPTY_MESSAGE, MAX_DOMAIN_PATTERNS, domainListProblem, parseDomainList } from '#shared/utils/widgetDomains'
+import {
+  ANY_DOMAIN,
+  DOMAIN_EMPTY_MESSAGE,
+  MAX_DOMAIN_PATTERNS,
+  allowsAnyDomain,
+  domainListProblem,
+  parseDomainList
+} from '#shared/utils/widgetDomains'
 import {
   TRACK_VISIBILITIES,
   TRACK_VISIBILITY_HINTS,
@@ -40,8 +48,9 @@ const selectedTrack = computed(
 const origin = ref('')
 const copied = ref('')
 
-// Форма нового виджета
-const draft = ref({ name: '', domainsText: '', settings: normalizeEmbedOptions() })
+// Форма нового виджета. anyDomain — флажок «любой домен»: в списке он лежит
+// шаблоном '*', поэтому список доменов остаётся единственным источником правды
+const draft = ref({ name: '', domainsText: '', anyDomain: false, settings: normalizeEmbedOptions() })
 const createError = ref('')
 const isCreating = ref(false)
 
@@ -56,7 +65,24 @@ const trackBusyId = ref('')
 const DOMAIN_HINT = `Домены через запятую или с новой строки: example.ru, *.tours.ru — до ${MAX_DOMAIN_PATTERNS} штук`
 
 function domainsText(list) {
-  return Array.isArray(list) ? list.join('\n') : ''
+  // '*' в поле не показываем: за него отвечает отдельный флажок,
+  // а текст списка остаётся тем, что клиент ввёл руками
+  return Array.isArray(list) ? list.filter((domain) => domain !== ANY_DOMAIN).join('\n') : ''
+}
+
+// Домены из черновика: флажок «любой домен» перебивает список
+function draftDomains(row) {
+  return row.anyDomain ? [ANY_DOMAIN] : parseDomainList(row.domainsText)
+}
+
+// Что не так с доменами черновика; для «любого домена» проверять нечего
+function draftDomainsProblem(row) {
+  return row.anyDomain ? '' : domainListProblem(row.domainsText)
+}
+
+// Сохранённый виджет без ограничений по домену — для бейджа и подсказок
+function widgetAllowsAny(widget) {
+  return allowsAnyDomain(widget.allowedDomains)
 }
 
 function draftOf(widget) {
@@ -64,6 +90,7 @@ function draftOf(widget) {
     drafts[widget.id] = {
       name: widget.name,
       domainsText: domainsText(widget.allowedDomains),
+      anyDomain: widgetAllowsAny(widget),
       settings: { ...widget.settings }
     }
     rowErrors[widget.id] = ''
@@ -162,6 +189,7 @@ function applyWidget(next) {
   drafts[next.id] = {
     name: next.name,
     domainsText: domainsText(next.allowedDomains),
+    anyDomain: widgetAllowsAny(next),
     settings: { ...next.settings }
   }
   rowErrors[next.id] = ''
@@ -172,7 +200,7 @@ async function createWidget() {
 
   createError.value = ''
 
-  const problem = domainListProblem(draft.value.domainsText)
+  const problem = draftDomainsProblem(draft.value)
 
   if (problem) {
     createError.value = problem === DOMAIN_EMPTY_MESSAGE ? `Укажите домен сайта. ${DOMAIN_HINT}` : problem
@@ -187,14 +215,14 @@ async function createWidget() {
       method: 'POST',
       body: {
         name: draft.value.name,
-        domains: parseDomainList(draft.value.domainsText),
+        domains: draftDomains(draft.value),
         settings: draft.value.settings
       }
     })
 
     widgets.value = [response.widget, ...widgets.value]
     applyWidget(response.widget)
-    draft.value = { name: '', domainsText: '', settings: normalizeEmbedOptions() }
+    draft.value = { name: '', domainsText: '', anyDomain: false, settings: normalizeEmbedOptions() }
   } catch (error) {
     createError.value = error?.data?.message || 'Не удалось создать виджет'
   } finally {
@@ -206,7 +234,7 @@ async function saveWidget(widget) {
   if (busyId.value) return
 
   const row = draftOf(widget)
-  const problem = domainListProblem(row.domainsText)
+  const problem = draftDomainsProblem(row)
 
   rowErrors[widget.id] = ''
 
@@ -221,7 +249,7 @@ async function saveWidget(widget) {
   try {
     const response = await $fetch(`/api/widgets/${widget.id}`, {
       method: 'PATCH',
-      body: { name: row.name, domains: parseDomainList(row.domainsText), settings: row.settings }
+      body: { name: row.name, domains: draftDomains(row), settings: row.settings }
     })
 
     applyWidget(response.widget)
@@ -348,7 +376,7 @@ onMounted(async () => {
         <h1 class="widgets-page__title">Виджеты</h1>
         <p class="widgets-page__subtitle">
           Встраиваемая кнопка для сайта клиента: по нажатию 3D-карта открывается
-          на всё окно. Код вставки, список доменов, где он работает, и счётчик показов.
+          на всё окно. Код вставки, домены (или режим «любой домен») и счётчик показов.
         </p>
       </div>
       <NuxtLink class="widgets-page__back" to="/">← К карте</NuxtLink>
@@ -434,7 +462,7 @@ onMounted(async () => {
           <h2 class="widgets-page__card-title">Новый виджет</h2>
           <p class="widgets-page__hint">
             Один виджет — один сайт. Доменов может быть несколько: например, сам сайт и его
-            тестовая копия.
+            тестовая копия. Если сайта ещё нет или он нужен любой — включите «Любой домен».
           </p>
 
           <form class="widgets-page__form" @submit.prevent="createWidget">
@@ -450,7 +478,19 @@ onMounted(async () => {
               >
             </label>
 
-            <label class="widgets-page__field">
+            <div class="widgets-page__field">
+              <label class="widgets-page__flag">
+                <input v-model="draft.anyDomain" type="checkbox" :disabled="isCreating">
+                <span>Любой домен</span>
+              </label>
+              <span class="widgets-page__rule">
+                Виджет заработает на любом сайте: домен не проверяется, а страница может
+                скрывать реферер. Подходит для демо, лендингов и тестов — ключ в этом режиме
+                лучше не выкладывать в открытый код.
+              </span>
+            </div>
+
+            <label v-if="!draft.anyDomain" class="widgets-page__field">
               <span class="widgets-page__label">Домены</span>
               <textarea
                 v-model="draft.domainsText"
@@ -486,7 +526,13 @@ onMounted(async () => {
             <span class="widgets-page__badge" :class="{ 'widgets-page__badge--off': !widget.active }">
               {{ widget.active ? 'включён' : 'выключен' }}
             </span>
-            <span class="widgets-page__views">показов: {{ widget.views }}</span>
+            <span v-if="widgetAllowsAny(widget)" class="widgets-page__badge widgets-page__badge--any">
+              любой домен
+            </span>
+            <span
+              class="widgets-page__views"
+              title="Показ — загрузка 3D-карты в открытом виджете: каждое открытие считается отдельно"
+            >показов: {{ widget.views }}</span>
           </div>
 
           <p class="widgets-page__key">
@@ -512,7 +558,18 @@ onMounted(async () => {
               >
             </label>
 
-            <label class="widgets-page__field">
+            <div class="widgets-page__field">
+              <label class="widgets-page__flag">
+                <input v-model="draftOf(widget).anyDomain" type="checkbox" :disabled="busyId === widget.id">
+                <span>Любой домен</span>
+              </label>
+              <span class="widgets-page__rule">
+                Домены не проверяются: виджет откроется на любом сайте. Выключите флажок,
+                чтобы снова ограничить его списком ниже.
+              </span>
+            </div>
+
+            <label v-if="!draftOf(widget).anyDomain" class="widgets-page__field">
               <span class="widgets-page__label">Домены</span>
               <textarea
                 v-model="draftOf(widget).domainsText"
@@ -581,8 +638,13 @@ onMounted(async () => {
             <p class="widgets-page__rule">
               Код кладут на страницу сайта в том месте, где должна стоять кнопка.
               По нажатию карта открывается поверх страницы на всё окно, а закрывает
-              её крестик в углу карты или клавиша Esc. Домены из списка выше сервер
-              проверяет при каждом открытии.
+              её крестик в углу карты или клавиша Esc.
+              <template v-if="widgetAllowsAny(widget)">
+                Домен не проверяется: виджет работает на любом сайте.
+              </template>
+              <template v-else>
+                Домены из списка выше сервер проверяет при каждом открытии.
+              </template>
             </p>
           </div>
 
@@ -693,6 +755,12 @@ onMounted(async () => {
   color: #c53030;
 }
 
+/* «Любой домен»: заметно, но не спорит с состоянием включён/выключен */
+.widgets-page__badge--any {
+  background: #fefcbf;
+  color: #975a16;
+}
+
 .widgets-page__views {
   margin-left: auto;
   font-size: 12px;
@@ -728,6 +796,28 @@ onMounted(async () => {
 .widgets-page__label {
   font-size: 13px;
   color: #4a5568;
+}
+
+/* Флажок «Любой домен»: одна строка, подсказка идёт отдельной строкой ниже */
+.widgets-page__flag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #4a5568;
+  cursor: pointer;
+}
+
+.widgets-page__flag input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #2b6cb0;
+  cursor: pointer;
+}
+
+.widgets-page__flag input:disabled {
+  cursor: progress;
 }
 
 .widgets-page__input {

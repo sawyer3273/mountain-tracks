@@ -10,6 +10,15 @@ export const MAX_DOMAIN_PATTERNS = 30
 export const DOMAIN_INVALID_MESSAGE = 'Домен: например example.ru или *.example.ru'
 export const DOMAIN_EMPTY_MESSAGE = 'Укажите хотя бы один домен'
 
+// Шаблон «любой домен»: виджет без привязки к сайту. В кабинете за него
+// отвечает отдельный флажок, а в базе он лежит тем же списком — ['*'],
+// чтобы проверка доступа и CSP оставались одними и теми же
+export const ANY_DOMAIN = '*'
+
+// Схема локальных файлов для CSP: страницу с диска (file:///…/test.html) браузер
+// считает отдельной схемой, и звёздочка её не покрывает — приходится писать явно
+export const ANY_DOMAIN_FILE_SCHEME = 'file:'
+
 // Хост: буквы, цифры, дефис и точки; метка не начинается и не кончается дефисом.
 // Порт, схему и путь отрезаем заранее, поэтому здесь их уже не бывает
 const HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/
@@ -96,7 +105,8 @@ export function domainAllowed(host, patterns) {
 }
 
 // Список доменов из формы: массив, строка через запятую/пробел или JSON-массив.
-// Пустые и непонятные значения отбрасываем, повторы схлопываем
+// Пустые и непонятные значения отбрасываем, повторы схлопываем.
+// «*» перебивает остальные домены: разрешено всё, хранить список рядом незачем
 export function parseDomainList(value) {
   const raw = Array.isArray(value) ? value : String(value ?? '').split(/[\s,;]+/)
   const result = []
@@ -104,6 +114,7 @@ export function parseDomainList(value) {
   for (const item of raw) {
     const normalized = normalizeDomain(item)
 
+    if (normalized === ANY_DOMAIN) return [ANY_DOMAIN]
     if (normalized && !result.includes(normalized)) result.push(normalized)
   }
 
@@ -134,6 +145,12 @@ export function serializeDomainList(list) {
   return JSON.stringify(parseDomainList(list))
 }
 
+// Виджет работает на любом сайте: в списке стоит «*».
+// Значение принимает и массив из базы, и JSON-строку из колонки, и текст формы
+export function allowsAnyDomain(value) {
+  return readDomainList(value).includes(ANY_DOMAIN)
+}
+
 // Что не так со списком доменов; пустая строка — всё в порядке.
 // Проверяем и «совсем не домен»: иначе клиент молча получил бы виджет,
 // который не открывается ни на одном сайте
@@ -162,8 +179,11 @@ export function frameAncestorsDirective(hosts, request = {}) {
   const sources = []
 
   for (const host of hosts) {
-    // «Любой домен» — только если клиент сам так захотел
-    if (host === '*') return 'frame-ancestors *'
+    // «Любой домен» — только если клиент сам так захотел. Кроме звёздочки нужна
+    // схема file: — с ней сверяются страницы, открытые с диска напрямую
+    // (file:///…/test.html). Звёздочка покрывает только сетевые схемы, и без
+    // file: браузер рисует в iframe «localhost refused to connect» вместо карты
+    if (host === '*') return `frame-ancestors * ${ANY_DOMAIN_FILE_SCHEME}`
 
     sources.push(`https://${host}`, `http://${host}`)
 

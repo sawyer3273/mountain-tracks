@@ -2,6 +2,10 @@
 // Админка: пользователи и их тарифы, все виджеты клиентов и показы за период —
 // по этим числам выставляются счета. Доступ проверяет сервер: users.is_admin
 // или логин из ADMIN_LOGINS
+// Виджет с «*» в списке доменов работает на любом сайте: в таблице это видно
+// словом, а не звёздочкой, чтобы админ понимал, что ограничения нет
+import { allowsAnyDomain } from '#shared/utils/widgetDomains'
+
 useSeoMeta({ title: 'Админка — Mountain Tracks' })
 
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
@@ -267,7 +271,9 @@ onMounted(async () => {
                 <tr v-for="widget in widgets" :key="widget.id">
                   <td>{{ widget.name }}</td>
                   <td>{{ widget.ownerLogin }}</td>
-                  <td>{{ widget.allowedDomains.join(', ') || '—' }}</td>
+                  <td>
+                    {{ allowsAnyDomain(widget.allowedDomains) ? 'любой домен' : widget.allowedDomains.join(', ') || '—' }}
+                  </td>
                   <td>{{ widget.active ? 'включён' : 'выключен' }}</td>
                   <td>{{ widget.views }}</td>
                   <td>{{ formatDate(widget.createdAt) }}</td>
