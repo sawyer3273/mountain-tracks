@@ -198,6 +198,21 @@ export async function fetchTrackOverview(userId = null) {
   return (Array.isArray(tracks) ? tracks : []).map(overviewFromServer).filter(Boolean)
 }
 
+// Владелец трека по его id: ссылка на трек владельца не несёт, поэтому гостю и
+// вошедшему под другим аккаунтом его сначала спрашивают у сервера, а дальше треки
+// приходят по открытому ?user=<id>. null — трек не найден или ответ не разобрался
+export async function fetchTrackOwner(trackId) {
+  if (typeof trackId !== 'string' || !trackId) return null
+
+  try {
+    const { user } = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/owner`)
+
+    return typeof user?.id === 'string' && user.id ? user : null
+  } catch {
+    return null
+  }
+}
+
 // Полная геометрия одного трека — только для выбранного трека (пролёт по линии).
 // Чужой трек живёт по другому адресу — с id владельца
 export async function fetchTrackSegments(trackId, userId = null) {

@@ -299,6 +299,20 @@ export async function get(userId, trackId) {
   }
 }
 
+// Владелец трека по его id: ссылка на трек (?track=<id>) владельца не несёт, а
+// открыть её может и гость, и вошедший под другим аккаунтом. Поэтому у трека
+// спрашивают владельца, чтобы дальше показать его треки по открытому ?user=<id>.
+// Единственная выборка без условия по userId: отдаём только самого пользователя
+export function findTrackOwner(trackId) {
+  const row = db
+    .select({ userId: tracksTable.userId })
+    .from(tracksTable)
+    .where(eq(tracksTable.id, String(trackId ?? '')))
+    .get()
+
+  return row ? findUserById(row.userId) : null
+}
+
 // Сохраняем исходный GPX и метаданные; id и даты генерирует сервер.
 // metrics приходят из computeTrackMetrics, date — { startedAt, dateSource } из
 // discoverStartDate: клиент их не считает

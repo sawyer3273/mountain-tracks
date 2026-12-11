@@ -16,6 +16,7 @@ import {
   deleteTrack,
   downloadTrackGpx,
   fetchTrackOverview,
+  fetchTrackOwner,
   fetchTrackSegments,
   isUnauthorized,
   renameTrack,
@@ -42,15 +43,18 @@ function openTrack(track) {
 }
 
 // Возврат к своим трекам прямо из 3D. Адрес мог указывать на чужого пользователя
-// (?user=<id>) — его убираем, иначе карта снова откроет его треки по ссылке
+// (?user=<id>) — его убираем, иначе карта снова откроет его треки по ссылке.
+// Вместе с владельцем убираем и открытый у него трек: ссылка ?track=<id> без user=
+// теперь разрешается по серверу (см. applyRouteOwner), и чужой трек открылся бы снова
 function showOwnTracks() {
   clearActiveUser()
 
-  if (!route.query.user) return
+  if (!route.query.user && !route.query.track) return
 
   const query = { ...route.query }
 
   delete query.user
+  delete query.track
   router.replace({ query })
 }
 
@@ -69,6 +73,9 @@ const router = useRouter()
 // Клик по треку — в списке или по линии на карте — пишет его сюда, поэтому ссылкой
 // можно поделиться: она откроет 3D-обзор с выделенным треком
 const ROUTE_TRACK_KEY = 'track'
+// Владелец открытого трека в адресе (?user=<id>): чужие треки открываются той же
+// парой параметров, что и на обычной карте — /?mode=3d&user=<id>&track=<id>
+const ROUTE_USER_KEY = 'user'
 const MODE_QUERY_KEY = 'mode'
 const MODE_QUERY_3D = '3d'
 
@@ -159,7 +166,8 @@ const {
 // другой пользователь, рисуем его треки вместо своих. Тот же выбор действует
 // и для точек, которые докачиваются под пролёт. currentUserId нужен, чтобы
 // отличить гостя: своих треков у него нет, и «Мои треки» ему нечего возвращать
-const { activeUserId, activeUser, isOtherUserActive, clearActiveUser, currentUserId } = useUsers()
+const { activeUserId, activeUser, isOtherUserActive, clearActiveUser, currentUserId, showUserTracks } =
+  useUsers()
 const viewedUserId = computed(() => (isOtherUserActive.value ? activeUserId.value : null))
 const viewedUser = computed(() => (isOtherUserActive.value ? activeUser.value : null))
 
@@ -434,6 +442,75 @@ function applyRouteTrack({ flyToSelected = false } = {}) {
   }
 
   focusTrack(track)
+}
+
+// Ссылка на трек: /?mode=3d&track=<id> владельца не несёт, а обзор без ?user=<id>
+// отдаёт только свои треки — гостю он вообще отвечает 401. Поэтому владельца берём
+// из адреса или спрашиваем у сервера по самому треку и показываем его треки тем же
+// путём, что и по ?user=<id>; дальше трек откроется сам (см. reloadOverview).
+// Пару «трек + владелец» из адреса проверяем: ссылка могла устареть или собраться
+// руками — тогда настоящего владельца спрашиваем у сервера и адрес правим
+let checkedRouteLink = ''
+
+async function applyRouteOwner() {
+  if (isUnmounted || isLoading.value) return
+
+  const trackId = routeParam(ROUTE_TRACK_KEY)
+
+  if (!trackId) return
+  // Трек открыт — с адресом всё в порядке
+  if (selectedId.value === trackId) return
+
+  const addressOwnerId = routeParam(ROUTE_USER_KEY) ?? ''
+  // Свой же id в адресе для 3D — то же, что «свои треки»
+  const ownAddressOwner = Boolean(addressOwnerId) && addressOwnerId === currentUserId.value
+  // Чьи треки показаны сейчас: с ними и сверяем трек из адреса
+  const shownOwnerId = viewedUserId.value ?? ''
+  const linkKey = `${trackId}|${addressOwnerId}|${shownOwnerId}`
+
+  // Эту пару уже проверяли: удалённый трек и битую ссылку второй раз не спрашиваем
+  if (checkedRouteLink === linkKey) return
+  checkedRouteLink = linkKey
+
+  // Владелец из адреса ещё не показан — сначала показываем его треки: верная ссылка
+  // обойдётся без запроса к серверу, а если трека у него нет, проверим пару ниже
+  if (addressOwnerId && !ownAddressOwner && addressOwnerId !== shownOwnerId) {
+    showUserTracks({ id: addressOwnerId })
+
+    return
+  }
+
+  // Трека нет среди показанных — спрашиваем владельца у сервера
+  const owner = await fetchTrackOwner(trackId)
+
+  if (isUnmounted || !owner?.id) return
+  // Трек у того, чьи треки показаны: значит, его просто нет в списке (удалён)
+  if (owner.id === shownOwnerId) return
+
+  // Трек свой: владелец в адресе лишний, а показывали чужого — возвращаемся к своим
+  if (owner.id === currentUserId.value) {
+    if (addressOwnerId) {
+      const query = { ...route.query }
+
+      delete query[ROUTE_USER_KEY]
+      router.replace({ query })
+    }
+
+    if (shownOwnerId) clearActiveUser()
+
+    return
+  }
+
+  // Чужой трек: владельца дописываем в адрес — та же пара ?user=<id>&track=<id>
+  // понимается на обычной карте, и ссылка открывается после перезагрузки без запроса
+  if (owner.id !== addressOwnerId) {
+    router.replace({ query: { ...route.query, [ROUTE_USER_KEY]: owner.id } })
+  }
+
+  // Треки владельца придут сами: watcher viewedUserId перезапросит обзор, а трек
+  // из адреса выделится в reloadOverview. Ждать загрузку не нужно — карта должна
+  // подняться сразу, поэтому вызов не ждём
+  if (owner.id !== shownOwnerId) showUserTracks(owner)
 }
 
 // Подписи названий — обычные DOM-маркеры: шрифты MapLibre (glyphs) для этого не нужны,
@@ -1117,6 +1194,9 @@ async function reloadOverview() {
   applyTracks()
   // Адрес мог указывать на трек этого пользователя — открываем его снова
   applyRouteTrack()
+  // А мог и на трек другого человека: ссылка с чужим владельцем проверяется здесь,
+  // когда треки владельца из адреса уже пришли
+  await applyRouteOwner()
 }
 
 // Новые треки в источнике карты. Карта могла ещё не подняться — тогда данные
@@ -1330,7 +1410,11 @@ watch(viewedUserId, () => {
 // flush: 'post' — выделение и подписи должны встать уже на готовой карте
 watch(
   () => routeParam(ROUTE_TRACK_KEY),
-  () => applyRouteTrack(),
+  async () => {
+    applyRouteTrack()
+    // Трек мог оказаться чужим: тогда треки владельца придут из адреса или от сервера
+    await applyRouteOwner()
+  },
   { flush: 'post' }
 )
 
@@ -1350,6 +1434,12 @@ onMounted(async () => {
   // Открытый трек из адреса (?mode=3d&track=<id>) выделяем сразу: линия и подпись
   // станут активными вместе с картой, а камеру наведём в prepareView
   applyRouteTrack()
+
+  // Трека не нашлось среди своих: по ссылке он может быть чужим — показываем треки
+  // его владельца (гостю они тоже открыты), трек выделится, когда они придут
+  await applyRouteOwner()
+
+  if (isUnmounted) return
 
   try {
     // maplibre-gl грузим только на клиенте и только в этом режиме
