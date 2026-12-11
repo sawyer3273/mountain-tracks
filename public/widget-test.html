@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Проверка виджета — Mountain Tracks</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    margin: 0;
+    padding: 24px 16px 64px;
+    background: #f7fafc;
+    color: #1a202c;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  p { margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #4a5568; }
+  form {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    align-items: end;
+    padding: 16px;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 4px 16px rgba(26, 32, 44, 0.08);
+  }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #4a5568; }
+  input, select, button {
+    padding: 8px 10px;
+    border: 1px solid #cbd5e0;
+    border-radius: 8px;
+    background: #fff;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+  }
+  button {
+    border: none;
+    background: #2b6cb0;
+    color: #fff;
+    cursor: pointer;
+  }
+  button:hover { background: #2c5282; }
+  #stage { margin-top: 24px; }
+  #note { margin-top: 12px; font-size: 13px; color: #718096; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+</style>
+<script async src="/widget.js"></script>
+</head>
+<body>
+<main>
+  <h1>Проверка виджета</h1>
+  <p>
+    Вставьте id трека и ключ виджета из кабинета <a href="/widgets">/widgets</a> —
+    страница соберёт такой же блок, какой ставится на сайт клиента, а
+    <code>widget.js</code> нарисует на его месте кнопку. Нажатие открывает
+    3D-карту на всё окно, закрывает её крестик в углу карты или клавиша Esc.
+    Адрес можно запомнить ссылкой:
+    <code>?track=…&amp;key=…&amp;label=Смотреть%203D&amp;style=accent&amp;theme=dark</code>.
+  </p>
+
+  <form id="form">
+    <label>
+      id трека
+      <input id="track" name="track" required spellcheck="false" placeholder="93e6cc70-…">
+    </label>
+    <label>
+      ключ виджета
+      <input id="key" name="key" required spellcheck="false" placeholder="b4b3cac2…">
+    </label>
+    <label>
+      подпись кнопки
+      <input id="label" name="label" type="text" maxlength="32" value="Смотреть 3D">
+    </label>
+    <label>
+      стиль кнопки
+      <select id="style" name="style">
+        <option value="accent">акцентный</option>
+        <option value="light">светлый</option>
+        <option value="dark">тёмный</option>
+      </select>
+    </label>
+    <label>
+      цвет акцента
+      <input id="accent" name="accent" type="color" value="#ff6b35">
+    </label>
+    <label>
+      тема карты
+      <select id="theme" name="theme">
+        <option value="light">светлая</option>
+        <option value="dark">тёмная</option>
+      </select>
+    </label>
+    <button type="submit">Показать виджет</button>
+  </form>
+
+  <div id="stage"></div>
+  <p id="note"></p>
+</main>
+
+<script>
+  // Блок создаётся уже после загрузки страницы — как на сайте клиента, который
+  // вставляет виджет из JS. widget.js находит его сам, вызывать mount() не нужно
+  var form = document.getElementById('form')
+  var stage = document.getElementById('stage')
+  var note = document.getElementById('note')
+  var params = new URLSearchParams(window.location.search)
+
+  function render(values) {
+    stage.innerHTML = ''
+
+    var holder = document.createElement('div')
+
+    holder.setAttribute('data-mt-track', values.track)
+    holder.setAttribute('data-mt-key', values.key)
+    holder.setAttribute('data-mt-label', values.label)
+    holder.setAttribute('data-mt-style', values.style)
+    holder.setAttribute('data-mt-accent', values.accent)
+    holder.setAttribute('data-mt-theme', values.theme)
+    stage.appendChild(holder)
+
+    note.textContent = 'Блок на странице: ' + holder.outerHTML.slice(0, 160) + '…'
+  }
+
+  function formValues() {
+    return {
+      track: document.getElementById('track').value.trim(),
+      key: document.getElementById('key').value.trim(),
+      label: document.getElementById('label').value.trim(),
+      style: document.getElementById('style').value,
+      accent: document.getElementById('accent').value,
+      theme: document.getElementById('theme').value
+    }
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault()
+    render(formValues())
+  })
+
+  var params = new URLSearchParams(window.location.search)
+
+  if (params.get('track')) document.getElementById('track').value = params.get('track')
+  if (params.get('key')) document.getElementById('key').value = params.get('key')
+  if (params.get('label')) document.getElementById('label').value = params.get('label')
+  if (params.get('style')) document.getElementById('style').value = params.get('style')
+  if (params.get('accent')) document.getElementById('accent').value = params.get('accent')
+  if (params.get('theme') === 'dark') document.getElementById('theme').value = 'dark'
+
+  var values = formValues()
+
+  if (values.track && values.key) {
+    render(values)
+  } else {
+    note.textContent = 'Заполните id трека и ключ — или откройте страницу с параметрами ?track=…&key=…'
+  }
+</script>
+</body>
+</html>

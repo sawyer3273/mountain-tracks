@@ -151,12 +151,6 @@ watch(
 </template>
 
 <style scoped>
-:global(html),
-:global(body) {
-  height: 100%;
-  margin: 0;
-}
-
 .page {
   box-sizing: border-box;
   height: 100dvh;

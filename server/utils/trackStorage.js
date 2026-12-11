@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { and, count, desc, eq, sql } from 'drizzle-orm'
+import { and, count, desc, eq, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import {
   DATE_SOURCE_UPLOAD,
@@ -10,6 +10,7 @@ import {
   trackDateIso
 } from '#shared/utils/trackDate'
 import { profileWeightKg } from '#shared/utils/profile'
+import { TRACK_HIDDEN, isTrackVisibility, normalizeTrackVisibility } from '#shared/utils/trackVisibility'
 import { db, findUserById, tracks as tracksTable, users as usersTable } from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
 import { computeTrackMetrics } from './trackMetrics'
@@ -77,6 +78,9 @@ function rowToTrack(row) {
     // Трек правили в редакторе, и сохранён ли оригинал GPX для «вернуть исходный»
     edited: Boolean(row.pointsEditedAt),
     hasOriginal: Boolean(row.originalGpxPath),
+    // public — трек можно встраивать в виджеты, private — нельзя,
+    // hidden — ещё и не находится поиском у других пользователей
+    visibility: normalizeTrackVisibility(row.visibility),
     gpxPath: row.gpxPath
   }
 }
@@ -170,7 +174,8 @@ const SEARCH_COLUMNS = {
   kcalActive: tracksTable.kcalActive,
   timeEstimated: tracksTable.timeEstimated,
   uploadedAt: tracksTable.uploadedAt,
-  createdAt: tracksTable.createdAt
+  createdAt: tracksTable.createdAt,
+  visibility: tracksTable.visibility
 }
 
 // Поиск треков по названию среди всех пользователей: панель списка находит чужой
@@ -190,19 +195,22 @@ export function searchTracks(query, { limit = SEARCH_TRACKS_LIMIT } = {}) {
   // lower() в SQLite понимает только латиницу, а названия треков у нас русские
   const pattern = `%${term.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)}%`
   const matches = sql`mt_lower(${tracksTable.name}) like ${pattern} escape '\\'`
+  // Скрытые треки в поиск не попадают: владелец сам решил, что их не должно
+  // быть видно другим пользователям
+  const visible = and(matches, ne(tracksTable.visibility, TRACK_HIDDEN))
 
   const rows = db
     .select(SEARCH_COLUMNS)
     .from(tracksTable)
     .innerJoin(usersTable, eq(usersTable.id, tracksTable.userId))
-    .where(matches)
+    .where(visible)
     // Новые — первыми, как и в остальных списках. В SQLite NULL в started_at при DESC
     // уходит в конец, поэтому треки без даты похода оказываются последними
     .orderBy(desc(tracksTable.startedAt), desc(tracksTable.createdAt))
     .limit(capped)
     .all()
 
-  const total = db.select({ value: count() }).from(tracksTable).where(matches).get()?.value ?? 0
+  const total = db.select({ value: count() }).from(tracksTable).where(visible).get()?.value ?? 0
 
   return {
     query: term,
@@ -397,6 +405,63 @@ export async function updateName(userId, trackId, name) {
 
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
+// Видимость своего трека: public — можно встраивать в виджеты, private — нельзя,
+// hidden — ещё и не находится поиском у других пользователей.
+// Неизвестное значение не принимаем: иначе в базе окажется что попало
+export async function updateVisibility(userId, trackId, visibility) {
+  if (!isTrackVisibility(visibility)) {
+    throw createError({ statusCode: 400, message: 'Неизвестная видимость трека' })
+  }
+
+  const updated = db
+    .update(tracksTable)
+    .set({ visibility, updatedAt: new Date().toISOString() })
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .returning()
+    .get()
+
+  return updated ? toPublicMeta(rowToTrack(updated)) : null
+}
+
+// Геометрия одного трека для виджета: метаданные плюс упрощённая линия и bbox.
+// У треков прошлой версии линии нет — считаем её по GPX и записываем в базу,
+// чтобы следующий показ виджета обошёлся без чтения файла
+export async function trackGeometry(userId, trackId) {
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) return null
+
+  const track = rowToTrack(row)
+
+  if (track.coords && track.bbox) {
+    return { track: toPublicMeta(track), coords: track.coords, bbox: track.bbox }
+  }
+
+  const built = await readOverview(track)
+
+  if (!built) return { track: toPublicMeta(track), coords: [], bbox: null }
+
+  db.update(tracksTable)
+    .set({
+      simplifiedCoords: JSON.stringify(built.coords),
+      bbox: JSON.stringify(built.bbox),
+      updatedAt: new Date().toISOString()
+    })
+    .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
+    .run()
+
+  return {
+    track: toPublicMeta({ ...track, coords: built.coords, bbox: built.bbox }),
+    coords: built.coords,
+    bbox: built.bbox
+  }
+}
+
+
 
 // Метрики и геометрия обзора по новому GPX — те же поля, что считаются при загрузке.
 // Редактор меняет точки, поэтому карточка трека и линия на карте обзора должны

@@ -1,7 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
 import { profileWeightKg } from '#shared/utils/profile'
+import { isAdminUser } from './admins'
 import { deleteSession, findActiveSession, findUserById, insertSession } from './db'
+import { planInfo } from './widgets'
 
 export const SESSION_COOKIE = 'mt_session'
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -123,10 +125,19 @@ export function toOwnUser(user) {
   const publicUser = toPublicUser(user)
   if (!publicUser) return null
 
+  // Тариф и права админа нужны клиенту сразу: от них зависит, видны ли кнопки
+  // «Создать виджет» и ссылка на /admin. Само решение всё равно принимает сервер
+  const plan = planInfo(user)
+
   return {
     ...publicUser,
     email: user.email ?? null,
     // Вес необязателен: без него калории в карточках треков не считаются
-    weightKg: profileWeightKg(user.weightKg)
+    weightKg: profileWeightKg(user.weightKg),
+    plan: plan.plan,
+    planUntil: plan.planUntil,
+    // Платный план активен: можно создавать виджеты для встраивания
+    widgetsAllowed: plan.paid,
+    isAdmin: isAdminUser(user)
   }
 }

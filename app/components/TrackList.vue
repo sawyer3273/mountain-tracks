@@ -42,6 +42,12 @@ const emit = defineEmits(['select', 'remove', 'rename', 'edit', 'download'])
 
 const { formatKcal } = useTrackKcal()
 
+// Кнопка «Виджет» у своего трека: ведёт в кабинет с уже выбранным треком.
+// Права берём из общей сессии, поэтому гостю и владельцу бесплатного плана
+// кнопка не показывается вовсе
+const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
+const canWidget = computed(() => props.renameable && sessionData.value?.user?.widgetsAllowed === true)
+
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 1,
@@ -230,6 +236,26 @@ watch(
                   </span>
                 </span>
               </div>
+              <!-- Код вставки для сайта клиента: открывает кабинет виджетов с этим
+                   треком. Значок — угловые скобки: «встроить на страницу» -->
+              <NuxtLink
+                v-if="canWidget"
+                class="track-map__item-widget"
+                :to="{ path: '/widgets', query: { track: track.id } }"
+                :aria-label="`Виджет трека ${track.name}`"
+                title="Код вставки для сайта клиента"
+              >
+                <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M9 8 5 12l4 4M15 8l4 4-4 4"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </NuxtLink>
               <!-- Скачать трек: сервер отдаёт GPX текущей версии (с правками редактора)
                    файлом, а имя файла собирает клиент — по названию трека.
                    Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
@@ -553,6 +579,30 @@ watch(
 }
 
 .track-map__item-download:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: -2px;
+}
+
+/* Кнопка «Виджет»: та же форма, что у скачивания, — рядом стоят обе */
+.track-map__item-widget {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #2b6cb0;
+  text-decoration: none;
+}
+
+.track-map__item-widget:hover {
+  background: #ebf4ff;
+  border-color: #bee3f8;
+}
+
+.track-map__item-widget:focus-visible {
   outline: 2px solid #2b6cb0;
   outline-offset: -2px;
 }

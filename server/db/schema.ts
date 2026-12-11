@@ -20,6 +20,14 @@ export const users = sqliteTable(
     // разрешает сколько угодно NULL, но не две одинаковые строки
     email: text('email'),
     weightKg: real('weight_kg'),
+    // Тариф: free — виджеты недоступны, paid — можно создавать виджеты для
+    // встраивания на сайты туроператоров. planUntil — до какого момента действует
+    // платный план (ISO UTC); null — бессрочно, пока админ не снимет
+    plan: text('plan').notNull().default('free'),
+    planUntil: text('plan_until'),
+    // Админ открывает /admin: пользователи, планы, виджеты и счётчик показов.
+    // Bootstrap-админов можно задать и переменной окружения ADMIN_LOGINS
+    isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull()
   },
   (table) => [
@@ -93,6 +101,10 @@ export const tracks = sqliteTable(
     // Когда точки трека последний раз сохраняли из редактора (ISO, UTC)
     pointsEditedAt: text('points_edited_at'),
     uploadedAt: text('uploaded_at'),
+    // Можно ли встраивать трек в виджеты туроператоров: public — да,
+    // private и hidden — никогда. На показ треков на нашем сайте не влияет:
+    // там по-прежнему видны все треки всех пользователей
+    visibility: text('visibility').notNull().default('public'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()
   },
@@ -167,3 +179,54 @@ export const photos = sqliteTable(
 
 export type Photo = typeof photos.$inferSelect
 export type PhotoGroup = typeof photoGroups.$inferSelect
+
+// Клиент туроператора: одна запись = один сайт, куда встраивают треки.
+// apiKey — публичный ключ (он лежит в коде вставки на чужой странице, поэтому
+// секретом не является): по нему находим клиента, а доступ ограничиваем списком
+// доменов. allowedDomains — JSON-массив вида ["example.ru", "*.tours.ru"];
+// settings — JSON с оформлением виджета (язык, тема, высота, фото, рельеф, облёт,
+// текст и стиль кнопки) — см. shared/utils/embedOptions.js
+export const widgets = sqliteTable(
+  'widgets',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    apiKey: text('api_key').notNull(),
+    allowedDomains: text('allowed_domains').notNull().default('[]'),
+    active: integer('active', { mode: 'boolean' }).notNull().default(true),
+    settings: text('settings').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('widgets_api_key_unique').on(table.apiKey),
+    index('widgets_user_id_idx').on(table.userId)
+  ]
+)
+
+// Показы виджета по дням — из них выставляются счета. date — 'YYYY-MM-DD' в UTC,
+// count — сколько раз виджет открывали (один посетитель считается один раз в
+// 30 минут, см. server/utils/widgets.ts). track_id без внешнего ключа: история
+// показов должна пережить удаление трека
+export const widgetViews = sqliteTable(
+  'widget_views',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => widgets.id, { onDelete: 'cascade' }),
+    trackId: text('track_id').notNull(),
+    date: text('date').notNull(),
+    count: integer('count').notNull().default(0)
+  },
+  (table) => [
+    uniqueIndex('widget_views_client_track_date_unique').on(table.clientId, table.trackId, table.date),
+    index('widget_views_date_idx').on(table.date)
+  ]
+)
+
+export type Widget = typeof widgets.$inferSelect
+export type WidgetView = typeof widgetViews.$inferSelect

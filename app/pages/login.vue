@@ -104,6 +104,14 @@ async function submit() {
     isSubmitting.value = false
   }
 }
+
+useHead({
+  script: [
+    { src: 'http://localhost:3000/widget.js', async: true, key: 'mt-widget' }
+  ]
+})
+
+
 </script>
 
 <template>
@@ -230,8 +238,9 @@ async function submit() {
         <button class="login__submit" type="submit" :disabled="!canSubmit">
           {{ isSubmitting ? 'Проверяем…' : mode === 'register' ? 'Создать аккаунт' : 'Войти' }}
         </button>
-      </form>
-
+      </form>ыы
+  <div data-mt-track="93e6cc70-e107-45b5-9fee-c3c58df281da" data-mt-key="b4b3cac21fb2ead1a1d36bb19c783dab" data-mt-height="1200" data-mt-lang="ru" data-mt-theme="light" data-mt-photos="on" data-mt-terrain="on" data-mt-autoplay="off"></div>
+ыы
       <!-- Восстановление по email нужно только тем, кто забыл пароль от существующего аккаунта -->
       <NuxtLink v-if="mode === 'login'" class="login__link" to="/forgot-password">
         Забыли пароль?
@@ -241,14 +250,11 @@ async function submit() {
 
       <NuxtLink class="login__link" to="/">← К карте</NuxtLink>
     </section>
+  
   </main>
 </template>
 
 <style scoped>
-:global(body) {
-  margin: 0;
-}
-
 .login {
   box-sizing: border-box;
   min-height: 100dvh;

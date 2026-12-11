@@ -22,10 +22,6 @@ defineProps({
 </template>
 
 <style scoped>
-:global(body) {
-  margin: 0;
-}
-
 .auth {
   box-sizing: border-box;
   min-height: 100dvh;

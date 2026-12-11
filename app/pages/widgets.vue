@@ -1,0 +1,925 @@
+<script setup>
+// Кабинет клиента: виджеты для встраивания 3D-треков на сайт туроператора.
+// Один виджет — один сайт: ключ, список разрешённых доменов и оформление.
+// Код вставки собирается для выбранного трека; предпросмотр — та же карта,
+// которую увидит посетитель сайта клиента после нажатия на кнопку
+import { buildEmbedSnippet, embedButtonAttributes, normalizeEmbedOptions } from '#shared/utils/embedOptions'
+import { DOMAIN_EMPTY_MESSAGE, MAX_DOMAIN_PATTERNS, domainListProblem, parseDomainList } from '#shared/utils/widgetDomains'
+import {
+  TRACK_VISIBILITIES,
+  TRACK_VISIBILITY_HINTS,
+  TRACK_VISIBILITY_LABELS,
+  isTrackEmbeddable
+} from '#shared/utils/trackVisibility'
+
+useSeoMeta({ title: 'Виджеты — Mountain Tracks' })
+
+const route = useRoute()
+
+// Ключ кэша общий с AuthBar: после входа данные те же
+const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
+const user = computed(() => sessionData.value?.user ?? null)
+const canCreate = computed(() => user.value?.widgetsAllowed === true)
+
+const widgets = ref([])
+const plan = ref(null)
+const limit = ref(5)
+const pageError = ref('')
+const isLoading = ref(false)
+
+// Треки для кода вставки: встраивать можно только открытые (visibility public)
+const tracks = ref([])
+const selectedTrackId = ref('')
+const embeddableTracks = computed(() => tracks.value.filter((track) => isTrackEmbeddable(track.visibility)))
+const selectedTrack = computed(
+  () => embeddableTracks.value.find((track) => track.id === selectedTrackId.value) ?? null
+)
+
+// Свой домен: из него собирается адрес скрипта в коде вставки. Предпросмотр
+// открывает ту же страницу карты, что и виджет на сайте клиента
+const origin = ref('')
+const copied = ref('')
+
+// Форма нового виджета
+const draft = ref({ name: '', domainsText: '', settings: normalizeEmbedOptions() })
+const createError = ref('')
+const isCreating = ref(false)
+
+// Черновики существующих: правка идёт на месте, без перезагрузки страницы
+const drafts = reactive({})
+const rowErrors = reactive({})
+const busyId = ref('')
+const previewId = ref('')
+// Трек, у которого сохраняется видимость: его список заблокирован
+const trackBusyId = ref('')
+
+const DOMAIN_HINT = `Домены через запятую или с новой строки: example.ru, *.tours.ru — до ${MAX_DOMAIN_PATTERNS} штук`
+
+function domainsText(list) {
+  return Array.isArray(list) ? list.join('\n') : ''
+}
+
+function draftOf(widget) {
+  if (!drafts[widget.id]) {
+    drafts[widget.id] = {
+      name: widget.name,
+      domainsText: domainsText(widget.allowedDomains),
+      settings: { ...widget.settings }
+    }
+    rowErrors[widget.id] = ''
+  }
+
+  return drafts[widget.id]
+}
+
+// Код вставки для выбранного трека: пустой, пока не выбран трек
+function snippetFor(widget) {
+  if (!origin.value || !selectedTrack.value) return ''
+
+  return buildEmbedSnippet({
+    origin: origin.value,
+    trackId: selectedTrack.value.id,
+    key: widget.apiKey,
+    options: widget.settings
+  })
+}
+
+// Атрибуты для предпросмотра кнопки: тот же набор data-mt-*, что попадает в код
+// вставки, поэтому в кабинете видна ровно та кнопка, которую получит клиент
+function previewAttrs(widget) {
+  if (!selectedTrack.value) return {}
+
+  return embedButtonAttributes({
+    trackId: selectedTrack.value.id,
+    key: widget.apiKey,
+    options: widget.settings
+  })
+}
+
+// widget.js — обычный файл из public/: подключаем его в кабинете, чтобы
+// предпросмотр не расходился с тем, что реально работает на сайте клиента
+function loadWidgetScript() {
+  if (document.querySelector('script[data-mt-preview]')) return
+
+  const script = document.createElement('script')
+
+  script.src = '/widget.js'
+  script.async = true
+  script.dataset.mtPreview = '1'
+  document.head.appendChild(script)
+}
+
+async function copyText(text, marker) {
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = marker
+    window.setTimeout(() => {
+      if (copied.value === marker) copied.value = ''
+    }, 2000)
+  } catch {
+    pageError.value = 'Браузер не дал скопировать — выделите текст и скопируйте вручную'
+  }
+}
+
+async function loadWidgets() {
+  isLoading.value = true
+  pageError.value = ''
+
+  try {
+    const response = await $fetch('/api/widgets')
+
+    widgets.value = response.widgets ?? []
+    plan.value = response.plan ?? null
+    limit.value = response.limit ?? 5
+  } catch (error) {
+    pageError.value = error?.data?.message || 'Не удалось загрузить виджеты'
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function loadTracks() {
+  try {
+    const response = await $fetch('/api/tracks')
+
+    tracks.value = response.tracks ?? []
+
+    // Трек из адреса (?track=<id>) — тот, у которого нажали «Виджет»
+    const wanted = String(route.query.track ?? '')
+    const hasWanted = embeddableTracks.value.some((track) => track.id === wanted)
+
+    selectedTrackId.value = hasWanted ? wanted : embeddableTracks.value[0]?.id ?? ''
+  } catch {
+    tracks.value = []
+  }
+}
+
+function applyWidget(next) {
+  const index = widgets.value.findIndex((widget) => widget.id === next.id)
+
+  if (index >= 0) widgets.value[index] = next
+
+  drafts[next.id] = {
+    name: next.name,
+    domainsText: domainsText(next.allowedDomains),
+    settings: { ...next.settings }
+  }
+  rowErrors[next.id] = ''
+}
+
+async function createWidget() {
+  if (isCreating.value) return
+
+  createError.value = ''
+
+  const problem = domainListProblem(draft.value.domainsText)
+
+  if (problem) {
+    createError.value = problem === DOMAIN_EMPTY_MESSAGE ? `Укажите домен сайта. ${DOMAIN_HINT}` : problem
+
+    return
+  }
+
+  isCreating.value = true
+
+  try {
+    const response = await $fetch('/api/widgets', {
+      method: 'POST',
+      body: {
+        name: draft.value.name,
+        domains: parseDomainList(draft.value.domainsText),
+        settings: draft.value.settings
+      }
+    })
+
+    widgets.value = [response.widget, ...widgets.value]
+    applyWidget(response.widget)
+    draft.value = { name: '', domainsText: '', settings: normalizeEmbedOptions() }
+  } catch (error) {
+    createError.value = error?.data?.message || 'Не удалось создать виджет'
+  } finally {
+    isCreating.value = false
+  }
+}
+
+async function saveWidget(widget) {
+  if (busyId.value) return
+
+  const row = draftOf(widget)
+  const problem = domainListProblem(row.domainsText)
+
+  rowErrors[widget.id] = ''
+
+  if (problem) {
+    rowErrors[widget.id] = problem
+
+    return
+  }
+
+  busyId.value = widget.id
+
+  try {
+    const response = await $fetch(`/api/widgets/${widget.id}`, {
+      method: 'PATCH',
+      body: { name: row.name, domains: parseDomainList(row.domainsText), settings: row.settings }
+    })
+
+    applyWidget(response.widget)
+  } catch (error) {
+    rowErrors[widget.id] = error?.data?.message || 'Не удалось сохранить виджет'
+  } finally {
+    busyId.value = ''
+  }
+}
+
+// Включить или выключить виджет: у выключенного ключ не работает ни у кого,
+// но домены и оформление остаются — удобно на время паузы в оплате
+async function toggleWidget(widget) {
+  if (busyId.value) return
+
+  busyId.value = widget.id
+  rowErrors[widget.id] = ''
+
+  try {
+    const response = await $fetch(`/api/widgets/${widget.id}`, {
+      method: 'PATCH',
+      body: { active: !widget.active }
+    })
+
+    applyWidget(response.widget)
+  } catch (error) {
+    rowErrors[widget.id] = error?.data?.message || 'Не удалось переключить виджет'
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function rotateKey(widget) {
+  if (busyId.value) return
+
+  const confirmed = window.confirm(
+    `Выпустить новый ключ для «${widget.name}»? Старый код вставки перестанет работать, пока его не обновят.`
+  )
+
+  if (!confirmed) return
+
+  busyId.value = widget.id
+  rowErrors[widget.id] = ''
+
+  try {
+    const response = await $fetch(`/api/widgets/${widget.id}/key`, { method: 'POST' })
+
+    applyWidget(response.widget)
+  } catch (error) {
+    rowErrors[widget.id] = error?.data?.message || 'Не удалось выпустить новый ключ'
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function removeWidget(widget) {
+  if (busyId.value) return
+
+  const confirmed = window.confirm(`Удалить виджет «${widget.name}»? Его код вставки перестанет работать.`)
+
+  if (!confirmed) return
+
+  busyId.value = widget.id
+
+  try {
+    await $fetch(`/api/widgets/${widget.id}`, { method: 'DELETE' })
+
+    widgets.value = widgets.value.filter((item) => item.id !== widget.id)
+    delete drafts[widget.id]
+    delete rowErrors[widget.id]
+  } catch (error) {
+    rowErrors[widget.id] = error?.data?.message || 'Не удалось удалить виджет'
+  } finally {
+    busyId.value = ''
+  }
+}
+
+function togglePreview(widget) {
+  previewId.value = previewId.value === widget.id ? '' : widget.id
+}
+
+// Видимость трека: public — можно встраивать, private — нельзя,
+// hidden — ещё и не находится поиском у других пользователей
+async function setTrackVisibility(track, visibility) {
+  if (trackBusyId.value || track.visibility === visibility) return
+
+  trackBusyId.value = track.id
+  pageError.value = ''
+
+  try {
+    const response = await $fetch(`/api/tracks/${track.id}`, {
+      method: 'PATCH',
+      body: { visibility }
+    })
+
+    track.visibility = response?.track?.visibility ?? visibility
+
+    // Выбранный трек закрыли для встраивания — выбираем первый доступный
+    if (!embeddableTracks.value.some((item) => item.id === selectedTrackId.value)) {
+      selectedTrackId.value = embeddableTracks.value[0]?.id ?? ''
+    }
+  } catch (error) {
+    pageError.value = error?.data?.message || 'Не удалось сохранить видимость трека'
+  } finally {
+    trackBusyId.value = ''
+  }
+}
+
+onMounted(async () => {
+  // Адрес своего сайта нужен только в браузере: на сервере его неоткуда взять
+  origin.value = window.location.origin
+  loadWidgetScript()
+
+  if (user.value) await Promise.all([loadWidgets(), loadTracks()])
+})
+</script>
+
+<template>
+  <main class="widgets-page">
+    <AuthBar />
+
+    <header class="widgets-page__header">
+      <div>
+        <h1 class="widgets-page__title">Виджеты</h1>
+        <p class="widgets-page__subtitle">
+          Встраиваемая кнопка для сайта клиента: по нажатию 3D-карта открывается
+          на всё окно. Код вставки, список доменов, где он работает, и счётчик показов.
+        </p>
+      </div>
+      <NuxtLink class="widgets-page__back" to="/">← К карте</NuxtLink>
+    </header>
+
+    <p v-if="pageError" class="widgets-page__error" role="alert">{{ pageError }}</p>
+
+    <p v-if="!user" class="widgets-page__notice">
+      Войдите, чтобы настроить виджеты.
+      <NuxtLink class="widgets-page__link" to="/login">Войти</NuxtLink>
+    </p>
+
+    <template v-else>
+      <!-- Платный план: без него виджеты не создаются -->
+      <section v-if="!canCreate" class="widgets-page__card">
+        <h2 class="widgets-page__card-title">Нужен платный план</h2>
+        <p class="widgets-page__hint">
+          Виджеты для встраивания доступны на платном плане. Сейчас план:
+          <strong>{{ plan?.plan === 'paid' ? 'платный (истёк)' : 'бесплатный' }}</strong>.
+          Попросите администратора включить план — после этого здесь появится форма создания виджета.
+        </p>
+      </section>
+
+      <template v-else>
+        <!-- Трек: код вставки всегда собирается под конкретный трек -->
+        <section class="widgets-page__card">
+          <h2 class="widgets-page__card-title">Трек для кода вставки</h2>
+          <p class="widgets-page__hint">
+            Встраивать можно только треки с видимостью «Можно встраивать»: она переключается
+            в списке треков на карте.
+          </p>
+          <select v-if="embeddableTracks.length" v-model="selectedTrackId" class="widgets-page__input">
+            <option v-for="track in embeddableTracks" :key="track.id" :value="track.id">
+              {{ track.name }}
+            </option>
+          </select>
+          <p v-else class="widgets-page__error">
+            Нет треков, открытых для встраивания. Откройте карту и включите видимость у нужного трека.
+          </p>
+        </section>
+
+        <!-- Видимость своих треков: что вообще можно встраивать -->
+        <section v-if="tracks.length" class="widgets-page__card">
+          <h2 class="widgets-page__card-title">Видимость треков</h2>
+          <p class="widgets-page__hint">
+            «Можно встраивать» — трек попадает в виджеты; «Не встраивать» — остаётся на нашем
+            сайте, но в виджет не идёт; «Скрытый» — ещё и не находится поиском у других
+            пользователей.
+          </p>
+
+          <div class="widgets-page__table-wrap">
+            <table class="widgets-page__table">
+              <thead>
+                <tr>
+                  <th>Трек</th>
+                  <th>Видимость</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="track in tracks" :key="track.id">
+                  <td class="widgets-page__track-name">{{ track.name }}</td>
+                  <td>
+                    <select
+                      class="widgets-page__input"
+                      :value="track.visibility"
+                      :disabled="trackBusyId === track.id"
+                      @change="setTrackVisibility(track, $event.target.value)"
+                    >
+                      <option v-for="visibility in TRACK_VISIBILITIES" :key="visibility" :value="visibility">
+                        {{ TRACK_VISIBILITY_LABELS[visibility] }}
+                      </option>
+                    </select>
+                    <span class="widgets-page__rule">{{ TRACK_VISIBILITY_HINTS[track.visibility] }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Новый виджет -->
+        <section class="widgets-page__card">
+          <h2 class="widgets-page__card-title">Новый виджет</h2>
+          <p class="widgets-page__hint">
+            Один виджет — один сайт. Доменов может быть несколько: например, сам сайт и его
+            тестовая копия.
+          </p>
+
+          <form class="widgets-page__form" @submit.prevent="createWidget">
+            <label class="widgets-page__field">
+              <span class="widgets-page__label">Название</span>
+              <input
+                v-model="draft.name"
+                class="widgets-page__input"
+                type="text"
+                maxlength="60"
+                placeholder="Например, сайт туроператора"
+                :disabled="isCreating"
+              >
+            </label>
+
+            <label class="widgets-page__field">
+              <span class="widgets-page__label">Домены</span>
+              <textarea
+                v-model="draft.domainsText"
+                class="widgets-page__input widgets-page__textarea"
+                rows="3"
+                placeholder="example.ru"
+                :disabled="isCreating"
+              />
+              <span class="widgets-page__rule">{{ DOMAIN_HINT }}</span>
+            </label>
+
+            <WidgetSettingsFields v-model="draft.settings" :disabled="isCreating" />
+
+            <p v-if="createError" class="widgets-page__error" role="alert">{{ createError }}</p>
+
+            <button class="widgets-page__button" type="submit" :disabled="isCreating">
+              {{ isCreating ? 'Создаём…' : 'Создать виджет' }}
+            </button>
+          </form>
+        </section>
+
+        <p v-if="isLoading" class="widgets-page__hint">Загружаем виджеты…</p>
+        <p v-else-if="widgets.length" class="widgets-page__hint">
+          Виджетов: {{ widgets.length }} из {{ limit }}.
+        </p>
+        <p v-else class="widgets-page__hint">Виджетов пока нет.</p>
+
+
+        <!-- Список виджетов: правка на месте, без перехода на другую страницу -->
+        <section v-for="widget in widgets" :key="widget.id" class="widgets-page__card">
+          <div class="widgets-page__card-head">
+            <h2 class="widgets-page__card-title">{{ widget.name }}</h2>
+            <span class="widgets-page__badge" :class="{ 'widgets-page__badge--off': !widget.active }">
+              {{ widget.active ? 'включён' : 'выключен' }}
+            </span>
+            <span class="widgets-page__views">показов: {{ widget.views }}</span>
+          </div>
+
+          <p class="widgets-page__key">
+            Ключ: <code>{{ widget.apiKey }}</code>
+            <button
+              type="button"
+              class="widgets-page__link-button"
+              @click="copyText(widget.apiKey, `key:${widget.id}`)"
+            >
+              {{ copied === `key:${widget.id}` ? 'скопировано' : 'скопировать' }}
+            </button>
+          </p>
+
+          <form class="widgets-page__form" @submit.prevent="saveWidget(widget)">
+            <label class="widgets-page__field">
+              <span class="widgets-page__label">Название</span>
+              <input
+                v-model="draftOf(widget).name"
+                class="widgets-page__input"
+                type="text"
+                maxlength="60"
+                :disabled="busyId === widget.id"
+              >
+            </label>
+
+            <label class="widgets-page__field">
+              <span class="widgets-page__label">Домены</span>
+              <textarea
+                v-model="draftOf(widget).domainsText"
+                class="widgets-page__input widgets-page__textarea"
+                rows="3"
+                :disabled="busyId === widget.id"
+              />
+              <span class="widgets-page__rule">{{ DOMAIN_HINT }}</span>
+            </label>
+
+            <WidgetSettingsFields v-model="draftOf(widget).settings" :disabled="busyId === widget.id" />
+
+            <div class="widgets-page__actions">
+              <button class="widgets-page__button" type="submit" :disabled="busyId === widget.id">
+                {{ busyId === widget.id ? 'Сохраняем…' : 'Сохранить' }}
+              </button>
+              <button
+                type="button"
+                class="widgets-page__button widgets-page__button--ghost"
+                :disabled="busyId === widget.id"
+                @click="toggleWidget(widget)"
+              >
+                {{ widget.active ? 'Выключить' : 'Включить' }}
+              </button>
+              <button
+                type="button"
+                class="widgets-page__button widgets-page__button--ghost"
+                :disabled="busyId === widget.id"
+                @click="rotateKey(widget)"
+              >
+                Новый ключ
+              </button>
+              <button
+                type="button"
+                class="widgets-page__button widgets-page__button--danger"
+                :disabled="busyId === widget.id"
+                @click="removeWidget(widget)"
+              >
+                Удалить
+              </button>
+            </div>
+          </form>
+
+          <p v-if="rowErrors[widget.id]" class="widgets-page__error" role="alert">
+            {{ rowErrors[widget.id] }}
+          </p>
+
+          <!-- Код вставки: пустой div с data-атрибутами плюс наш widget.js -->
+          <div class="widgets-page__snippet">
+            <div class="widgets-page__snippet-head">
+              <span class="widgets-page__label">
+                Код вставки<template v-if="selectedTrack"> для трека «{{ selectedTrack.name }}»</template>
+              </span>
+              <button
+                type="button"
+                class="widgets-page__link-button"
+                @click="copyText(snippetFor(widget), `snippet:${widget.id}`)"
+              >
+                {{ copied === `snippet:${widget.id}` ? 'скопировано' : 'скопировать' }}
+              </button>
+            </div>
+            <textarea class="widgets-page__snippet-code" rows="4" readonly :value="snippetFor(widget)" />
+            <p v-if="!selectedTrack" class="widgets-page__rule">
+              Сначала выберите трек — без него код вставки не собрать.
+            </p>
+            <p class="widgets-page__rule">
+              Код кладут на страницу сайта в том месте, где должна стоять кнопка.
+              По нажатию карта открывается поверх страницы на всё окно, а закрывает
+              её крестик в углу карты или клавиша Esc. Домены из списка выше сервер
+              проверяет при каждом открытии.
+            </p>
+          </div>
+
+          <!-- Предпросмотр: ровно та кнопка, что встанет на сайт клиента.
+               Её рисует widget.js — по нажатию карта открывается на всё окно -->
+          <div class="widgets-page__preview">
+            <button type="button" class="widgets-page__link-button" @click="togglePreview(widget)">
+              {{ previewId === widget.id ? 'Скрыть предпросмотр' : 'Предпросмотр кнопки' }}
+            </button>
+            <div v-if="previewId === widget.id" class="widgets-page__preview-box">
+              <!-- :key пересоздаёт блок при смене настроек: widget.js нарисует кнопку заново -->
+              <div v-if="selectedTrack" :key="JSON.stringify(previewAttrs(widget))" v-bind="previewAttrs(widget)" />
+              <p v-else class="widgets-page__rule">
+                Сначала выберите трек — без него кнопку не собрать.
+              </p>
+              <p class="widgets-page__rule">
+                Так кнопка выглядит на сайте клиента. Нажмите — карта откроется на всё окно,
+                закроется крестиком в её углу или клавишей Esc.
+              </p>
+            </div>
+          </div>
+        </section>
+      </template>
+    </template>
+  </main>
+</template>
+
+
+<style scoped>
+/* Кабинет клиента: та же сетка, что у страницы фото — широкая лента карточек
+   на светлом фоне, без сложных раскладок */
+.widgets-page {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 12px 16px 40px;
+  background: #f7fafc;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1a202c;
+}
+
+.widgets-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 900px;
+  margin: 0 auto 14px;
+}
+
+.widgets-page__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.widgets-page__subtitle {
+  max-width: 620px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4a5568;
+}
+
+.widgets-page__back {
+  font-size: 13px;
+  color: #2b6cb0;
+  text-decoration: none;
+}
+
+.widgets-page__back:hover {
+  text-decoration: underline;
+}
+
+.widgets-page__card {
+  box-sizing: border-box;
+  max-width: 900px;
+  margin: 0 auto 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgba(26, 32, 44, 0.08);
+}
+
+.widgets-page__card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.widgets-page__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.widgets-page__badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e6fffa;
+  font-size: 11px;
+  color: #276749;
+}
+
+.widgets-page__badge--off {
+  background: #fff5f5;
+  color: #c53030;
+}
+
+.widgets-page__views {
+  margin-left: auto;
+  font-size: 12px;
+  color: #718096;
+}
+
+.widgets-page__hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4a5568;
+}
+
+.widgets-page__rule {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #718096;
+}
+
+.widgets-page__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.widgets-page__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.widgets-page__label {
+  font-size: 13px;
+  color: #4a5568;
+}
+
+.widgets-page__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 14px;
+  color: #1a202c;
+}
+
+.widgets-page__textarea {
+  min-height: 68px;
+  resize: vertical;
+}
+
+/* Таблица видимости треков: на узком экране прокручивается, а не сжимается */
+.widgets-page__table-wrap {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.widgets-page__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.widgets-page__table th,
+.widgets-page__table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #edf2f7;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.widgets-page__table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4a5568;
+}
+
+.widgets-page__track-name {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widgets-page__table .widgets-page__input {
+  min-width: 170px;
+}
+
+.widgets-page__input:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 1px;
+}
+
+.widgets-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.widgets-page__button {
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #2b6cb0;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.widgets-page__button:hover:not(:disabled) {
+  background: #2c5282;
+}
+
+.widgets-page__button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.widgets-page__button--ghost {
+  background: #edf2f7;
+  color: #2d3748;
+}
+
+.widgets-page__button--ghost:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
+.widgets-page__button--danger {
+  background: #fff5f5;
+  color: #c53030;
+}
+
+.widgets-page__button--danger:hover:not(:disabled) {
+  background: #fed7d7;
+}
+
+.widgets-page__link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: #2b6cb0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.widgets-page__key {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #4a5568;
+  word-break: break-all;
+}
+
+.widgets-page__key code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #edf2f7;
+  font-size: 12px;
+}
+
+/* Код вставки и предпросмотр — под формой: их смотрят после настройки */
+.widgets-page__snippet {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.widgets-page__snippet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.widgets-page__snippet-code {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f7fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1a202c;
+  resize: vertical;
+}
+
+.widgets-page__preview {
+  margin-top: 12px;
+}
+
+.widgets-page__preview-box {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px dashed #cbd5e0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.widgets-page__preview-box .widgets-page__rule {
+  margin-bottom: 0;
+}
+
+.widgets-page__error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #c53030;
+}
+
+.widgets-page__notice {
+  max-width: 900px;
+  margin: 0 auto 14px;
+  font-size: 13px;
+  color: #4a5568;
+}
+
+.widgets-page__link {
+  color: #2b6cb0;
+}
+</style>
+
