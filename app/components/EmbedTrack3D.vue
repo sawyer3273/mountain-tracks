@@ -1,8 +1,11 @@
 <script setup>
 // 3D-карта встроенного трека: то же, что 3D-вид в приложении (components/Track3D.vue),
-// но без окна, без списков и без полноэкранных фото — только карта, кнопка облёта
-// и маркеры снимков. Стиль карты, рельеф, облёт и курсор берутся из общих модулей
-// (app/utils/map3d.js, app/composables/use*), MapLibre грузится динамически.
+// но без окна сайта и списков — карта, кнопка облёта и маркеры снимков. Снимки
+// ведут себя как в приложении: круглая миниатюра, превью со стрелками листания и
+// снимок на весь экран по клику. Стиль карты, рельеф, облёт и курсор берутся из
+// общих модулей (app/utils/map3d.js, app/composables/use*), MapLibre грузится
+// динамически.
+import { photoNeighbours, photoSequence } from '~/utils/photoSequence'
 import {
   FIT_PADDING,
   FLIGHT_PITCH,
@@ -57,6 +60,57 @@ const hasTrack = computed(() => points.value.length > 1)
 const placedPhotos = computed(() =>
   (props.data.photos ?? []).filter((photo) => photo.lat !== null && photo.lng !== null)
 )
+
+// Приближение карты, когда переходим к соседнему снимку стрелкой в превью
+const PHOTO_ZOOM = 14
+
+// Снимок, открытый на весь экран: null — модалка закрыта
+const lightboxPhoto = ref(null)
+// Крестик модалки: на него же переводим фокус при открытии
+const lightboxCloseEl = ref(null)
+
+// Модалка листает ту же ленту, что и стрелки в превью. position/total — счётчик
+// «3 / 12». Лента закольцована: после последнего снимка «следующее» открывает
+// первый и наоборот. Фото вне ленты (index -1) — без стрелок и счётчика
+const lightbox = computed(() => {
+  const { items, index, prev, next } = photoSequence(placedPhotos.value, lightboxPhoto.value)
+  const found = index >= 0
+
+  return {
+    photo: lightboxPhoto.value,
+    prev,
+    next,
+    position: found ? index + 1 : 0,
+    total: found ? items.length : 0
+  }
+})
+
+// Снимок в модалке — крупная копия (medium), а в превью и на маркере хватает thumb:
+// на чужой странице каждая картинка — отдельный запрос
+function lightboxSrc(photo) {
+  return photo.mediumUrl || photo.thumbUrl
+}
+
+// Клик по снимку в превью — фото на весь экран. Камеру не двигаем: за модалкой не видно
+async function openLightbox(photo) {
+  lightboxPhoto.value = photo
+
+  // Фокус в модалку: с клавиатуры крестик и стрелки доступны сразу, а Escape
+  // и ←/→ перехватывает сама модалка — они не закрывают окно виджета
+  await nextTick()
+  lightboxCloseEl.value?.focus()
+}
+
+function closeLightbox() {
+  lightboxPhoto.value = null
+}
+
+// Стрелка в модалке: только листание, превью на карте остаётся прежним
+function stepLightbox(direction) {
+  const photo = direction > 0 ? lightbox.value.next : lightbox.value.prev
+
+  if (photo) lightboxPhoto.value = photo
+}
 
 const trackGeoJson = computed(() => ({
   type: 'FeatureCollection',
@@ -237,25 +291,113 @@ function resetView() {
   fitToTrack(700, reliefError.value || !options.value.terrain ? 0 : START_PITCH)
 }
 
-// Превью снимка: уменьшенная копия и подпись, без листания — в виджете
-// достаточно посмотреть одно фото
+// Шеврон стрелки рисуем линией: текстовый символ в системных шрифтах мелкий
+function photoNavIcon(direction) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+
+  path.setAttribute('d', direction === 'next' ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7')
+  path.setAttribute('fill', 'none')
+  path.setAttribute('stroke', 'currentColor')
+  path.setAttribute('stroke-width', '3')
+  path.setAttribute('stroke-linecap', 'round')
+  path.setAttribute('stroke-linejoin', 'round')
+  svg.append(path)
+
+  return svg
+}
+
+// Стрелка превью: соседний снимок по ходу трека. Полупрозрачная — кадр не закрывает
+function photoNavButton(direction, photo) {
+  const button = document.createElement('button')
+  const label =
+    direction === 'next'
+      ? props.texts.nextPhoto || 'Следующее фото'
+      : props.texts.prevPhoto || 'Предыдущее фото'
+
+  button.type = 'button'
+  button.className = `embed-track__photo-popup-nav embed-track__photo-popup-nav--${direction}`
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.append(photoNavIcon(direction))
+  button.addEventListener('click', (event) => {
+    // Клик по стрелке — не клик по карте: превью не должно закрыться
+    event.stopPropagation()
+    goToPhoto(photo)
+  })
+
+  return button
+}
+
+// Переход по стрелке: открываем превью соседнего снимка и подводим к нему карту
+function goToPhoto(photo) {
+  if (!map) return
+
+  // Облёт сам ведёт камеру — стрелка его останавливает, как перетаскивание карты
+  stopFlight()
+  openPhotoPopup(photo)
+  map.easeTo({
+    center: [photo.lng, photo.lat],
+    zoom: Math.max(map.getZoom(), PHOTO_ZOOM),
+    duration: 600
+  })
+}
+
+// Превью снимка: кадр со стрелками и подпись. Клик по кадру — фото на весь экран,
+// как в 3D-виде приложения: снимки одного трека листаются лентой
 function photoPopupContent(photo) {
   const root = document.createElement('div')
 
-  root.className = 'embed-track__popup'
+  root.className = 'embed-track__photo-popup'
+
+  // Кадр со стрелками листания по бокам
+  const figure = document.createElement('div')
+
+  figure.className = 'embed-track__photo-popup-figure'
 
   const image = document.createElement('img')
 
-  image.className = 'embed-track__popup-image'
-  image.src = photo.mediumUrl || photo.thumbUrl
+  image.className = 'embed-track__photo-popup-image'
+  image.src = photo.thumbUrl
   image.alt = photo.caption ? `${props.texts.photo || 'Фото'}: ${photo.caption}` : props.texts.photo || 'Фото'
   image.loading = 'lazy'
-  root.append(image)
+  // Снимок открывает себя на весь экран — и мышью, и с клавиатуры
+  image.title = props.texts.openPhoto || 'Открыть на весь экран'
+  image.tabIndex = 0
+  image.setAttribute('role', 'button')
+  image.setAttribute('aria-label', props.texts.openPhoto || 'Открыть на весь экран')
+  image.addEventListener('click', (event) => {
+    // Клик по снимку не закрывает превью: после модалки возвращаемся к нему же
+    event.stopPropagation()
+    openLightbox(photo)
+  })
+  image.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+
+    event.preventDefault()
+    openLightbox(photo)
+  })
+  figure.append(image)
+
+  // Стрелки листают ленту по кругу: есть, пока снимков больше одного
+  const { prev, next } = photoNeighbours(placedPhotos.value, photo)
+
+  if (prev) figure.append(photoNavButton('prev', prev))
+  if (next) figure.append(photoNavButton('next', next))
+
+  root.append(figure)
 
   if (photo.caption) {
     const caption = document.createElement('p')
 
-    caption.className = 'embed-track__popup-caption'
+    caption.className = 'embed-track__photo-popup-caption'
     caption.textContent = photo.caption
     root.append(caption)
   }
@@ -267,7 +409,14 @@ function openPhotoPopup(photo) {
   if (!map || !maplibregl) return
 
   photoPopup?.remove()
-  photoPopup = new maplibregl.Popup({ closeButton: true, offset: 22, maxWidth: '240px' })
+  // Кнопка закрытия в превью не нужна: карта закрывает его кликом. className —
+  // карточка превью: у неё свой стеклянный ободок и padding 5px, как в приложении
+  photoPopup = new maplibregl.Popup({
+    closeButton: false,
+    className: 'embed-track__photo-popup-card',
+    offset: 24,
+    maxWidth: '260px'
+  })
     .setLngLat([photo.lng, photo.lat])
     .setDOMContent(photoPopupContent(photo))
     .addTo(map)
@@ -291,7 +440,7 @@ function createPhotoMarkers() {
     const element = document.createElement('button')
 
     element.type = 'button'
-    element.className = 'embed-track__photo'
+    element.className = 'embed-track__photo-marker'
     element.title = photo.caption || props.texts.photo || 'Фото'
     element.setAttribute('aria-label', element.title)
 
@@ -459,6 +608,87 @@ onBeforeUnmount(() => {
     <p v-if="loadError" class="embed-track__message embed-track__message--error" role="alert">
       {{ loadError }}
     </p>
+
+    <!-- Снимок на весь экран: открывается кликом по фото в превью. Стрелки листают
+         ту же ленту (снимки трека), что и стрелки в превью на карте. Клавиши
+         перехватываем здесь же: пока модалка открыта, Escape закрывает её, а не всё
+         окно виджета (страница /embed/track тоже слушает Escape) -->
+    <div
+      v-if="lightbox.photo"
+      class="embed-track__lightbox"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="texts.photoModal || 'Фото на весь экран'"
+      @click.self="closeLightbox"
+      @keydown.esc.stop.prevent="closeLightbox"
+      @keydown.left.stop.prevent="stepLightbox(-1)"
+      @keydown.right.stop.prevent="stepLightbox(1)"
+    >
+      <button
+        ref="lightboxCloseEl"
+        type="button"
+        class="embed-track__lightbox-close"
+        :aria-label="texts.closePhoto || 'Закрыть фото'"
+        @click="closeLightbox"
+      >
+        ×
+      </button>
+
+      <button
+        v-if="lightbox.prev"
+        type="button"
+        class="embed-track__lightbox-nav embed-track__lightbox-nav--prev"
+        :aria-label="texts.prevPhoto || 'Предыдущее фото'"
+        @click="stepLightbox(-1)"
+      >
+        <svg class="embed-track__lightbox-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M15 5l-7 7 7 7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <figure class="embed-track__lightbox-figure">
+        <img
+          class="embed-track__lightbox-image"
+          :src="lightboxSrc(lightbox.photo)"
+          :alt="lightbox.photo.caption ? `Фото: ${lightbox.photo.caption}` : 'Фото'"
+        >
+        <figcaption
+          v-if="lightbox.photo.caption || lightbox.total > 1"
+          class="embed-track__lightbox-caption"
+        >
+          <span v-if="lightbox.photo.caption">{{ lightbox.photo.caption }}</span>
+          <span v-if="lightbox.total > 1" class="embed-track__lightbox-counter">
+            {{ lightbox.position }} / {{ lightbox.total }}
+          </span>
+        </figcaption>
+      </figure>
+
+      <button
+        v-if="lightbox.next"
+        type="button"
+        class="embed-track__lightbox-nav embed-track__lightbox-nav--next"
+        :aria-label="texts.nextPhoto || 'Следующее фото'"
+        @click="stepLightbox(1)"
+      >
+        <svg class="embed-track__lightbox-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M9 5l7 7-7 7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -582,43 +812,282 @@ onBeforeUnmount(() => {
   height: 18px;
 }
 
-/* Маркер фото: круглая миниатюра с белым ободком */
-.embed-track__photo {
-  width: 38px;
-  height: 38px;
+/* --- Снимки на карте ------------------------------------------------------
+   Маркеры и превью создаются в JS, поэтому без :global scoped-стили до них не
+   достанут. Размеры и оформление повторяют 3D-вид приложения (Track3D.vue):
+   в виджете снимки выглядят так же, как на сайте */
+:global(.embed-track__photo-marker) {
+  display: block;
+  width: 52px;
+  height: 52px;
   padding: 0;
   overflow: hidden;
-  border: 2px solid #ffffff;
+  border: 2px solid #f8fafc;
   border-radius: 50%;
   background: #e2e8f0;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.4);
   cursor: pointer;
+  transition: transform 0.15s ease;
 }
 
-.embed-track__photo img {
+:global(.embed-track__photo-marker:hover) {
+  transform: scale(1.08);
+}
+
+:global(.embed-track__photo-marker img) {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
 
-.embed-track__photo:hover {
-  border-color: var(--embed-accent);
+/* Карточка превью: вокруг снимка 5 px, а ободок — полупрозрачное стекло */
+:global(.embed-track__photo-popup-card .maplibregl-popup-content) {
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.55);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+  backdrop-filter: blur(8px);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
-.embed-track__popup-image {
+/* Носик попапа — того же стеклянного цвета, что и ободок (сторона зависит от якоря) */
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-top .maplibregl-popup-tip),
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-top-left .maplibregl-popup-tip),
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) {
+  border-bottom-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-bottom .maplibregl-popup-tip),
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip),
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip) {
+  border-top-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-left .maplibregl-popup-tip) {
+  border-right-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.embed-track__photo-popup-card.maplibregl-popup-anchor-right .maplibregl-popup-tip) {
+  border-left-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.embed-track__photo-popup) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Кадр превью: стрелки стоят за пределами карточки, поэтому кадр — точка отсчёта */
+:global(.embed-track__photo-popup-figure) {
+  position: relative;
+  line-height: 0;
+}
+
+/* Стрелка листания: тёмное стекло, полупрозрачное, но заметное на любом кадре */
+:global(.embed-track__photo-popup-nav) {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.68);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.4);
+  color: #f8fafc;
+  opacity: 0.9;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+/* Стрелки снаружи карточки: слева и справа от снимка, с зазором 8 px */
+:global(.embed-track__photo-popup-nav--prev) {
+  right: calc(100% + 8px);
+}
+
+:global(.embed-track__photo-popup-nav--next) {
+  left: calc(100% + 8px);
+}
+
+:global(.embed-track__photo-popup-nav:hover) {
+  background: rgba(15, 23, 42, 0.78);
+  opacity: 1;
+}
+
+:global(.embed-track__photo-popup-nav:focus-visible) {
+  outline: 2px solid #1c7ed6;
+  outline-offset: 1px;
+}
+
+/* На тач-экранах стрелка крупнее: в 28 px палец не попадает */
+@media (pointer: coarse) {
+  :global(.embed-track__photo-popup-nav) {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+:global(.embed-track__photo-popup-image) {
   display: block;
-  width: 220px;
-  height: auto;
+  width: 100%;
+  max-height: 190px;
   border-radius: 8px;
+  object-fit: cover;
+  cursor: zoom-in;
 }
 
-.embed-track__popup-caption {
-  max-width: 220px;
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.3;
-  color: #0f172a;
+/* Снимок в превью — кнопка «на весь экран»: обводка нужна для клавиатуры */
+:global(.embed-track__photo-popup-image:focus-visible) {
+  outline: 2px solid #1c7ed6;
+  outline-offset: 2px;
+}
+
+:global(.embed-track__photo-popup-caption) {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* --- Снимок на весь экран -------------------------------------------------
+   Тёмный фон на весь iframe, снимок по центру, стрелки по краям, крестик справа
+   сверху. z-index выше кнопки «Закрыть» страницы виджета (20) */
+.embed-track__lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  /* Место под крестик и стрелки: снимок не упирается в них */
+  padding: 64px 80px 48px;
+  background: rgba(2, 6, 23, 0.92);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.embed-track__lightbox-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+}
+
+.embed-track__lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  border-radius: 10px;
+  object-fit: contain;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.embed-track__lightbox-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #e2e8f0;
+  text-align: center;
+}
+
+.embed-track__lightbox-counter {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+}
+
+.embed-track__lightbox-nav,
+.embed-track__lightbox-close {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.6);
+  color: #f8fafc;
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: background 0.15s ease;
+}
+
+.embed-track__lightbox-nav {
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  transform: translateY(-50%);
+}
+
+.embed-track__lightbox-nav--prev {
+  left: 16px;
+}
+
+.embed-track__lightbox-nav--next {
+  right: 16px;
+}
+
+.embed-track__lightbox-close {
+  top: 16px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.embed-track__lightbox-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.embed-track__lightbox-nav:hover,
+.embed-track__lightbox-close:hover {
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.embed-track__lightbox-nav:focus-visible,
+.embed-track__lightbox-close:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* На телефоне стрелки меньше и жмутся к краям: место дороже */
+@media (max-width: 640px) {
+  .embed-track__lightbox {
+    padding: 64px 8px 40px;
+  }
+
+  .embed-track__lightbox-nav {
+    width: 40px;
+    height: 40px;
+  }
+
+  .embed-track__lightbox-nav--prev {
+    left: 8px;
+  }
+
+  .embed-track__lightbox-nav--next {
+    right: 8px;
+  }
 }
 
 /* Сообщения о загрузке и ошибке: по центру, с той же плашкой, что у названия */
