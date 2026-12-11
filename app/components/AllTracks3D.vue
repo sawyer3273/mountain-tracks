@@ -130,6 +130,13 @@ const selectedId = ref(null)
 const search = ref('')
 // На мобильных список свёрнут: карта и карточка важнее
 const isPanelOpen = ref(false)
+// Полный экран: 3D-обзор растягивается на всё окно, а список треков убирается —
+// карта занимает всё место. Выход — кнопка на самой карте или Escape
+const isFullscreen = ref(false)
+// Кнопки входа и выхода из полного экрана: на них переводим фокус при переключении,
+// иначе после исчезновения нажатой кнопки фокус падает на начало страницы
+const fsOpenEl = ref(null)
+const fsExitEl = ref(null)
 // Ширина та же, что у медиазапроса ниже: на телефоне выбор трека убирает список
 // в кнопку-строку, как это делает сам тоггл списка
 const NARROW_LAYOUT_QUERY = '(max-width: 860px)'
@@ -277,6 +284,15 @@ const { formatKcal } = useTrackKcal()
 const { weightKg } = useProfile()
 
 const selectedKcal = computed(() => formatKcal(selectedTrack.value))
+
+// Подсказки над картой. Ошибки (карта, рельеф, загрузка треков) показываем всегда,
+// а мягкие подсказки — «загружаем», «смотреть можно без входа» — только вне полного
+// экрана: в полном экране остаётся одна карта, и блоку поверх неё места нет
+const hintsError = computed(() => Boolean(mapError.value || reliefError.value || loadError.value))
+const hintsSoft = computed(
+  () => Boolean(isLoading.value || authRequired.value || (!isMapReady.value && !mapError.value))
+)
+const hintsVisible = computed(() => hintsError.value || (hintsSoft.value && !isFullscreen.value))
 
 // Полная геометрия трека: грузим один раз и запоминаем. Пустой массив — попытка
 // уже была, второй раз сеть не дёргаем. Параллельные вызовы ждут один запрос
@@ -600,6 +616,8 @@ const lightboxPhoto = ref(null)
 const lightboxCloseEl = ref(null)
 // overflow страницы до открытия модалки — возвращаем его при закрытии
 let previousOverflow = ''
+// overflow страницы до входа в полный экран — возвращаем его при выходе
+let previousFullscreenOverflow = ''
 
 // Модалка листает ту же ленту, что и стрелки в превью: последовательность одного
 // трека. position/total — счётчик «3 / 12». Лента закольцована: после последнего
@@ -665,6 +683,47 @@ function onLightboxKeydown(event) {
   // Иначе стрелки прокручивают страницу под модалкой
   event.preventDefault()
   stepLightbox(event.key === 'ArrowRight' ? 1 : -1)
+}
+
+// Полный экран 3D-обзора: компонент растягивается на всё окно (см.
+// .all-tracks-3d--fullscreen), страница под ним не прокручивается. Это не
+// Fullscreen API, а position: fixed — вид тот же, но браузер не спрашивает
+// разрешений, и на телефонах, где полный экран для элементов недоступен,
+// режим работает так же
+function setFullscreen(value) {
+  const next = Boolean(value)
+
+  if (next === isFullscreen.value) return
+
+  // Прокрутку страницы возвращаем ровно в то состояние, что было до входа.
+  // Модалка фото поверх полного экрана сохраняет и возвращает своё значение,
+  // поэтому порядок «вошли в полный экран → открыли фото» разблокировку не ломает
+  if (next) {
+    previousFullscreenOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  } else {
+    document.body.style.overflow = previousFullscreenOverflow
+  }
+
+  isFullscreen.value = next
+
+  // Площадь карты изменилась, и фокус переезжает на кнопку нового режима
+  nextTick(() => {
+    // MapLibre пересчитывает размер полотна после раскладки, иначе canvas
+    // остаётся прежним и кадр растягивается
+    map?.resize()
+    // focus({ preventScroll }) — страница под картой не должна прыгать
+    ;(next ? fsExitEl.value : fsOpenEl.value)?.focus({ preventScroll: true })
+  })
+}
+
+// Escape выходит из полного экрана. Клавишу у него забирает открытая модалка
+// фото: она закрывается первой (см. onLightboxKeydown)
+function onFullscreenKeydown(event) {
+  if (event.key !== 'Escape' || !isFullscreen.value) return
+  if (lightboxPhoto.value) return
+
+  setFullscreen(false)
 }
 
 // Свитчер нужен, только когда показывать есть что
@@ -1421,6 +1480,8 @@ watch(
 onMounted(async () => {
   // Клавиши модалки фото: слушаем всё время, обработчик сам проверяет, открыта ли она
   window.addEventListener('keydown', onLightboxKeydown)
+  // Escape выходит из полного экрана (модалка фото забирает клавишу первой)
+  window.addEventListener('keydown', onFullscreenKeydown)
   // Выбранную видимость фото читаем до первой отрисовки маркеров, чтобы карта
   // сразу открывалась в сохранённом состоянии. Фото грузим параллельно с треками:
   // маркеры появятся, как только придут данные (см. updatePhotoMarkers)
@@ -1466,8 +1527,13 @@ onBeforeUnmount(() => {
   destroyLabels()
   destroyPhotoMarkers()
   window.removeEventListener('keydown', onLightboxKeydown)
-  // Модалку могли закрыть не мы: страница не должна остаться заблокированной
-  document.body.style.overflow = previousOverflow
+  window.removeEventListener('keydown', onFullscreenKeydown)
+  // Модалку или полный экран могли закрыть не мы: страница не должна остаться
+  // заблокированной. Полный экран вложен в страницу целиком, поэтому его
+  // сохранённое значение и возвращаем, если вышли из режима вместе с компонентом
+  document.body.style.overflow = isFullscreen.value
+    ? previousFullscreenOverflow
+    : previousOverflow
   detachRelief?.()
   detachRelief = null
 
@@ -1480,7 +1546,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="all-tracks-3d">
+  <div class="all-tracks-3d" :class="{ 'all-tracks-3d--fullscreen': isFullscreen }">
     <div class="all-tracks-3d__toolbar">
       <div class="all-tracks-3d__actions">
         <!-- Загрузка GPX: та же кнопка и та же панель черновиков, что на обычной
@@ -1555,6 +1621,29 @@ onBeforeUnmount(() => {
           :mode="VIEW_3D_TRACKS"
           @change="onViewModeChange"
         />
+
+        <!-- Карта во весь экран: 3D-обзор растягивается на всё окно, список треков
+             убирается. Выход — кнопка на самой карте и Escape, поэтому здесь её нет -->
+        <button
+          v-if="!isFullscreen"
+          ref="fsOpenEl"
+          type="button"
+          class="all-tracks-3d__icon-button"
+          title="Открыть карту во весь экран"
+          aria-label="Открыть карту во весь экран"
+          @click="setFullscreen(true)"
+        >
+          <svg class="all-tracks-3d__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -1578,9 +1667,36 @@ onBeforeUnmount(() => {
       <div class="all-tracks-3d__map-wrap">
         <div ref="containerEl" class="all-tracks-3d__map" />
 
-        <div v-if="isLoading || mapError || reliefError || loadError || authRequired || (!isMapReady && !mapError)" class="all-tracks-3d__hints">
-          <p v-if="isLoading" class="all-tracks-3d__hint">Загружаем треки…</p>
-          <p v-else-if="!isMapReady && !mapError" class="all-tracks-3d__hint">Загружаем 3D-карту…</p>
+        <!-- Выход из полного экрана — на самой карте, справа сверху. Подпись есть
+             на широких экранах, на узких остаётся иконка: подсказки сверху стоят
+             по центру и место под кнопку не занимают -->
+        <button
+          v-if="isFullscreen"
+          ref="fsExitEl"
+          type="button"
+          class="all-tracks-3d__fs-exit"
+          title="Выйти из полного экрана (Esc)"
+          aria-label="Выйти из полного экрана"
+          @click="setFullscreen(false)"
+        >
+          <svg class="all-tracks-3d__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="all-tracks-3d__fs-exit-label">Выйти из полного экрана</span>
+        </button>
+
+        <div v-if="hintsVisible" class="all-tracks-3d__hints">
+          <p v-if="isLoading && !isFullscreen" class="all-tracks-3d__hint">Загружаем треки…</p>
+          <p v-else-if="!isMapReady && !mapError && !isFullscreen" class="all-tracks-3d__hint">
+            Загружаем 3D-карту…
+          </p>
           <p v-if="mapError" class="all-tracks-3d__hint all-tracks-3d__hint--error" role="alert">
             {{ mapError }}
           </p>
@@ -1591,7 +1707,7 @@ onBeforeUnmount(() => {
           <p v-if="loadError" class="all-tracks-3d__hint all-tracks-3d__hint--error" role="alert">
             {{ loadError }}
           </p>
-          <p v-if="authRequired" class="all-tracks-3d__hint">
+          <p v-if="authRequired && !isFullscreen" class="all-tracks-3d__hint">
             Треки и фото можно смотреть без входа: выберите пользователя в блоке
             «Пользователи» или откройте ссылку на трек. Загружать свои треки и фотографии
             можно после входа.
@@ -2593,4 +2709,137 @@ onBeforeUnmount(() => {
   }
 }
 
+/* --- Полный экран ----------------------------------------------------------
+   Кнопка в тулбаре растягивает 3D-обзор на всё окно: остаётся только карта —
+   без тулбара, списка треков и отступов, выход — кнопка на самой карте и Escape.
+   Это position: fixed, а не Fullscreen API: разрешений браузер не спрашивает, и на
+   телефонах, где полный экран для элементов недоступен, работает так же.
+   z-index ниже модалки фото (2600) и редактора трека (2000) */
+.all-tracks-3d--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  background: #f8fafc;
+}
+
+/* В полном экране нет ни строки кнопок (загрузка, виды, свитчер фото), ни списка
+   треков, ни пустого состояния: карта занимает всё место, а вернуть их можно
+   выходом из режима */
+.all-tracks-3d--fullscreen .all-tracks-3d__toolbar,
+.all-tracks-3d--fullscreen .all-tracks-3d__panel,
+.all-tracks-3d--fullscreen .all-tracks-3d__empty {
+  display: none;
+}
+
+/* На узких экранах карта иначе остаётся фиксированной высоты (60vh) и список
+   под ней, поэтому здесь и тело, и карта тянутся на всю доступную высоту */
+.all-tracks-3d--fullscreen .all-tracks-3d__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Карта во весь экран — без отступов и скруглений: это уже не карточка в
+   раскладке, а сам экран */
+.all-tracks-3d--fullscreen .all-tracks-3d__map-wrap {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+}
+
+/* Кнопка-иконка в тулбаре: та же светлая кнопка, что и остальные в строке,
+   только квадратная — подпись у неё в title и aria-label */
+.all-tracks-3d__icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: #e2e8f0;
+  color: #1e293b;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.all-tracks-3d__icon-button:hover {
+  background: #cbd5e1;
+}
+
+.all-tracks-3d__icon-button:focus-visible {
+  outline: 2px solid #040404;
+  outline-offset: 2px;
+}
+
+.all-tracks-3d__icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+/* Выход из полного экрана — на самой карте, справа сверху. Светлая «пилюля»
+   с подписью: заметна на любом рельефе и не спорит с карточкой трека слева */
+.all-tracks-3d__fs-exit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+  color: #1e293b;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.all-tracks-3d__fs-exit:hover {
+  background: #eef2f7;
+}
+
+.all-tracks-3d__fs-exit:focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 2px;
+}
+
+/* Кнопки MapLibre («+/−» и рельеф) стоят в том же правом верхнем углу карты:
+   в полном экране опускаем их ниже кнопки выхода, иначе она их накрывает.
+   Классы MapLibre живут вне scoped-стилей, поэтому селектор целиком в :global */
+:global(.all-tracks-3d--fullscreen .maplibregl-ctrl-top-right) {
+  top: 46px;
+}
+
+/* На узких экранах остаётся только иконка: подсказки сверху стоят по центру,
+   и место под кнопку сохраняется свободным */
+@media (max-width: 860px) {
+  .all-tracks-3d__fs-exit-label {
+    display: none;
+  }
+
+  .all-tracks-3d__fs-exit {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+
+  /* Подсказки не должны заезжать под кнопку выхода: справа оставляем её место */
+  .all-tracks-3d--fullscreen .all-tracks-3d__hints {
+    max-width: calc(100% - 96px);
+  }
+}
 </style>
