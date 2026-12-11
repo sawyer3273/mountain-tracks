@@ -4,8 +4,9 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { normalizeEmbedOptions, parseEmbedFlag } from '#shared/utils/embedOptions'
+import { isTrackEmbeddable } from '#shared/utils/trackVisibility'
 import { domainListProblem, parseDomainList, readDomainList, serializeDomainList } from '#shared/utils/widgetDomains'
-import { db, users, widgetViews, widgets, type UserRecord, type Widget } from './db'
+import { db, tracks, users, widgetViews, widgets, type UserRecord, type Widget } from './db'
 
 export const PLAN_FREE = 'free'
 export const PLAN_PAID = 'paid'
@@ -77,6 +78,8 @@ export type PublicWidget = {
   name: string
   apiKey: string
   allowedDomains: string[]
+  // Трек, под который собран код вставки: null — трек ещё не выбран или удалён
+  trackId: string | null
   active: boolean
   settings: WidgetSettings
   createdAt: string
@@ -90,6 +93,7 @@ export function toPublicWidget(row: Widget, views = 0): PublicWidget {
     name: row.name,
     apiKey: row.apiKey,
     allowedDomains: readDomainList(row.allowedDomains),
+    trackId: row.trackId ?? null,
     active: row.active,
     settings: parseWidgetSettings(row.settings),
     createdAt: row.createdAt,
@@ -165,16 +169,43 @@ export function findActiveWidgetByKey(apiKey: string): { widget: Widget; owner: 
 export type WidgetValues = {
   name: string
   allowedDomains: string[]
+  // Трек, под который собирается код вставки: null — виджет без трека
+  trackId: string | null
   settings: WidgetSettings
   active: boolean
 }
 
 export type WidgetValuesResult = { problem: string; values: WidgetValues }
 
+// Трек виджета: пустая строка или отсутствие поля — «без трека», а выбранный
+// трек должен принадлежать этому же пользователю и быть открытым для встраивания.
+// Иначе код вставки собрался бы под чужой трек или под закрытый.
+function readWidgetTrackId(value: unknown, current: Widget | null, userId: string) {
+  if (value === undefined) return { problem: '', trackId: current?.trackId ?? null }
+
+  const trackId = String(value ?? '').trim()
+
+  if (!trackId) return { problem: '', trackId: null }
+
+  const track = db
+    .select({ userId: tracks.userId, visibility: tracks.visibility })
+    .from(tracks)
+    .where(eq(tracks.id, trackId))
+    .get()
+
+  if (!track || track.userId !== userId) return { problem: 'Трек не найден', trackId: null }
+
+  if (!isTrackEmbeddable(track.visibility)) {
+    return { problem: 'Этот трек закрыт для встраивания — включите «Можно встраивать» на вкладке «Видимость треков»', trackId: null }
+  }
+
+  return { problem: '', trackId }
+}
+
 // Разбор формы виджета: одни и те же правила для создания и правки.
 // current — сохранённый виджет, чтобы частичное обновление не сбрасывало
-// остальные поля
-export function readWidgetValues(input: unknown, current: Widget | null = null): WidgetValuesResult {
+// остальные поля; userId нужен, чтобы нельзя было привязать чужой трек
+export function readWidgetValues(input: unknown, current: Widget | null = null, userId = ''): WidgetValuesResult {
   const source = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
 
   // Название нужно только для списка виджетов в кабинете
@@ -187,14 +218,19 @@ export function readWidgetValues(input: unknown, current: Widget | null = null):
     ? { ...baseSettings, ...(source.settings as Record<string, unknown>) }
     : baseSettings
 
+  const track = source.trackId === undefined && current
+    ? { problem: '', trackId: current.trackId ?? null }
+    : readWidgetTrackId(source.trackId, current, userId)
+
   const values: WidgetValues = {
     name: name || WIDGET_NAME_FALLBACK,
     allowedDomains: domains,
+    trackId: track.trackId,
     settings: normalizeEmbedOptions(settingsInput),
     active: source.active === undefined ? Boolean(current?.active ?? true) : parseEmbedFlag(source.active, true)
   }
 
-  return { problem: domainListProblem(domains), values }
+  return { problem: track.problem || domainListProblem(domains), values }
 }
 
 export function createUserWidget(userId: string, values: WidgetValues): Widget {
@@ -205,6 +241,7 @@ export function createUserWidget(userId: string, values: WidgetValues): Widget {
     name: values.name,
     apiKey: generateWidgetKey(),
     allowedDomains: serializeDomainList(values.allowedDomains),
+    trackId: values.trackId,
     active: values.active,
     settings: serializeWidgetSettings(values.settings),
     createdAt: now,
@@ -227,6 +264,7 @@ export function updateUserWidget(userId: string, id: string, values: WidgetValue
     .set({
       name: values.name,
       allowedDomains: serializeDomainList(values.allowedDomains),
+      trackId: values.trackId,
       active: values.active,
       settings: serializeWidgetSettings(values.settings),
       updatedAt
@@ -238,6 +276,7 @@ export function updateUserWidget(userId: string, id: string, values: WidgetValue
     ...current,
     name: values.name,
     allowedDomains: serializeDomainList(values.allowedDomains),
+    trackId: values.trackId,
     active: values.active,
     settings: serializeWidgetSettings(values.settings),
     updatedAt
@@ -252,6 +291,17 @@ export function deleteUserWidget(userId: string, id: string): boolean {
   db.delete(widgets).where(and(eq(widgets.id, current.id), eq(widgets.userId, userId))).run()
 
   return true
+}
+
+// Удаление трека отвязывает от него виджеты: код вставки с этим треком всё равно
+// перестанет работать, но сам виджет, его ключ и домены остаются — в кабинете
+// достаточно выбрать другой трек. Функция нужна trackStorage.remove
+export function detachWidgetTrack(trackId: string) {
+  const id = String(trackId ?? '')
+
+  if (!id) return
+
+  db.update(widgets).set({ trackId: null }).where(eq(widgets.trackId, id)).run()
 }
 
 // Новый ключ вместо старого: код вставки на старом сайте перестаёт работать,

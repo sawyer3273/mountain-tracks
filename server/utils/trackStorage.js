@@ -15,6 +15,7 @@ import { db, findUserById, tracks as tracksTable, users as usersTable } from './
 import { formatGpxFromTrackSegments } from './gpxPoints'
 import { computeTrackMetrics } from './trackMetrics'
 import { buildTrackOverview, isValidBbox, isValidOverviewCoords } from './trackOverview'
+import { detachWidgetTrack } from './widgets'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
 // data/tracks/<userId>/<trackId>.gpx. В базе только путь (gpx_path), поэтому
@@ -666,6 +667,10 @@ export async function remove(userId, trackId) {
   db.delete(tracksTable)
     .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
     .run()
+
+  // Виджеты, собранные под этот трек, остаются: без трека кабинет попросит
+  // выбрать другой, а ключ и домены клиента при этом не теряются
+  detachWidgetTrack(row.id)
 
   const file = gpxFilePath(row.gpxPath)
   if (file) await rm(file, { force: true })

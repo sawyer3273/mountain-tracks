@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const body = await readBody(event).catch(() => null)
-  const { problem, values } = readWidgetValues(body)
+  const { problem, values } = readWidgetValues(body, null, user.id)
 
   if (problem) return fail(event, 400, problem)
 

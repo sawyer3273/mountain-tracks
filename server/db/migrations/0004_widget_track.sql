@@ -1,0 +1,1 @@
+ALTER TABLE `widgets` ADD `track_id` text;

@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
   if (!current) return fail(event, 404, 'Виджет не найден')
 
   const body = await readBody(event).catch(() => null)
-  const { problem, values } = readWidgetValues(body, current)
+  const { problem, values } = readWidgetValues(body, current, user.id)
 
   if (problem) return fail(event, 400, problem)
 

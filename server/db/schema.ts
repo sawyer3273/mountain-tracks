@@ -196,6 +196,11 @@ export const widgets = sqliteTable(
     name: text('name').notNull(),
     apiKey: text('api_key').notNull(),
     allowedDomains: text('allowed_domains').notNull().default('[]'),
+    // Трек, под который собран код вставки. Виджет создаётся под конкретный трек,
+    // но их может быть несколько на аккаунт — по одному на каждый трек.
+    // Внешнего ключа нет: удаление трека не должно ломать виджет — кабинет
+    // просто попросит выбрать трек заново (trackStorage.remove сбрасывает ссылку)
+    trackId: text('track_id'),
     active: integer('active', { mode: 'boolean' }).notNull().default(true),
     settings: text('settings').notNull().default('{}'),
     createdAt: text('created_at').notNull(),
