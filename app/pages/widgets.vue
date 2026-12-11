@@ -19,6 +19,7 @@ import {
   TRACK_VISIBILITY_LABELS,
   isTrackEmbeddable
 } from '#shared/utils/trackVisibility'
+import { copyToClipboard } from '~/utils/clipboard'
 
 useSeoMeta({ title: 'Виджеты — Mountain Tracks' })
 
@@ -47,6 +48,18 @@ const selectedTrack = computed(
 // открывает ту же страницу карты, что и виджет на сайте клиента
 const origin = ref('')
 const copied = ref('')
+// Кнопка, у которой копирование не получилось: рядом с ней показываем подсказку
+const copyError = ref('')
+
+// Поля с кодом вставки: если браузер не дал скопировать, выделяем текст в поле —
+// останется нажать Ctrl+C
+const snippetFields = {}
+
+function bindSnippetField(id) {
+  return (field) => {
+    if (field) snippetFields[id] = field
+  }
+}
 
 // Форма нового виджета. anyDomain — флажок «любой домен»: в списке он лежит
 // шаблоном '*', поэтому список доменов остаётся единственным источником правды
@@ -63,6 +76,9 @@ const previewId = ref('')
 const trackBusyId = ref('')
 
 const DOMAIN_HINT = `Домены через запятую или с новой строки: example.ru, *.tours.ru — до ${MAX_DOMAIN_PATTERNS} штук`
+
+// Копирование не удалось совсем: подсказка висит и рядом с кнопкой, и вверху страницы
+const COPY_ERROR = 'Браузер не дал скопировать — выделите текст и скопируйте вручную'
 
 function domainsText(list) {
   // '*' в поле не показываем: за него отвечает отдельный флажок,
@@ -136,15 +152,32 @@ function loadWidgetScript() {
   document.head.appendChild(script)
 }
 
-async function copyText(text, marker) {
-  try {
-    await navigator.clipboard.writeText(text)
+// Копирование в буфер: ключ виджета или код вставки. В рабочем билде сайт
+// открывается по http://, где navigator.clipboard недоступен, поэтому саму
+// запись делает app/utils/clipboard.js с запасным способом. Если не вышло
+// совсем — выделяем поле с кодом, чтобы текст можно было скопировать руками
+async function copyText(text, marker, field = null) {
+  copyError.value = ''
+
+  const done = await copyToClipboard(text)
+
+  if (done) {
     copied.value = marker
+    if (pageError.value === COPY_ERROR) pageError.value = ''
     window.setTimeout(() => {
       if (copied.value === marker) copied.value = ''
     }, 2000)
-  } catch {
-    pageError.value = 'Браузер не дал скопировать — выделите текст и скопируйте вручную'
+
+    return
+  }
+
+  copied.value = ''
+  copyError.value = marker
+  pageError.value = COPY_ERROR
+
+  if (field) {
+    field.focus()
+    field.select()
   }
 }
 
@@ -544,6 +577,9 @@ onMounted(async () => {
             >
               {{ copied === `key:${widget.id}` ? 'скопировано' : 'скопировать' }}
             </button>
+            <span v-if="copyError === `key:${widget.id}`" class="widgets-page__copy-error">
+              Не удалось скопировать — выделите ключ и нажмите Ctrl+C
+            </span>
           </p>
 
           <form class="widgets-page__form" @submit.prevent="saveWidget(widget)">
@@ -626,12 +662,21 @@ onMounted(async () => {
               <button
                 type="button"
                 class="widgets-page__link-button"
-                @click="copyText(snippetFor(widget), `snippet:${widget.id}`)"
+                @click="copyText(snippetFor(widget), `snippet:${widget.id}`, snippetFields[widget.id])"
               >
                 {{ copied === `snippet:${widget.id}` ? 'скопировано' : 'скопировать' }}
               </button>
             </div>
-            <textarea class="widgets-page__snippet-code" rows="4" readonly :value="snippetFor(widget)" />
+            <span v-if="copyError === `snippet:${widget.id}`" class="widgets-page__copy-error">
+              Не удалось скопировать — код ниже уже выделен, нажмите Ctrl+C
+            </span>
+            <textarea
+              :ref="bindSnippetField(widget.id)"
+              class="widgets-page__snippet-code"
+              rows="4"
+              readonly
+              :value="snippetFor(widget)"
+            />
             <p v-if="!selectedTrack" class="widgets-page__rule">
               Сначала выберите трек — без него код вставки не собрать.
             </p>
@@ -778,6 +823,15 @@ onMounted(async () => {
   font-size: 12px;
   line-height: 1.4;
   color: #718096;
+}
+
+/* «Скопировать» не вышло: подсказка прямо у кнопки, текст копируют руками */
+.widgets-page__copy-error {
+  display: inline-block;
+  margin: 4px 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c53030;
 }
 
 .widgets-page__form {
