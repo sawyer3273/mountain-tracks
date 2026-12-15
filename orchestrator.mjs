@@ -122,7 +122,7 @@ const implementerPrompt = (t, research) =>
 Сводка исследователя:
 ${research}
 
-Сделай минимальные изменения, не затрагивай лишнее. Если в проекте есть тесты и сборка, запусти их и исправь ошибки. Не делай коммиты и не меняй ветку.
+Сделай минимальные изменения, не затрагивай лишнее. Если в проекте есть тесты и сборка, запусти их и исправь ошибки. Категорически не делай git commit, git add, git push и не меняй ветку: коммиты делает только человек.
 В конце выведи: что изменено, что проверено, что не проверено.`
 
 const fixPrompt = (t, review) =>
@@ -132,7 +132,7 @@ const fixPrompt = (t, review) =>
 Замечания ревьюера:
 ${review}
 
-Исправь только перечисленные замечания, не расширяй объём работы. Не делай коммиты.
+Исправь только перечисленные замечания, не расширяй объём работы. Категорически не делай git commit и git push.
 В конце выведи, что исправлено.`
 
 const reviewerPrompt = (t, diff) =>
@@ -158,6 +158,7 @@ async function main() {
   // 2. Отдельная ветка и каталог для исполнителя.
   await mkdir(path.dirname(worktree), { recursive: true })
   await g(repo, 'worktree', 'add', '-b', branch, worktree)
+  const base = (await g(worktree, 'rev-parse', 'HEAD')).trim()
   log(`Worktree: ${worktree} (ветка ${branch})`)
   // В новом worktree нет node_modules: подключаем их из основного каталога ссылкой.
   try {
@@ -177,7 +178,7 @@ async function main() {
     try {
       await g(worktree, 'reset', '-q', '--', 'node_modules')
     } catch {}
-    let diff = await g(worktree, 'diff', '--cached')
+    let diff = await g(worktree, 'diff', base) // всё от базового коммита, даже если агент закоммитил сам
     if (!diff.trim()) {
       log('Исполнитель не оставил изменений. Останавливаюсь.')
       return
@@ -193,17 +194,18 @@ async function main() {
   }
 
   // 5. Итог для человека.
-  const stat = await g(worktree, 'diff', '--cached', '--stat')
+  const stat = await g(worktree, 'diff', base, '--stat')
   console.log(`
 ==================== ИТОГ ====================
 Вердикт ревьюера: ${verdict}
 Ветка:    ${branch}
 Каталог:  ${worktree}
-Изменения (в индексе, без коммита):
+Изменения относительно базового коммита ${base.slice(0, 8)}:
 ${stat}
 Дальше вы:
   cd ${worktree}
-  git diff --cached        # прочитайте diff сами
+  git diff ${base.slice(0, 8)}        # весь diff ветки, даже если агент делал коммиты
+  git reset --soft ${base.slice(0, 8)}  # (по желанию) свернуть коммиты агента в один неотправленный набор правок
   npm test && npm run build
   git commit -m "..."      # если всё хорошо
 Убрать результат: git worktree remove --force ${worktree} && git branch -D ${branch}
