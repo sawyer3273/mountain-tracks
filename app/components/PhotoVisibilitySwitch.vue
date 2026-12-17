@@ -3,8 +3,6 @@
 // Состояние общее (composables/useMapPhotos.js), поэтому выбор действует сразу и на
 // обычной карте, и в 3D-обзоре, и запоминается между визитами
 defineProps({
-  // Показывать ли сам свитчер: когда фото нет, переключать нечего
-  visible: { type: Boolean, default: true },
   // floating — «таблеткой» поверх карты, plain — в панели над картой
   variant: { type: String, default: 'plain' }
 })
@@ -14,7 +12,6 @@ const { photosVisible, togglePhotos } = useMapPhotos()
 
 <template>
   <label
-    v-if="visible"
     class="photo-switch"
     :class="`photo-switch--${variant}`"
     :title="photosVisible ? 'Скрыть фотографии на карте' : 'Показать фотографии на карте'"

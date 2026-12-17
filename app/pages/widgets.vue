@@ -21,7 +21,10 @@ import {
 } from '#shared/utils/trackVisibility'
 import { copyToClipboard } from '~/utils/clipboard'
 
-useSeoMeta({ title: 'Виджеты — Mountain Tracks' })
+usePageSeo({
+  title: 'Виджеты — Mountain Tracks',
+  description: 'Кабинет виджетов Mountain Tracks: 3D-карта трека для встраивания на сайт клиента, домены и счётчик показов.'
+})
 
 const route = useRoute()
 

@@ -1,6 +1,7 @@
 <script setup>
 // Блок справа от карты: существующие пользователи и их треки.
 // Клик по имени загружает все треки этого человека на карту, повторный клик — убирает.
+// Вверху блока — кнопка «Все треки»: возвращает обзор публичных треков видимой области.
 // Блок занимает много места, поэтому его можно свернуть в узкий «корешок» у края:
 // состояние запоминается в localStorage, чтобы не разворачивать список каждый раз
 const USERS_PANEL_STORAGE_KEY = 'mountain-tracks.users-panel'
@@ -19,6 +20,23 @@ const {
   showUserTracks,
   clearActiveUser
 } = useUsers()
+const { allTracksMode: isAllTracksMode, setAllTracksMode } = useAllTracksMode()
+
+// Сначала залогиненный пользователь, затем остальные — по убыванию числа треков.
+// При равенстве сортируем по имени, чтобы порядок не «прыгал» между загрузками
+const sortedUsers = computed(() => {
+  const selfId = currentUserId.value
+  const self = selfId ? users.value.find((user) => user.id === selfId) : null
+  const others = users.value
+    .filter((user) => user.id !== selfId)
+    .sort(
+      (a, b) =>
+        (b.tracksCount ?? 0) - (a.tracksCount ?? 0) ||
+        a.username.localeCompare(b.username, 'ru')
+    )
+
+  return self ? [self, ...others] : others
+})
 
 // Развёрнут ли блок. По умолчанию он свёрнут: карта и список треков шире
 const isCollapsed = ref(true)
@@ -59,6 +77,14 @@ function tracksCountLabel(count) {
 // Вернуться к списку можно тем же «корешком» у края
 function selectUser(user) {
   showUserTracks(user)
+  // Выбор человека главнее обзора всех треков. В 3D выбор себя не меняет
+  // viewedUserId (свои треки и так свои), поэтому выходим из обзора явно
+  setAllTracksMode(false)
+  setCollapsed(true)
+}
+
+function selectAllTracks() {
+  setAllTracksMode(true)
   setCollapsed(true)
 }
 </script>
@@ -101,13 +127,24 @@ function selectUser(user) {
         </button>
       </div>
 
+      <button
+        type="button"
+        class="users-panel__user users-panel__all"
+        :class="{ 'users-panel__user--active': isAllTracksMode }"
+        :aria-pressed="isAllTracksMode"
+        @click="selectAllTracks"
+      >
+        <span class="users-panel__name">Все треки</span>
+        <span class="users-panel__meta">В видимой области</span>
+      </button>
+
       <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
       <p v-else-if="!users.length" class="users-panel__notice">
         {{ hasLoadedUsers ? 'Пока никого нет.' : 'Загружаем список…' }}
       </p>
 
       <ul v-else class="users-panel__list">
-        <li v-for="user in users" :key="user.id" class="users-panel__item">
+        <li v-for="user in sortedUsers" :key="user.id" class="users-panel__item">
           <button
             type="button"
             class="users-panel__user"
@@ -282,6 +319,11 @@ function selectUser(user) {
   padding: 0;
   list-style: none;
   overflow-y: auto;
+}
+
+/* Кнопка обзора всех треков стоит над прокручиваемым списком и не уезжает с ним */
+.users-panel__all {
+  flex: 0 0 auto;
 }
 
 .users-panel__user {

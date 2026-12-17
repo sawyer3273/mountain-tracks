@@ -8,7 +8,10 @@ import {
   validatePasswordRepeat
 } from '~/utils/authRules'
 
-useSeoMeta({ title: 'Новый пароль — Mountain Tracks' })
+usePageSeo({
+  title: 'Новый пароль — Mountain Tracks',
+  description: 'Установка нового пароля Mountain Tracks по ссылке из письма.'
+})
 
 const route = useRoute()
 

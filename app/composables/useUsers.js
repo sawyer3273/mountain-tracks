@@ -14,6 +14,9 @@ export function useUsers() {
   const activeTracks = useState('users:active-tracks', () => [])
   const isLoadingTracks = useState('users:active-loading', () => false)
   const activeTracksError = useState('users:active-error', () => '')
+  // Кого показывали до входа в «Все треки»: при возврате к трекам пользователя
+  // его треки откроются снова, хотя в обзоре всех выбор был скрыт
+  const rememberedUserId = useState('users:remembered-id', () => null)
 
   // Ключ кэша общий с AuthBar: лишнего запроса не будет
   const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
@@ -61,13 +64,20 @@ export function useUsers() {
     activeTracksError.value = ''
 
     try {
-      activeTracks.value = await fetchTracks(
+      const list = await fetchTracks(
         `/api/users/${userId}/tracks`,
         (meta) => `/api/users/${userId}/tracks/${meta.id}/points`
       )
 
+      // Пока грузили, выбор мог смениться — устаревший ответ на карту не пускаем
+      if (activeUserId.value !== userId) return false
+
+      activeTracks.value = list
+
       return true
     } catch (error) {
+      if (activeUserId.value !== userId) return false
+
       activeTracks.value = []
 
       if (isUnauthorized(error)) {
@@ -78,14 +88,38 @@ export function useUsers() {
 
       return false
     } finally {
-      isLoadingTracks.value = false
+      if (activeUserId.value === userId) isLoadingTracks.value = false
     }
   }
 
-  function clearActiveUser() {
+  function resetActiveUser() {
     activeUserId.value = null
     activeTracks.value = []
     activeTracksError.value = ''
+    isLoadingTracks.value = false
+  }
+
+  // Скрыли пользователя вручную или вышли из аккаунта — запомненный больше не нужен
+  function clearActiveUser() {
+    resetActiveUser()
+    rememberedUserId.value = null
+  }
+
+  // Вход в «Все треки»: выбранного человека убираем с карты, но запоминаем —
+  // возврат к «Трекам пользователя» покажет его треки снова
+  function suspendActiveUser() {
+    rememberedUserId.value = activeUserId.value ?? null
+    resetActiveUser()
+  }
+
+  // Возврат из «Всех треков»: запомненного пользователя отдаём один раз.
+  // Если за время обзора уже выбрали другого, запомненный не нужен
+  function takeRememberedUserId() {
+    const id = rememberedUserId.value
+
+    rememberedUserId.value = null
+
+    return activeUserId.value ? '' : id ?? ''
   }
 
   // Повторный клик по тому же имени убирает треки с карты
@@ -102,7 +136,9 @@ export function useUsers() {
     activeTracks.value = []
 
     const loaded = await loadUserTracks(user.id)
-    if (!loaded) activeUserId.value = null
+    // Ошибку отдаём только если этот пользователь ещё выбран: пока грузили,
+    // могли выбрать другого или вернуться в обзор всех треков
+    if (!loaded && activeUserId.value === user.id) activeUserId.value = null
 
     return loaded
   }
@@ -155,6 +191,8 @@ export function useUsers() {
     currentUserId,
     loadUsers,
     showUserTracks,
-    clearActiveUser
+    clearActiveUser,
+    suspendActiveUser,
+    takeRememberedUserId
   }
 }

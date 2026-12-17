@@ -17,8 +17,10 @@ export function usePhotos() {
   const viewedUserId = useState('photos:viewed-id', () => null)
   const viewedPhotos = useState('photos:viewed-list', () => [])
   const viewedGroups = useState('photos:viewed-groups', () => [])
-  // Чьи снимки уже загружены: у пользователя может не быть фото, поэтому не по длине
-  const viewedLoadedId = useState('photos:viewed-loaded-id', () => null)
+  // Загруженные снимки по людям: у пользователя может не быть фото, поэтому отметка
+  // «загружено» отдельная, а не по длине списка. Кэш нужен, чтобы при возврате к
+  // выбранному человеку (например, из «Всех треков») снимки встали сразу, без запроса
+  const viewedCache = useState('photos:viewed-cache', () => ({}))
   const isLoadingViewed = useState('photos:viewed-loading', () => false)
 
   // Ключ кэша общий с AuthBar: лишнего запроса не будет
@@ -64,27 +66,35 @@ export function usePhotos() {
   async function loadViewedPhotos(userId) {
     const id = userId ? String(userId) : null
 
-    // Выбрали другого — прежние маркеры сразу убираем, чтобы чужие фото не мигали
+    // Выбрали другого — прежние маркеры сразу убираем, чтобы чужие фото не мигали;
+    // если этот человек уже загружен раньше, его снимки возвращаем из кэша сразу
     if (viewedUserId.value !== id) {
       viewedUserId.value = id
-      viewedPhotos.value = []
-      viewedGroups.value = []
+
+      const cached = id ? viewedCache.value[id] : null
+
+      viewedPhotos.value = cached?.photos ?? []
+      viewedGroups.value = cached?.groups ?? []
     }
 
     if (!id) return
-    if (viewedLoadedId.value === id || isLoadingViewed.value) return
+    if (viewedCache.value[id] || isLoadingViewed.value) return
 
     isLoadingViewed.value = true
 
     try {
       const data = await $fetch(`/api/users/${encodeURIComponent(id)}/photos`)
+      const photos = Array.isArray(data?.photos) ? data.photos : []
+      const groups = Array.isArray(data?.groups) ? data.groups : []
 
-      // Пока грузили, могли выбрать другого — данные оставляем только для него
+      // Пока грузили, могли выбрать другого — данные кладём в кэш, а на карту
+      // отдаём только если этот человек всё ещё выбран
+      viewedCache.value = { ...viewedCache.value, [id]: { photos, groups } }
+
       if (viewedUserId.value !== id) return
 
-      viewedPhotos.value = Array.isArray(data?.photos) ? data.photos : []
-      viewedGroups.value = Array.isArray(data?.groups) ? data.groups : []
-      viewedLoadedId.value = id
+      viewedPhotos.value = photos
+      viewedGroups.value = groups
     } catch {
       // Чужие фото — не критично: треки на карте останутся, снимков просто не будет
       if (viewedUserId.value === id) {
@@ -98,7 +108,7 @@ export function usePhotos() {
       // осталась бы без фото до следующего переключения
       const actual = viewedUserId.value
 
-      if (actual && actual !== id && viewedLoadedId.value !== actual) loadViewedPhotos(actual)
+      if (actual && actual !== id && !viewedCache.value[actual]) loadViewedPhotos(actual)
     }
   }
 

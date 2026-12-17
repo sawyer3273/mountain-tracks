@@ -60,14 +60,14 @@ function acceptsGzip(event) {
 // no-cache вместо запрета кеша: браузер обязан переспросить, но ответ на такой
 // запрос — 304 без тела. Так сессия проверяется на каждом запросе, а мегабайты
 // трека повторно не скачиваются
-export function sendPayload(event, { key, text, contentType }) {
+export function sendPayload(event, { key, text, contentType, cacheControl = 'private, no-cache' }) {
   const buffer = Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8')
   const etag = etagOf(buffer)
 
   setHeader(event, 'content-type', contentType)
   setHeader(event, 'etag', etag)
   setHeader(event, 'vary', 'Accept-Encoding')
-  setHeader(event, 'cache-control', 'private, no-cache')
+  setHeader(event, 'cache-control', cacheControl)
 
   if (isFresh(event, etag)) {
     setResponseStatus(event, 304)

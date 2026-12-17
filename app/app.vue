@@ -1,3 +1,52 @@
+<script setup>
+// Общие для всех страниц теги: заголовок вкладки по умолчанию, описание,
+// карточка для соцсетей, фавиконка и канонический адрес. Страницы переопределяют
+// заголовок и описание через usePageSeo (app/composables/usePageSeo.js)
+const SITE_NAME = 'Mountain Tracks'
+const SITE_TITLE = `${SITE_NAME} — треки и фото на карте`
+const SITE_DESCRIPTION =
+  'Карта GPX-треков горных походов: профиль высоты, 3D-вид, фото с привязкой к маршруту и оценка калорий.'
+
+// Абсолютные ссылки (canonical, og:image) собираем от адреса, по которому открыта
+// страница: на сервере это адрес запроса, на клиенте — адресная строка
+const origin = useRequestURL().origin
+const route = useRoute()
+const canonicalUrl = computed(() => `${origin}${route.path}`)
+const ogImageUrl = `${origin}/og-image.png`
+
+useHead({
+  htmlAttrs: { lang: 'ru' },
+  title: SITE_TITLE,
+  link: computed(() => [
+    { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+    { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
+    { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' },
+    // У страницы виджета свой robots noindex — канонический адрес ей не нужен
+    ...(route.path.startsWith('/embed/') ? [] : [{ rel: 'canonical', href: canonicalUrl.value }])
+  ]),
+  meta: [
+    { name: 'theme-color', content: '#12332B' },
+    { name: 'keywords', content: 'GPX, треки, горные походы, карта, профиль высоты, фото, 3D' }
+  ]
+})
+
+useSeoMeta({
+  description: SITE_DESCRIPTION,
+  ogType: 'website',
+  ogSiteName: SITE_NAME,
+  ogLocale: 'ru_RU',
+  ogTitle: SITE_TITLE,
+  ogDescription: SITE_DESCRIPTION,
+  ogUrl: () => canonicalUrl.value,
+  ogImage: ogImageUrl,
+  ogImageAlt: SITE_NAME,
+  twitterCard: 'summary_large_image',
+  twitterTitle: SITE_TITLE,
+  twitterDescription: SITE_DESCRIPTION,
+  twitterImage: ogImageUrl
+})
+</script>
+
 <template>
   <div>
     <NuxtRouteAnnouncer />

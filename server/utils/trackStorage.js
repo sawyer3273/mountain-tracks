@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { and, count, desc, eq, ne, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gte, isNotNull, lte, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import {
   DATE_SOURCE_UPLOAD,
@@ -10,11 +10,28 @@ import {
   trackDateIso
 } from '#shared/utils/trackDate'
 import { profileWeightKg } from '#shared/utils/profile'
-import { TRACK_HIDDEN, isTrackVisibility, normalizeTrackVisibility } from '#shared/utils/trackVisibility'
+import {
+  TRACK_HIDDEN,
+  TRACK_PUBLIC,
+  isTrackVisibility,
+  normalizeTrackVisibility
+} from '#shared/utils/trackVisibility'
+import {
+  BBOX_DEFAULT_LIMIT,
+  BBOX_MAX_LIMIT,
+  LOD_LOW,
+  LOD_MID,
+  lodForZoom
+} from '#shared/utils/trackView'
 import { db, findUserById, tracks as tracksTable, users as usersTable } from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
 import { computeTrackMetrics } from './trackMetrics'
-import { buildTrackOverview, isValidBbox, isValidOverviewCoords } from './trackOverview'
+import {
+  buildTrackGeometry,
+  geometryColumns,
+  isValidBbox,
+  isValidOverviewCoords
+} from './trackOverview'
 import { detachWidgetTrack } from './widgets'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
@@ -47,6 +64,12 @@ function parseJson(value) {
   } catch {
     return null
   }
+}
+
+// Поля геометрии для записи в базу: обычная линия обзора, две версии LOD и
+// числовые границы для индексного поиска по видимой области карты
+function geometryFieldsFromGpx(gpx) {
+  return geometryColumns(buildTrackGeometry(gpx))
 }
 
 // Строка таблицы -> метаданные трека в том виде, в котором их знает остальной код.
@@ -225,6 +248,121 @@ export function searchTracks(query, { limit = SEARCH_TRACKS_LIMIT } = {}) {
   }
 }
 
+// Пересчёт геометрии строки по её GPX-файлу: нужен старым трекам без числовых
+// границ/LOD и скрипту бэкфилла. Обновляет только геометрические поля
+async function rebuildRowGeometry(row) {
+  const file = gpxFilePath(row.gpxPath)
+  if (!file) return null
+
+  try {
+    const gpx = await readFile(file, 'utf8')
+    const built = buildTrackGeometry(gpx)
+
+    if (!built.coords.length) return null
+
+    db.update(tracksTable)
+      .set({ ...geometryColumns(built), updatedAt: new Date().toISOString() })
+      .where(eq(tracksTable.id, row.id))
+      .run()
+
+    return built
+  } catch {
+    return null
+  }
+}
+
+// Треки всех пользователей в видимой области карты: только публичные, с индексным
+// пересечением bbox, геометрией выбранного по масштабу уровня детализации и
+// ограничением количества строк. Приватные и скрытые треки сюда не попадают
+export async function tracksInBbox({
+  minLon,
+  minLat,
+  maxLon,
+  maxLat,
+  zoom,
+  limit = BBOX_DEFAULT_LIMIT
+} = {}) {
+  const lod = lodForZoom(zoom)
+  const cappedLimit = Math.min(
+    Math.max(Math.trunc(Number(limit)) || BBOX_DEFAULT_LIMIT, 1),
+    BBOX_MAX_LIMIT
+  )
+  const coordsColumn =
+    lod === LOD_LOW
+      ? tracksTable.geomLow
+      : lod === LOD_MID
+        ? tracksTable.geomMid
+        : tracksTable.simplifiedCoords
+  const inBbox = and(
+    eq(tracksTable.visibility, TRACK_PUBLIC),
+    isNotNull(tracksTable.minLat),
+    lte(tracksTable.minLat, maxLat),
+    gte(tracksTable.maxLat, minLat),
+    lte(tracksTable.minLon, maxLon),
+    gte(tracksTable.maxLon, minLon)
+  )
+
+  const total = db.select({ value: count() }).from(tracksTable).where(inBbox).get()?.value ?? 0
+  const rows = db
+    .select({
+      id: tracksTable.id,
+      ownerId: tracksTable.userId,
+      ownerName: usersTable.login,
+      name: tracksTable.name,
+      startedAt: tracksTable.startedAt,
+      distanceKm: tracksTable.distanceKm,
+      ascentM: tracksTable.ascentM,
+      coords: coordsColumn,
+      bbox: tracksTable.bbox,
+      gpxPath: tracksTable.gpxPath
+    })
+    .from(tracksTable)
+    .innerJoin(usersTable, eq(usersTable.id, tracksTable.userId))
+    .where(inBbox)
+    .orderBy(desc(tracksTable.startedAt), desc(tracksTable.createdAt))
+    .limit(cappedLimit)
+    .all()
+
+  const tracks = []
+
+  for (const row of rows) {
+    let coords = parseJson(row.coords)
+    let bbox = parseJson(row.bbox)
+
+    // Старый трек или строка после миграции: пересчитываем по файлу один раз и
+    // записываем в базу, чтобы следующий запрос обошёлся без чтения GPX
+    if (!isValidOverviewCoords(coords) || !isValidBbox(bbox)) {
+      const rebuilt = await rebuildRowGeometry(row)
+
+      if (rebuilt) {
+        bbox = rebuilt.bbox
+        coords =
+          lod === LOD_LOW
+            ? rebuilt.geomLow
+            : lod === LOD_MID
+              ? rebuilt.geomMid
+              : rebuilt.coords
+      }
+    }
+
+    if (!isValidOverviewCoords(coords)) continue
+
+    tracks.push({
+      id: row.id,
+      ownerId: row.ownerId,
+      ownerName: row.ownerName,
+      name: row.name,
+      startedAt: trackDateIso(row.startedAt),
+      distanceKm: finiteOrNull(row.distanceKm) ?? 0,
+      ascentM: finiteOrNull(row.ascentM) ?? 0,
+      coords,
+      bbox: isValidBbox(bbox) ? bbox : null
+    })
+  }
+
+  return { tracks, total, lod, limit: cappedLimit }
+}
+
 // Упрощённая линия одного трека по его GPX-файлу; null — файла нет или он не разобрался
 async function readOverview(track) {
   const file = gpxFilePath(track.gpxPath)
@@ -232,9 +370,9 @@ async function readOverview(track) {
 
   try {
     const gpx = await readFile(file, 'utf8')
-    const { coords, bbox } = buildTrackOverview(gpx)
+    const built = buildTrackGeometry(gpx)
 
-    return coords.length ? { coords, bbox } : null
+    return built.coords.length ? built : null
   } catch {
     // Файл потерялся или не читается: трек остаётся в списке обзора без линии
     return null
@@ -262,8 +400,7 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
     // Обновляем только геометрию: остальные поля могли измениться параллельно
     db.update(tracksTable)
       .set({
-        simplifiedCoords: JSON.stringify(built.coords),
-        bbox: JSON.stringify(built.bbox),
+        ...geometryColumns(built),
         updatedAt: new Date().toISOString()
       })
       .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
@@ -359,9 +496,9 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
       ? uploadedAt
       : (trackDateIso(date?.startedAt) ?? uploadedAt)
 
-  // Упрощённая линия и bbox для обзора всех треков: считаем один раз при загрузке,
-  // чтобы обзор не разбирал GPX заново на каждый запрос
-  const { coords, bbox } = buildTrackOverview(gpx)
+  // Упрощённая линия, LOD-версии и bbox для обзора всех треков: считаем один раз
+  // при загрузке, чтобы карта не разбирала GPX заново на каждый запрос
+  const geometry = geometryFieldsFromGpx(gpx)
 
   const track = {
     id,
@@ -377,8 +514,7 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     kcal: normalizeKcal(metrics?.kcal),
     kcalActive: normalizeKcal(metrics?.kcalActive),
     timeEstimated: metrics?.timeEstimated === true,
-    bbox: bbox ? JSON.stringify(bbox) : null,
-    simplifiedCoords: coords.length ? JSON.stringify(coords) : null,
+    ...geometry,
     gpxPath: gpxRelativePath(userId, id),
     uploadedAt,
     createdAt: uploadedAt,
@@ -461,8 +597,7 @@ export async function trackGeometry(userId, trackId) {
 
   db.update(tracksTable)
     .set({
-      simplifiedCoords: JSON.stringify(built.coords),
-      bbox: JSON.stringify(built.bbox),
+      ...geometryColumns(built),
       updatedAt: new Date().toISOString()
     })
     .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
@@ -482,7 +617,6 @@ export async function trackGeometry(userId, trackId) {
 // пересчитаться, а не остаться от прежней версии
 function metricsFields(gpx, weightKg) {
   const metrics = computeTrackMetrics(gpx, weightKg)
-  const { coords, bbox } = buildTrackOverview(gpx)
 
   return {
     distanceKm: normalizeDistance(metrics.distanceKm),
@@ -492,8 +626,7 @@ function metricsFields(gpx, weightKg) {
     kcal: normalizeKcal(metrics.kcal),
     kcalActive: normalizeKcal(metrics.kcalActive),
     timeEstimated: metrics.timeEstimated === true,
-    bbox: bbox ? JSON.stringify(bbox) : null,
-    simplifiedCoords: coords.length ? JSON.stringify(coords) : null
+    ...geometryFieldsFromGpx(gpx)
   }
 }
 
