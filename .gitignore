@@ -5,6 +5,7 @@
 .nitro
 .cache
 .orchestrator
+docs
 dist
 
 # Node dependencies

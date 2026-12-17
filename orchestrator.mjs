@@ -45,7 +45,7 @@ const slug = task
   .replace(/[^a-z0-9]+/gi, '-')
   .replace(/^-|-$/g, '')
   .slice(0, 30) || 'task'
-const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12)
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
 const branch = `feature/${slug}-${stamp}`
 const worktree = path.join(path.dirname(repo), `${path.basename(repo)}-worktrees`, `${slug}-${stamp}`)
 const logDir = path.join(repo, '.orchestrator', `${stamp}-${slug}`)
@@ -53,7 +53,34 @@ const logDir = path.join(repo, '.orchestrator', `${stamp}-${slug}`)
 const log = (msg) => console.log(`\n[оркестратор] ${msg}`)
 const g = async (cwd, ...a) => (await git('git', a, { cwd, maxBuffer: 50 * 1024 * 1024 })).stdout
 
-// Запуск cline в безынтерактивном режиме. Возвращает сырой вывод.
+// Краткая живая строка о том, что сейчас делает агент. Формат --json нам точно не известен,
+// поэтому берём тип события и первый подходящий текст; незнакомые строки показываем как есть.
+const SHOW_KEYS = ['thinking', 'reasoning', 'text', 'message', 'content', 'summary', 'result', 'command', 'path']
+function liveLine(line) {
+  const t = line.trim()
+  if (!t) return ''
+  let out = t
+  if (t.startsWith('{')) {
+    try {
+      const obj = JSON.parse(t)
+      const kind = obj.type || obj.say || obj.ask || obj.event || obj.tool || obj.name || ''
+      let text = ''
+      for (const k of SHOW_KEYS) {
+        if (typeof obj[k] === 'string' && obj[k].trim()) {
+          text = obj[k]
+          break
+        }
+      }
+      out = [kind, text].filter(Boolean).join(': ')
+      if (!out) return ''
+    } catch {}
+  }
+  out = out.replace(/\s+/g, ' ')
+  return out.length > 220 ? out.slice(0, 220) + '…' : out
+}
+
+// Запуск cline в безынтерактивном режиме. Вывод показываем по мере поступления.
+// Возвращает сырой вывод.
 function runCline(prompt, cwd, label) {
   return new Promise((resolve, reject) => {
     const child = spawn(CLINE, ['--json', '--cwd', cwd, '--timeout', String(timeoutSec), prompt], {
@@ -62,13 +89,36 @@ function runCline(prompt, cwd, label) {
     })
     let out = ''
     let err = ''
-    child.stdout.on('data', (d) => (out += d))
+    let rest = ''
+    let lastOutput = Date.now()
+    const started = Date.now()
+    child.stdout.on('data', (d) => {
+      out += d
+      lastOutput = Date.now()
+      rest += d
+      const lines = rest.split('\n')
+      rest = lines.pop()
+      for (const l of lines) {
+        const s = liveLine(l)
+        if (s) console.log(`    · [${label}] ${s}`)
+      }
+    })
     child.stderr.on('data', (d) => (err += d))
     child.on('error', reject)
+    // Если агент долго молчит, напоминаем, что он жив.
+    const beat = setInterval(() => {
+      if (Date.now() - lastOutput > 20_000) {
+        console.log(`    · [${label}] работает, прошло ${Math.round((Date.now() - started) / 1000)} с`)
+        lastOutput = Date.now()
+      }
+    }, 5_000)
     // страховка поверх собственного таймаута cline
     const killer = setTimeout(() => child.kill('SIGTERM'), (timeoutSec + 30) * 1000)
     child.on('close', async (code) => {
       clearTimeout(killer)
+      clearInterval(beat)
+      const tail = liveLine(rest)
+      if (tail) console.log(`    · [${label}] ${tail}`)
       await writeFile(path.join(logDir, `${label}.raw.log`), out + (err ? `\n--- stderr ---\n${err}` : ''))
       if (code !== 0 && !out.trim()) return reject(new Error(`${label}: cline завершился с кодом ${code}\n${err}`))
       resolve(out)
@@ -125,15 +175,19 @@ ${research}
 Сделай минимальные изменения, не затрагивай лишнее. Если в проекте есть тесты и сборка, запусти их и исправь ошибки. Категорически не делай git commit, git add, git push и не меняй ветку: коммиты делает только человек.
 В конце выведи: что изменено, что проверено, что не проверено.`
 
-const fixPrompt = (t, review) =>
+const fixPrompt = (t, review, prevSummary) =>
   `Роль: исполнитель, доработка. ${RULES}
 Исходная задача: ${t}
+
+Что ты сделал в прошлый раз (твой собственный итог):
+${prevSummary}
 
 Замечания ревьюера:
 ${review}
 
-Исправь только перечисленные замечания, не расширяй объём работы. Категорически не делай git commit и git push.
-В конце выведи, что исправлено.`
+Код в рабочем каталоге уже содержит твои прошлые изменения, не переписывай их заново.
+Исправь только перечисленные замечания, не расширяй объём работы. Если с замечанием не согласен, коротко объясни почему и не меняй. Категорически не делай git commit и git push.
+В конце выведи, что исправлено и что оставлено без изменений.`
 
 const reviewerPrompt = (t, diff) =>
   `Роль: ревьюер. ${RULES}
@@ -146,6 +200,13 @@ ${diff}
 Ответ начни строго строкой "VERDICT: APPROVE" или "VERDICT: CHANGES". Дальше список замечаний с файлами; если замечаний нет, напиши коротко почему изменения подходят.`
 
 // ---------- основной поток ----------
+async function saveResult(data) {
+  await writeFile(
+    path.join(logDir, 'result.json'),
+    JSON.stringify({ task, branch, worktree, finishedAt: new Date().toISOString(), ...data }, null, 2),
+  )
+}
+
 async function main() {
   await g(repo, 'rev-parse', '--is-inside-work-tree') // убеждаемся, что это git-репозиторий
   await mkdir(logDir, { recursive: true })
@@ -167,7 +228,7 @@ async function main() {
   } catch {}
 
   // 3. Исполнитель.
-  await role('2-implementer', implementerPrompt(task, research), worktree)
+  let implSummary = await role('2-implementer', implementerPrompt(task, research), worktree)
 
   // 4. Ревью и доработки.
   let verdict = 'UNKNOWN'
@@ -181,6 +242,7 @@ async function main() {
     let diff = await g(worktree, 'diff', base) // всё от базового коммита, даже если агент закоммитил сам
     if (!diff.trim()) {
       log('Исполнитель не оставил изменений. Останавливаюсь.')
+      await saveResult({ base, verdict: 'NO_CHANGES' })
       return
     }
     if (diff.length > MAX_DIFF_CHARS) diff = diff.slice(0, MAX_DIFF_CHARS) + '\n...[diff обрезан]'
@@ -190,10 +252,11 @@ async function main() {
     log(`Вердикт ревьюера: ${verdict}`)
     if (verdict !== 'CHANGES' || round === maxRounds) break
 
-    await role(`4-fix-r${round + 1}`, fixPrompt(task, review), worktree)
+    implSummary = await role(`4-fix-r${round + 1}`, fixPrompt(task, review, implSummary), worktree)
   }
 
   // 5. Итог для человека.
+  await saveResult({ base, verdict })
   const stat = await g(worktree, 'diff', base, '--stat')
   console.log(`
 ==================== ИТОГ ====================

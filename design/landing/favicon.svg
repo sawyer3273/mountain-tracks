@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -22 212 172">
+  <style>.l{display:inline}.d{display:none}@media (prefers-color-scheme:dark){.l{display:none}.d{display:inline}}</style>
+  <g class="l">
+    <defs>
+      <clipPath id="c3">
+        <path d="M8 120 L62 46 L92 84 L120 40 L190 122 L190 -60 L8 -60Z"/>
+      </clipPath>
+      <mask height="220" id="m3" maskUnits="userSpaceOnUse" width="260" x="-20" y="-60">
+        <rect fill="#fff" height="220" width="260" x="-20" y="-60"/>
+        <polyline fill="none" points="8,120 62,46 92,84 120,40 190,122" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="21"/>
+      </mask>
+    </defs>
+    <g clip-path="url(#c3)">
+      <circle cx="142" cy="34" fill="#FF8C76" mask="url(#m3)" r="29"/>
+    </g>
+    <g fill="none" stroke="#102B27" stroke-linecap="round" stroke-linejoin="round" stroke-width="11">
+      <path d="M8 120 L62 46 L92 84 L120 40 L190 122"/>
+      <path d="M26 128 C70 136 124 130 114 112 C104 94 54 104 62 88 C68 78 88 86 92 84"/>
+    </g>
+  </g>
+  <g class="d">
+    <defs>
+      <clipPath id="c4">
+        <path d="M8 120 L62 46 L92 84 L120 40 L190 122 L190 -60 L8 -60Z"/>
+      </clipPath>
+      <mask height="220" id="m4" maskUnits="userSpaceOnUse" width="260" x="-20" y="-60">
+        <rect fill="#fff" height="220" width="260" x="-20" y="-60"/>
+        <polyline fill="none" points="8,120 62,46 92,84 120,40 190,122" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="21"/>
+      </mask>
+    </defs>
+    <g clip-path="url(#c4)">
+      <circle cx="142" cy="34" fill="#FF8C76" mask="url(#m4)" r="29"/>
+    </g>
+    <g fill="none" stroke="#D7FF42" stroke-linecap="round" stroke-linejoin="round" stroke-width="11">
+      <path d="M8 120 L62 46 L92 84 L120 40 L190 122"/>
+      <path d="M26 128 C70 136 124 130 114 112 C104 94 54 104 62 88 C68 78 88 86 92 84"/>
+    </g>
+  </g>
+</svg>
