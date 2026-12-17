@@ -1878,7 +1878,7 @@ onBeforeUnmount(() => {
     <div class="track-map__toolbar">
       <button
         type="button"
-        class="track-map__button"
+        class="track-map__action track-map__action--primary"
         :disabled="isParsing || isUploading || authRequired"
         :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
         @click="openFileDialog(fileInputEl)"
@@ -1897,7 +1897,7 @@ onBeforeUnmount(() => {
            что и правка точек, — файл для этого не нужен -->
       <button
         type="button"
-        class="track-map__button"
+        class="track-map__action"
         :disabled="authRequired"
         :title="authRequired ? 'Войдите, чтобы создавать треки' : undefined"
         @click="openNewTrackEditor"
@@ -2394,6 +2394,46 @@ onBeforeUnmount(() => {
   opacity: 0.7;
 }
 
+/* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта.
+   Загрузка — синяя (главное действие), создание — светлая с рамкой */
+.track-map__action {
+  padding: 4px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 999px;
+  background: #fff;
+  color: #2b6cb0;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-map__action:hover:not(:disabled) {
+  background: #ebf4ff;
+  border-color: #90cdf4;
+}
+
+.track-map__action:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.track-map__action--primary {
+  border-color: #2b6cb0;
+  background: #2b6cb0;
+  color: #fff;
+}
+
+.track-map__action--primary:hover:not(:disabled) {
+  border-color: #2c5282;
+  background: #2c5282;
+}
+
+/* Поле выбора GPX скрытое: его открывает кнопка загрузки */
+.track-map__input {
+  display: none;
+}
+
 /* Название открытого трека над профилем высоты: слева имя с карандашом вплотную,
    справа — кнопка редактора точек. Правка названия идёт на месте, без окон,
    как в строке списка (components/TrackList.vue) */
@@ -2579,10 +2619,6 @@ onBeforeUnmount(() => {
     width: 18px;
     height: 18px;
   }
-}
-
-.track-map__input {
-  display: none;
 }
 
 /* Переключатель видов над картой: треки, тепловая карта, все треки в 3D.

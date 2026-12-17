@@ -1832,7 +1832,7 @@ onBeforeUnmount(() => {
              карте, — треки можно добавить, не выходя из 3D-обзора -->
         <button
           type="button"
-          class="all-tracks-3d__button all-tracks-3d__button--upload"
+          class="all-tracks-3d__action all-tracks-3d__action--primary"
           :disabled="isParsing || isUploading || authRequired"
           :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
           @click="openFileDialog(uploadInputEl)"
@@ -1851,7 +1851,7 @@ onBeforeUnmount(() => {
              что и правка точек, — файл для этого не нужен -->
         <button
           type="button"
-          class="all-tracks-3d__button all-tracks-3d__button--upload"
+          class="all-tracks-3d__action"
           :disabled="authRequired"
           :title="authRequired ? 'Войдите, чтобы создавать треки' : undefined"
           @click="openNewTrackEditor"
@@ -2316,20 +2316,44 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
-/* Поле выбора GPX скрытое: его открывает кнопка загрузки */
-.all-tracks-3d__upload-input {
-  display: none;
+/* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта.
+   Загрузка — синяя (главное действие), создание — светлая с рамкой */
+.all-tracks-3d__action {
+  padding: 4px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 999px;
+  background: #fff;
+  color: #2b6cb0;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-/* Загрузка GPX — та же синяя кнопка, что и на обычной карте (components/TrackMap.vue):
-   действие заметное и не путается с нейтральными «Показать все» и «Пролёт» */
-.all-tracks-3d__button--upload {
+.all-tracks-3d__action:hover:not(:disabled) {
+  background: #ebf4ff;
+  border-color: #90cdf4;
+}
+
+.all-tracks-3d__action:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.all-tracks-3d__action--primary {
+  border-color: #2b6cb0;
   background: #2b6cb0;
   color: #fff;
 }
 
-.all-tracks-3d__button--upload:hover:not(:disabled) {
+.all-tracks-3d__action--primary:hover:not(:disabled) {
+  border-color: #2c5282;
   background: #2c5282;
+}
+
+/* Поле выбора GPX скрытое: его открывает кнопка загрузки */
+.all-tracks-3d__upload-input {
+  display: none;
 }
 
 /* Ошибка чтения файлов и сохранения — та же плашка, что и на обычной карте */

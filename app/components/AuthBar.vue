@@ -27,36 +27,79 @@ async function logout() {
 </script>
 
 <template>
-  <div class="auth-bar">
-    <template v-if="user">
-      <span class="auth-bar__user">Вы вошли как <strong>{{ user.username }}</strong></span>
-      <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
-      <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
-           как его включить -->
-      <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
-      <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
-      <NuxtLink class="auth-bar__link" to="/profile">Профиль</NuxtLink>
-      <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">
-        {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
-      </button>
-    </template>
-    <NuxtLink v-else class="auth-bar__link" :to="{ path: '/login', query: route.query }">
-      Войти
+  <header class="auth-bar">
+    <!-- Логотип слева — ссылка на главную, как в шапке обычного сайта -->
+    <NuxtLink class="auth-bar__logo" to="/" aria-label="Hikeshot — на главную">
+      <img class="auth-bar__logo-image" src="/logo.svg" alt="Hikeshot" width="190" height="64" />
     </NuxtLink>
-  </div>
+
+    <nav class="auth-bar__nav">
+      <template v-if="user">
+        <span class="auth-bar__user">Вы вошли как <strong>{{ user.username }}</strong></span>
+        <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
+        <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
+             как его включить -->
+        <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
+        <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
+        <NuxtLink class="auth-bar__link" to="/profile">Профиль</NuxtLink>
+        <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">
+          {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
+        </button>
+      </template>
+      <NuxtLink v-else class="auth-bar__link" :to="{ path: '/login', query: route.query }">
+        Войти
+      </NuxtLink>
+    </nav>
+  </header>
 </template>
 
 <style scoped>
 .auth-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  min-height: 24px;
-  padding: 4px 8px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 64px;
+  padding: 6px 12px 10px;
+  background: #fff;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 13px;
   color: #4a5568;
+}
+
+/* Логотип: ссылка без подчёркивания, высота фиксирована, ширина по пропорциям SVG */
+.auth-bar__logo {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  text-decoration: none;
+}
+
+.auth-bar__logo-image {
+  display: block;
+  width: auto;
+  height: 64px;
+}
+
+/* На узком экране логотип поменьше, чтобы шапка не занимала пол-экрана */
+@media (max-width: 600px) {
+  .auth-bar__logo-image {
+    height: 48px;
+  }
+}
+
+/* Ссылки и кнопка входа уходят вправо; на узком экране переносятся под логотип */
+.auth-bar__nav {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
 }
 
 .auth-bar__user strong {

@@ -6,7 +6,10 @@
 // словом, а не звёздочкой, чтобы админ понимал, что ограничения нет
 import { allowsAnyDomain } from '#shared/utils/widgetDomains'
 
-useSeoMeta({ title: 'Админка — Mountain Tracks' })
+usePageSeo({
+  title: 'Админка — Mountain Tracks',
+  description: 'Админка Mountain Tracks: пользователи, тарифы, виджеты клиентов и показы по дням.'
+})
 
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const user = computed(() => sessionData.value?.user ?? null)

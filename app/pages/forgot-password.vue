@@ -1,7 +1,10 @@
 <script setup>
 import { normalizeEmail, validateEmail } from '~/utils/authRules'
 
-useSeoMeta({ title: 'Сброс пароля — Mountain Tracks' })
+usePageSeo({
+  title: 'Сброс пароля — Mountain Tracks',
+  description: 'Восстановление пароля Mountain Tracks: письмо со ссылкой на сброс придёт на email аккаунта.'
+})
 
 const email = ref('')
 const errorMessage = ref('')

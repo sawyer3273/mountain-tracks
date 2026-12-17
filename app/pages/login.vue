@@ -10,7 +10,10 @@ import {
   validatePasswordRepeat
 } from '~/utils/authRules'
 
-useSeoMeta({ title: 'Вход — Mountain Tracks' })
+usePageSeo({
+  title: 'Вход — Mountain Tracks',
+  description: 'Вход и регистрация в Mountain Tracks: загружайте GPX-треки, отмечайте походы на карте и привязывайте фото.'
+})
 
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })

@@ -108,6 +108,29 @@ pm2 reload ecosystem.config.cjs --update-env   # после смены .env ил
 pm2 save                                       # сохранить список процессов
 ```
 
+## Логотип, иконка и SEO-теги
+
+Логотип `public/logo.svg` стоит в шапке слева (`app/components/AuthBar.vue`, ссылка
+на главную); он виден на всех страницах с шапкой — главная, `/photos`, `/widgets`,
+`/admin`. Шапка белая, с нижней рамкой и лёгкой тенью, поэтому отделена от
+содержимого страницы. Иконка `public/favicon.svg` подключена как фавиконка, `public/favicon.ico`
+(16/32/48 px) остаётся запасной для старых браузеров, `public/apple-touch-icon.png`
+(180×180, без скруглений — iOS скругляет сам) — для домашнего экрана iOS.
+
+Общие теги ставятся один раз в `app/app.vue`: `lang="ru"`, заголовок и описание по
+умолчанию, `theme-color`, `keywords`, Open Graph (`og:type`, `og:site_name`,
+`og:locale`, `og:title`, `og:description`, `og:url`, `og:image` — `public/og-image.png`
+1200×630 с логотипом и слоганом), Twitter Card (`summary_large_image`) и `canonical`. Абсолютные адреса
+(`canonical`, `og:url`, `og:image`) собираются от адреса запроса, поэтому за
+Nginx нужен проброс заголовка `Host`. У страницы виджета `/embed/track/:id`
+канонический адрес не выводится, а `robots` остаётся `noindex, nofollow`.
+
+Заголовок и описание конкретной страницы задаёт composable `usePageSeo`
+(`app/composables/usePageSeo.js`): он пишет `title`, `description` и те же тексты
+в `og:title` / `og:description` и `twitter:title` / `twitter:description`.
+Вызывается в `login`, `profile`, `admin`, `widgets`, `photos`, `forgot-password`,
+`reset-password`; главная использует теги по умолчанию из `app.vue`.
+
 ## Авторизация
 
 Данные лежат в SQLite (`data/app.db`, путь переопределяется переменной `DATABASE_PATH`):

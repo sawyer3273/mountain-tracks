@@ -2,7 +2,10 @@
 import { WEIGHT_INVALID_MESSAGE, parseWeightKg } from '#shared/utils/profile'
 import { normalizeEmail, validateEmail } from '~/utils/authRules'
 
-useSeoMeta({ title: 'Профиль — Mountain Tracks' })
+usePageSeo({
+  title: 'Профиль — Mountain Tracks',
+  description: 'Профиль Mountain Tracks: email для восстановления пароля и вес для оценки сожжённых калорий.'
+})
 
 // Ключ кэша общий с AuthBar и страницей входа: после сохранения обновляем те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
