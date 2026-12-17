@@ -1,4 +1,4 @@
-import { parseGpxPoints } from './gpxPoints'
+import { parseGpxPoints } from './gpxPoints.js'
 
 // Упрощённая геометрия трека для обзора всех треков. Полные точки в браузер
 // не уходят: при сохранении трека считаем линию по Дугласу–Пекеру и её bbox,
@@ -10,6 +10,12 @@ import { parseGpxPoints } from './gpxPoints'
 export const SIMPLIFY_TOLERANCE = 0.0001
 // Больше 300 точек на трек обзору не нужны: столько же рисует линия на экране
 export const MAX_OVERVIEW_POINTS = 300
+// Уровни детализации для карты всех треков: на мелком масштабе важна форма
+// маршрута, на среднем — основные повороты, на крупном — обычная геометрия обзора
+export const LOD_LOW_TOLERANCE = 0.01
+export const LOD_LOW_MAX_POINTS = 60
+export const LOD_MID_TOLERANCE = 0.002
+export const LOD_MID_MAX_POINTS = 160
 // Координаты в метаданных — с точностью ~1 м: этого хватает, а индекс не пухнет
 const COORD_SCALE = 1e5
 
@@ -124,31 +130,41 @@ function toOverviewLines(lines) {
 // потом линии прореживаются равномерно. Пустые сегменты в обзор не попадают.
 // Короткие треки (нарисованные вручную в редакторе) не упрощаем вовсе: точек в них
 // немного, а каждая — вершина рисунка, которую допуск 11 м выбрасывал бы зазря
-export function simplifySegments(segments) {
+export function simplifySegmentsTo(
+  segments,
+  { tolerance = SIMPLIFY_TOLERANCE, maxPoints = MAX_OVERVIEW_POINTS } = {}
+) {
   const lines = (Array.isArray(segments) ? segments : [])
     .filter((line) => Array.isArray(line) && line.length > 1)
 
   if (!lines.length) return []
 
-  if (countPoints(lines) <= MAX_OVERVIEW_POINTS) return toOverviewLines(lines)
+  if (countPoints(lines) <= maxPoints) return toOverviewLines(lines)
 
-  let tolerance = SIMPLIFY_TOLERANCE
-  let result = lines.map((line) => simplifyLine(line, tolerance))
+  let currentTolerance = tolerance
+  let result = lines.map((line) => simplifyLine(line, currentTolerance))
   let guard = 0
 
-  while (countPoints(result) > MAX_OVERVIEW_POINTS && guard < 8) {
-    tolerance *= 2
-    result = lines.map((line) => simplifyLine(line, tolerance))
+  while (countPoints(result) > maxPoints && guard < 8) {
+    currentTolerance *= 2
+    result = lines.map((line) => simplifyLine(line, currentTolerance))
     guard += 1
   }
 
   guard = 0
-  while (countPoints(result) > MAX_OVERVIEW_POINTS && guard < 12) {
+  while (countPoints(result) > maxPoints && guard < 12) {
     result = result.map(halveLine)
     guard += 1
   }
 
   return toOverviewLines(result)
+}
+
+export function simplifySegments(segments) {
+  return simplifySegmentsTo(segments, {
+    tolerance: SIMPLIFY_TOLERANCE,
+    maxPoints: MAX_OVERVIEW_POINTS
+  })
 }
 
 // Границы линии: [[minLon, minLat], [maxLon, maxLat]] или null, если точек нет
@@ -172,13 +188,58 @@ export function boundsOf(lines) {
   return [[roundCoord(minLon), roundCoord(minLat)], [roundCoord(maxLon), roundCoord(maxLat)]]
 }
 
-// Упрощённая линия и bbox по GPX: всё, что нужно обзору всех треков
+// Колонки геометрии для записи в таблицу треков: одна форма и для загрузки,
+// и для бэкфилла старых записей скриптом
+export function geometryColumns(built) {
+  const coords = built?.coords ?? []
+  const bbox = built?.bbox ?? null
+
+  return {
+    bbox: bbox ? JSON.stringify(bbox) : null,
+    simplifiedCoords: coords.length ? JSON.stringify(coords) : null,
+    geomLow: built?.geomLow?.length ? JSON.stringify(built.geomLow) : null,
+    geomMid: built?.geomMid?.length ? JSON.stringify(built.geomMid) : null,
+    minLat: bbox ? bbox[0][1] : null,
+    maxLat: bbox ? bbox[1][1] : null,
+    minLon: bbox ? bbox[0][0] : null,
+    maxLon: bbox ? bbox[1][0] : null
+  }
+}
+
+// Упрощённая линия и bbox по GPX: всё, что нужно обзору всех треков.
+// Bbox считаем по исходным точкам, а не по упрощённой линии: упрощение может
+// срезать крайнюю вершину, и трек выпал бы из выборки по видимой области
 export function buildTrackOverview(gpx) {
-  const coords = simplifySegments(parseGpxPoints(gpx, 1))
+  const segments = parseGpxPoints(gpx, 1)
+  const coords = simplifySegments(segments)
 
   if (!coords.length) return { coords: [], bbox: null }
 
-  return { coords, bbox: boundsOf(coords) }
+  return { coords, bbox: boundsOf(segments) }
+}
+
+// Полный набор геометрии для карты всех треков: обычная линия обзора, две
+// упрощённые версии для дальнего и среднего масштаба и числовые границы.
+// Bbox считается по исходным точкам — по нему строится индексный поиск
+export function buildTrackGeometry(gpx) {
+  const segments = parseGpxPoints(gpx, 1)
+  const coords = simplifySegments(segments)
+  const bbox = segments.length ? boundsOf(segments) : null
+
+  if (!bbox || !coords.length) return { coords: [], bbox: null, geomLow: [], geomMid: [] }
+
+  return {
+    coords,
+    bbox,
+    geomLow: simplifySegmentsTo(segments, {
+      tolerance: LOD_LOW_TOLERANCE,
+      maxPoints: LOD_LOW_MAX_POINTS
+    }),
+    geomMid: simplifySegmentsTo(segments, {
+      tolerance: LOD_MID_TOLERANCE,
+      maxPoints: LOD_MID_MAX_POINTS
+    })
+  }
 }
 
 // Проверка того, что пришло из индекса: старые записи полей не имеют,

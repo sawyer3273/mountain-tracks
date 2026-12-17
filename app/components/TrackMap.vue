@@ -5,8 +5,17 @@ import {
   groupTracksByYear,
   sortTracksByDate
 } from '#shared/utils/trackDate'
+import {
+  ALL_TRACKS_MIN_ZOOM,
+  authorColor,
+  bboxFromLeafletBounds,
+  trackLabelText
+} from '#shared/utils/trackView'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
+import { useAllTracksMode } from '~/composables/useAllTracksMode'
+import { useMapHandoff } from '~/composables/useMapHandoff'
 import { useTrackUpload } from '~/composables/useTrackUpload'
+import { useTracksInView } from '~/composables/useTracksInView'
 import { buildHeatPoints } from '~/utils/heatPoints'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
 import { isUnauthorized, searchAllTracks, toMessage } from '~/utils/trackApi'
@@ -15,7 +24,9 @@ import 'leaflet/dist/leaflet.css'
 
 // Эльбрус (западная вершина)
 const ELBRUS_CENTER = [43.3499, 42.4453]
-const DEFAULT_ZOOM = 8
+// Стартовый масштаб — минимальный, на котором «Все треки» уже запрашивают область:
+// иначе обзор по умолчанию открывался бы с подсказкой «Приблизьте карту»
+const DEFAULT_ZOOM = ALL_TRACKS_MIN_ZOOM
 
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
@@ -88,8 +99,39 @@ const {
   isOtherUserActive,
   currentUserId,
   showUserTracks,
-  clearActiveUser
+  clearActiveUser,
+  suspendActiveUser,
+  takeRememberedUserId
 } = useUsers()
+
+// Режим «Все треки»: треки всех пользователей в видимой области карты. Запросы
+// идут по bbox с уровнем детализации по масштабу, кэшем и отменой устаревших ответов
+const {
+  allTracksMode: isAllTracksMode,
+  setAllTracksMode
+} = useAllTracksMode()
+// Место на карте для 3D-обзора: в 3D он открывается там же, где смотрели 2D
+const { setMapHandoff } = useMapHandoff()
+const {
+  tracks: allViewTracks,
+  photos: allViewPhotos,
+  total: allTracksTotal,
+  truncated: allTracksTruncated,
+  isLoading: isAllTracksLoading,
+  errorMessage: allTracksError,
+  zoomTooLow: isAllZoomTooLow,
+  minZoom: allTracksMinZoom,
+  activate: activateAllTracks,
+  deactivate: deactivateAllTracks,
+  schedule: scheduleAllTracks,
+  retry: retryAllTracks
+} = useTracksInView()
+// Открытый трек в режиме всех треков: чужой, только для просмотра
+const allTrackId = ref(null)
+const allSelectedTrack = computed(
+  () => allViewTracks.value.find((track) => track.id === allTrackId.value) ?? null
+)
+let allHoverTooltip = null
 
 // Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
 const { weightKg } = useProfile()
@@ -107,13 +149,16 @@ const {
 
 // Маркеры на карте — снимки всех треков показанного пользователя разом, а не только
 // открытого: по ним видно, где сделаны фотографии по всем походам. Снимки из групп
-// не дублируем: у группы своя метка со счётчиком
-const mapPhotos = computed(() => placedActivePhotos.value.filter((photo) => !photo.groupId))
-
-// Свитчер фото нужен, только когда показывать есть что
-const hasMapPhotos = computed(
-  () => mapPhotos.value.length > 0 || activeGroups.value.length > 0
+// не дублируем: у группы своя метка со счётчиком.
+// В обзоре всех треков фото едут вместе с треками видимой области (bbox) — это
+// снимки всех авторов, поэтому групп там нет, а попап только для просмотра
+const mapPhotos = computed(() =>
+  isAllTracksMode.value
+    ? allViewPhotos.value.filter((photo) => !photo.groupId)
+    : placedActivePhotos.value.filter((photo) => !photo.groupId)
 )
+
+const mapGroups = computed(() => (isAllTracksMode.value ? [] : activeGroups.value))
 
 // Правка фото из попапа: только своим снимкам — сервер меняет фото по сессии,
 // а чужие открыты лишь для просмотра (тогда в попапе остаётся ссылка на снимок)
@@ -222,12 +267,15 @@ function formatMovingTime(track) {
 // Список под картой показывает то, что сейчас на карте: свои треки или треки
 // выбранного пользователя. Новые — первыми: по дате похода, а у треков прошлой
 // версии — по дате записи (см. shared/utils/trackDate.js)
-const displayedTracks = computed(() =>
-  sortTracksByDate(isOtherUserActive.value ? activeTracks.value : tracks.value)
-)
+const displayedTracks = computed(() => {
+  if (isAllTracksMode.value) return sortTracksByDate(allViewTracks.value)
+
+  return sortTracksByDate(isOtherUserActive.value ? activeTracks.value : tracks.value)
+})
 
 // Заголовок списка: у чужих треков сразу видно, чьи они
 const displayedTracksTitle = computed(() => {
+  if (isAllTracksMode.value) return 'Все треки в видимой области'
   if (!isOtherUserActive.value) return 'Загруженные треки'
 
   const name = activeUser.value?.username
@@ -276,6 +324,7 @@ const listedTracksTitle = computed(() => {
 // открытый трек из адреса (/?user=<id>&track=<id>)
 const activeListId = computed(() => {
   if (isSearchActive.value) return routeParam(ROUTE_TRACK_KEY) || null
+  if (isAllTracksMode.value) return allTrackId.value
 
   return isOtherUserActive.value ? otherTrackId.value : selectedId.value
 })
@@ -284,7 +333,17 @@ const activeListId = computed(() => {
 // в поиске — «Ищем треки…» на время запроса и «Ничего не найдено» после него
 const listedTracksEmptyText = computed(() => {
   if (searchError.value) return ''
-  if (!isSearchActive.value) return 'Пока нет треков'
+  if (!isSearchActive.value) {
+    if (isAllTracksMode.value) {
+      if (isAllZoomTooLow.value) return 'Приблизьте карту, чтобы увидеть треки всех пользователей'
+      if (isAllTracksLoading.value) return 'Загружаем треки…'
+      if (allTracksError.value) return ''
+
+      return 'В видимой области треков нет'
+    }
+
+    return 'Пока нет треков'
+  }
   if (isSearching.value) return 'Ищем треки…'
 
   return 'Ничего не найдено'
@@ -295,12 +354,11 @@ const isSearchTruncated = computed(
   () => isSearchActive.value && searchTotal.value > searchResults.value.length
 )
 
-// Поиск идёт по всей базе и требует входа, поэтому гостю поле не показываем:
-// панель у него открывается только с треками выбранного пользователя
+// Поиск идёт по всей базе и требует входа, поэтому гостю поле не показываем.
+// Сама панель видна всегда: в ней переключатель «Треки пользователя / Все треки»,
+// а обзор публичных треков всех пользователей открыт и без входа
 const canSearchTracks = computed(() => !authRequired.value)
-const isPanelVisible = computed(
-  () => displayedTracks.value.length > 0 || isSearchActive.value || canSearchTracks.value
-)
+const isPanelVisible = computed(() => true)
 
 // На телефоне список треков сворачивается в кнопку-строку: после выбора трека нужен
 // вид на карту и график высоты, а не строки списка. Ширина та же, что у медиазапроса
@@ -371,15 +429,20 @@ const otherTrackId = ref(null)
 // пользователь — тот его трек, на который кликнули в списке справа. Ничего не
 // открыто — графика нет
 const profileTrack = computed(() => {
+  if (isAllTracksMode.value) return allSelectedTrack.value
   if (!isOtherUserActive.value) return selectedTrack.value
 
   return activeTracks.value.find((track) => track.id === otherTrackId.value) ?? null
 })
 
 // Цвет графика и маркера на карте — тот же, что у линии трека
-const profileAccent = computed(() =>
-  isOtherUserActive.value ? OTHER_TRACK_STYLE.color : TRACK_STYLE.color
-)
+const profileAccent = computed(() => {
+  if (isAllTracksMode.value) {
+    return allSelectedTrack.value ? authorColor(allSelectedTrack.value.ownerId) : TRACK_STYLE.color
+  }
+
+  return isOtherUserActive.value ? OTHER_TRACK_STYLE.color : TRACK_STYLE.color
+})
 
 // Курсор на графике высоты: на карте показываем, где это место на треке.
 // Карты ещё нет (или трек уже не открыт) — маркер просто убираем
@@ -429,7 +492,9 @@ watch(track3dId, () => {
 
 // Правки строки (название, редактор точек, удаление) — только у своих треков и вне
 // результатов поиска: в выдаче лежат чужие строки, а с ними ничего делать нельзя
-const canEditListTracks = computed(() => !isOtherUserActive.value && !isSearchActive.value)
+const canEditListTracks = computed(
+  () => !isOtherUserActive.value && !isSearchActive.value && !isAllTracksMode.value
+)
 
 // Редактор трека: только для своего трека — чужой править нельзя, да и список
 // своих треков без сессии не приходит. Открытый редактор хранится снимком
@@ -487,6 +552,7 @@ async function onTrackEdited({ meta, segments }) {
     if (isOtherUserActive.value) clearActiveUser()
 
     addTrack(meta, segments)
+    await leaveAllTracksForOwnTrack(meta.id)
     syncRoute()
   }
 
@@ -521,13 +587,13 @@ function layerFromSegments(latLngSegments, style, handlers = null) {
 }
 
 // Текст подписи: название трека вводит пользователь, поэтому в tooltip оно попадает
-// только текстом — разметка из названия в DOM не попадёт
-function labelText(name) {
-  const text = String(name ?? '').trim()
-
-  if (!text) return 'Без названия'
-
-  return text.replace(/[&<>"']/g, (char) => LABEL_ESCAPES[char])
+// только текстом — разметка из названия в DOM не попадёт. В обзоре всех треков после
+// названия в скобках стоит автор (см. trackLabelText)
+function labelText(track, withOwner = false) {
+  return trackLabelText(track, { withOwner }).replace(
+    /[&<>"']/g,
+    (char) => LABEL_ESCAPES[char]
+  )
 }
 
 // Точка подписи — середина трека: Math.floor(points.length / 2). Точки уже прорежены
@@ -552,7 +618,7 @@ function addLabel(entry) {
   const tooltip = leaflet
     .tooltip({ ...LABEL_OPTIONS, className })
     .setLatLng(point)
-    .setContent(labelText(entry.track.name))
+    .setContent(labelText(entry.track, Boolean(entry.all)))
     .addTo(map)
 
   // Трек ищем среди нарисованных: подпись живёт дольше объекта трека — переименование
@@ -615,8 +681,9 @@ function photoPopupContent(photo) {
 
   // Своё фото правится прямо с карты: кнопка открывает редактор, где меняются
   // подпись и место съёмки (components/PhotoEditor.vue). У чужого снимка кнопки
-  // нет — остаётся ссылка на большую версию, она откроется новой вкладкой
-  if (canEditPhotos.value) {
+  // нет — остаётся ссылка на большую версию, она откроется новой вкладкой.
+  // В обзоре всех треков фото тоже только для просмотра: там чужие треки и линии
+  if (canEditPhotos.value && !isAllTracksMode.value) {
     const editButton = document.createElement('button')
 
     editButton.type = 'button'
@@ -737,7 +804,7 @@ function renderPhotoMarkers() {
   photoLayer = leaflet.layerGroup().addTo(map)
 
   for (const photo of mapPhotos.value) addPhotoMarker(photo)
-  for (const group of activeGroups.value) addGroupMarker(group)
+  for (const group of mapGroups.value) addGroupMarker(group)
 }
 
 // «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап.
@@ -786,10 +853,87 @@ async function onPhotoSaved(photo) {
   await focusPhoto(photo)
 }
 
+// Видимая область карты в виде { bbox, zoom } для запроса обзора всех треков
+function currentMapView() {
+  if (!map) return null
+
+  const bounds = map.getBounds()
+  const bbox = bboxFromLeafletBounds([
+    [bounds.getSouth(), bounds.getWest()],
+    [bounds.getNorth(), bounds.getEast()]
+  ])
+
+  if (!bbox) return null
+
+  return { bbox, zoom: map.getZoom() }
+}
+
+function queryAllTracks() {
+  if (!map || !isAllTracksMode.value) return
+
+  const view = currentMapView()
+  if (view) scheduleAllTracks(view)
+}
+
+// Текущий центр и масштаб обычной карты — в формате MapLibre, чтобы 3D-обзор
+// открылся на том же месте (карта сдвинулась сама или пользователь её двигал)
+function saveMapHandoff() {
+  if (!map) return
+
+  const center = map.getCenter()
+
+  setMapHandoff({ center: [center.lng, center.lat], zoom: map.getZoom() })
+}
+
+function clearAllHover() {
+  if (allHoverTooltip) allHoverTooltip.remove()
+}
+
+function allHoverContent(track) {
+  const content = document.createElement('div')
+  content.className = 'track-map__all-tooltip-text'
+  const name = document.createElement('strong')
+  name.textContent = track.name
+  content.append(name)
+
+  if (track.ownerName) {
+    const owner = document.createElement('span')
+    owner.textContent = track.ownerName
+    content.append(' · ', owner)
+  }
+
+  return content
+}
+
+// Наведение на линию в обзоре всех треков: имя трека и автор во всплывающей подсказке
+function allTrackHoverHandlers(entry) {
+  const show = (event) => {
+    if (!map || !leaflet || !event?.latlng) return
+
+    if (!allHoverTooltip) {
+      allHoverTooltip = leaflet.tooltip({
+        direction: 'top',
+        offset: [0, -6],
+        className: 'track-map__all-tooltip'
+      })
+    }
+
+    allHoverTooltip.setLatLng(event.latlng).setContent(allHoverContent(entry.track))
+    if (!map.hasLayer(allHoverTooltip)) allHoverTooltip.addTo(map)
+  }
+
+  return {
+    mouseover: show,
+    mousemove: show,
+    mouseout: clearAllHover
+  }
+}
+
 function clearLayers() {
   for (const layer of trackLayers) layer.remove()
 
   trackLayers = []
+  clearAllHover()
 
   // Маркер точки с графика живёт на карте отдельно от линий
   clearProfileMarker()
@@ -803,6 +947,16 @@ function clearLayers() {
 // Какие треки сейчас на карте: все свои (выбранный помечен active) и/или все треки
 // пользователя из блока справа. По этому списку строятся и линии, и подписи
 function drawnTracks() {
+  // Все треки в видимой области: чужие, только для просмотра
+  if (isAllTracksMode.value) {
+    return allViewTracks.value.map((track) => ({
+      track,
+      own: false,
+      all: true,
+      active: track.id === allTrackId.value
+    }))
+  }
+
   const list = []
 
   // Свои треки рисуем, только если на карте не показывают другого пользователя:
@@ -884,6 +1038,36 @@ function renderTracks() {
   const entries = drawnTrackEntries()
   if (!entries.length) return
 
+  // Обзор всех треков: цвет по автору, выбранный трек толще и поверх остальных.
+  // Карту здесь не приближаем: видимую область задаёт пользователь, а не список
+  if (isAllTracksMode.value) {
+    for (const entry of entries) {
+      if (entry.active) continue
+
+      addTrackLine(
+        entry,
+        { color: authorColor(entry.track.ownerId), weight: 3, opacity: 0.78 },
+        allTrackHoverHandlers(entry)
+      )
+    }
+
+    for (const entry of entries) {
+      if (!entry.active) continue
+
+      addTrackLine(
+        entry,
+        { color: authorColor(entry.track.ownerId), weight: 6, opacity: 0.95 },
+        { ...allTrackHoverHandlers(entry), ...profileLineHandlers() }
+      )
+    }
+
+    // Подписи видимых треков: на мелком масштабе их прячет labels-hidden, как и
+    // в обычном режиме, поэтому плашка активного трека остаётся на виду всегда
+    for (const entry of entries) addLabel(entry)
+
+    return
+  }
+
   const mutedEntries = []
   const ownEntries = []
   const otherEntries = []
@@ -955,19 +1139,29 @@ watch(activeTracks, renderTracks, { flush: 'post' })
 // Открыли другой трек чужого пользователя: у него другая толщина линии и свой график
 // высоты, поэтому линии надо перерисовать (и приблизить карту к открытому треку)
 watch(otherTrackId, renderTracks, { flush: 'post' })
+// Пришли треки всех пользователей в видимой области или сменился открытый из них
+watch(allViewTracks, renderTracks, { flush: 'post' })
+watch(allTrackId, renderTracks, { flush: 'post' })
+watch(allViewTracks, updateHeatLayer, { flush: 'post' })
+// Трек из прежней области остался открытым, а в новой его нет — снимаем выделение
+watch(allViewTracks, (list) => {
+  if (!isAllTracksMode.value || !allTrackId.value) return
+  if (!list.some((track) => track.id === allTrackId.value)) allTrackId.value = null
+})
 
-// Фото: маркеры всех снимков показанного пользователя и метки его групп.
-// Перерисовываем, когда пришли данные, сменился человек или вид карты и когда фото
-// скрыли свитчером — и только после отрисовки линий и статистики
+// Фото: маркеры всех снимков показанного пользователя и метки его групп, а в
+// обзоре всех треков — снимки видимой области. Перерисовываем, когда пришли данные,
+// сменился человек или вид карты и когда фото скрыли свитчером — и только после
+// отрисовки линий и статистики
 watch(mapPhotos, renderPhotoMarkers, { flush: 'post' })
-watch([activeGroups, isHeatMode, photosVisible], renderPhotoMarkers, {
+watch([mapGroups, isHeatMode, photosVisible], renderPhotoMarkers, {
   flush: 'post'
 })
 
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
 function syncLabels() {
-  if (!map || !leaflet || isHeatMode.value) return
+  if (!map || !leaflet || isHeatMode.value || isAllTracksMode.value) return
 
   const entries = drawnTrackEntries()
   const seen = new Set()
@@ -982,7 +1176,7 @@ function syncLabels() {
 
     // Трек уже подписан — хватает нового текста и подсветки
     if (existing) {
-      existing.setContent(labelText(entry.track.name))
+      existing.setContent(labelText(entry.track))
       existing.getElement()?.classList.toggle(LABEL_ACTIVE_CLASS, entry.active)
 
       continue
@@ -1031,6 +1225,12 @@ function updateLabelsVisibility() {
 function updateHeatLayer() {
   // В режиме линий тепловой слой скрыт — не тратим время на пересчёт точек
   if (!heatLayer || !isHeatMode.value) return
+
+  if (isAllTracksMode.value) {
+    heatLayer.setLatLngs(buildHeatPoints(allViewTracks.value))
+
+    return
+  }
 
   // Пока на карте треки другого пользователя, свои точки в тепловой слой не подмешиваем
   const ownTracks = isOtherUserActive.value
@@ -1144,9 +1344,28 @@ function requestRouteOwner(ownerId) {
 // Открываем то, что записано в адресе. Треки приходят с сервера позже адреса,
 // поэтому функцию вызываем ещё и после загрузки списков. fromRoute — адрес только что
 // изменился: тогда он главный и может отменить показ чужого пользователя
+let hasCheckedInitialRoute = false
+
 function applyRouteTrack({ fromRoute = false } = {}) {
   const ownerId = routeOwnerId()
   const trackId = routeParam(ROUTE_TRACK_KEY)
+  const isInitialCheck = !hasCheckedInitialRoute
+
+  hasCheckedInitialRoute = true
+
+  // Ссылка на трек или пользователя главнее обзора всех треков: выходим из него,
+  // а onAllTracksModeChange заново вызовет applyRouteTrack уже для треков пользователя.
+  // Адрес проверяем при первом открытии и при его изменении: сверка списков после
+  // входа в обзор не должна возвращать режим обратно, пока syncRoute не стёр параметры
+  if (isAllTracksMode.value) {
+    if (!((fromRoute || isInitialCheck) && (ownerId || trackId))) return
+
+    setAllTracksMode(false)
+
+    // На первом вызове watcher режима ещё не подписан (регистрируется ниже),
+    // поэтому адрес применяем сразу; при смене адреса это сделает onAllTracksModeChange
+    if (!isInitialCheck) return
+  }
 
   // Треки пользователя из адреса ещё грузятся — откроем трек, когда они придут
   if (ownerId && activeUserId.value !== ownerId) {
@@ -1188,6 +1407,7 @@ function applyRouteTrack({ fromRoute = false } = {}) {
 
 // Что открыто сейчас: свой трек или треки пользователя из блока справа
 function openedState() {
+  if (isAllTracksMode.value) return { ownerId: '', trackId: '' }
   if (isOtherUserActive.value) {
     return { ownerId: activeUserId.value ?? '', trackId: otherTrackId.value ?? '' }
   }
@@ -1223,6 +1443,9 @@ function syncRoute() {
 // (/?user=<id>&track=<id>) адрес не трогает — иначе трек из ссылки не открылся бы
 watch(activeUserId, (id) => {
   otherTrackId.value = null
+
+  // Выбрали пользователя в блоке справа — возвращаемся из обзора всех треков
+  if (id && isAllTracksMode.value) setAllTracksMode(false)
 
   if (id !== routeOwnerId()) syncRoute()
 })
@@ -1289,12 +1512,27 @@ function onViewModeChange(next) {
   setViewMode(next)
 }
 
+// Свой трек, только что загруженный или нарисованный, должен быть виден: из обзора
+// всех треков возвращаемся к своим. Выход асинхронный (watch на режим), поэтому
+// выбор нового трека ставим после него
+async function leaveAllTracksForOwnTrack(id) {
+  if (!isAllTracksMode.value) return
+
+  clearActiveUser()
+  setAllTracksMode(false)
+  await nextTick()
+  selectTrack(id)
+}
+
 // Сохранили файлы на сервер: useTracks уже показал первый загруженный трек, а
 // ссылка в адресе должна вести на него — как при открытии трека из списка
 async function onDraftsSave() {
   const { added } = await saveDrafts()
 
-  if (added.length) syncRoute()
+  if (!added.length) return
+
+  await leaveAllTracksForOwnTrack(added[0].id)
+  syncRoute()
 }
 
 // Приближаем карту к одному треку: в режиме линий по сегментам, в Heatmap по точкам
@@ -1328,6 +1566,14 @@ function focusOtherTrack(track) {
 // Клик по треку — по строке списка или по его линии на карте: свой трек выбираем
 // и приближаем к нему карту, к чужому — приближаем и записываем владельца в адрес
 function onTrackClick(track) {
+  // В обзоре всех треков открываем выбранный трек для просмотра и приближаем карту
+  if (isAllTracksMode.value) {
+    allTrackId.value = track.id
+    fitToTrack(track)
+
+    return
+  }
+
   if (isOtherUserActive.value) {
     focusOtherTrack(track)
     syncRoute()
@@ -1368,6 +1614,9 @@ function openListedTrack(track) {
 
     return
   }
+
+  // Найденный трек открывается у своего владельца — обзор всех треков уступает
+  if (isAllTracksMode.value) setAllTracksMode(false)
 
   const ownerId = track.ownerId ?? ''
 
@@ -1512,6 +1761,12 @@ onMounted(async () => {
 
   // Подписи треков показываем только на крупном масштабе — следим за zoom карты
   map.on('zoomend', updateLabelsVisibility)
+  // Карта сдвинулась или изменился масштаб — запрашиваем треки новой видимой
+  // области (запрос отложенный, лишние запросы отменяются)
+  map.on('moveend', queryAllTracks)
+  // То же место нужно 3D-обзору при переключении вида — и после каждого движения карты
+  saveMapHandoff()
+  map.on('moveend', saveMapHandoff)
   updateLabelsVisibility()
 
   L.tileLayer(OSM_URL, {
@@ -1531,6 +1786,12 @@ onMounted(async () => {
   // Рисуем то, что выбрано переключателем: линии трека или тепловую карту
   applyViewMode()
 
+  // Режим всех треков был включён до создания карты — грузим текущую видимую область
+  if (isAllTracksMode.value) {
+    const view = currentMapView()
+    if (view) activateAllTracks(view)
+  }
+
   // Фото могли загрузиться раньше карты (возврат на страницу из 3D-обзора) —
   // тогда watcher на список уже не сработает, поэтому рисуем маркеры здесь
   renderPhotoMarkers()
@@ -1543,6 +1804,52 @@ onMounted(async () => {
     fitToTrack(track)
   }
 })
+
+// Переключение «Треки пользователя / Все треки»: вход в обзор грузит видимую
+// область и чистит адрес от трека, выход возвращает обычные треки (или трек из ссылки)
+function onAllTracksModeChange(active) {
+  clearAllHover()
+
+  if (active) {
+    // Выбранного человека запоминаем: возврат к «Трекам пользователя» покажет его снова
+    suspendActiveUser()
+    if (selectedId.value) selectTrack(null)
+    otherTrackId.value = null
+    allTrackId.value = null
+    // Обзор всех треков в адресе не привязан к одному треку: старые параметры
+    // убираем, чтобы перезагрузка открыла тот же обзор, а не прежний трек
+    syncRoute()
+
+    if (map) {
+      const view = currentMapView()
+      if (view) activateAllTracks(view)
+    }
+  } else {
+    deactivateAllTracks()
+    allTrackId.value = null
+
+    // Вернулись к трекам пользователя: показываем треки того, кого смотрели до входа
+    // в обзор всех. Если в адресе указан владелец или свой трек, главный — адрес:
+    // запрос владельца сбрасываем, а запомненного человека не восстанавливаем
+    const rememberedId = takeRememberedUserId()
+    const addressOwnerId = routeOwnerId()
+    const addressTrackId = routeParam(ROUTE_TRACK_KEY)
+
+    if (addressOwnerId) requestedOwnerId = ''
+
+    if (rememberedId && !addressOwnerId && !addressTrackId) {
+      showUserTracks({ id: rememberedId })
+    }
+
+    applyRouteTrack()
+  }
+
+  renderTracks()
+  renderPhotoMarkers()
+  updateHeatLayer()
+}
+
+watch(isAllTracksMode, onAllTracksModeChange, { flush: 'post' })
 
 onBeforeUnmount(() => {
   clearLayers()
@@ -1638,8 +1945,31 @@ onBeforeUnmount(() => {
         <div class="track-map__canvas-wrap">
           <div ref="mapEl" class="track-map__canvas" />
 
-          <!-- Фото скрывают и показывают одним свитчером: он же действует в 3D-обзоре -->
-          <PhotoVisibilitySwitch variant="floating" :visible="hasMapPhotos" />
+          <!-- Фото скрывают и показывают одним свитчером: он же действует в 3D-обзоре.
+               Свитчер виден всегда, даже когда снимков сейчас нет: выбор общий для карт -->
+          <PhotoVisibilitySwitch variant="floating" />
+        </div>
+
+        <!-- Состояние обзора всех треков: загрузка, ошибка с повтором, подсказка
+             приблизить карту и счётчик показанных треков из найденных в области -->
+        <div v-if="isAllTracksMode" class="track-map__all-status">
+          <span v-if="isAllTracksLoading">Загружаем треки…</span>
+          <template v-else-if="allTracksError">
+            <span class="track-map__all-status-error" role="alert">{{ allTracksError }}</span>
+            <button type="button" class="track-map__all-retry" @click="retryAllTracks">
+              Повторить
+            </button>
+          </template>
+          <span v-else-if="isAllZoomTooLow">
+            Приблизьте карту, чтобы увидеть треки всех пользователей (масштаб
+            {{ allTracksMinZoom }} и крупнее)
+          </span>
+          <span v-else>
+            Показано {{ allViewTracks.length }} из {{ allTracksTotal }}
+            <template v-if="allTracksTruncated">
+              — приблизьте карту, чтобы увидеть остальные
+            </template>
+          </span>
         </div>
 
         <!-- Всё, что стоит под картой, — в отдельной прокручиваемой области: колонка
@@ -1693,6 +2023,12 @@ onBeforeUnmount(() => {
               <span class="track-map__track-head">
                 <span class="track-map__track-name" :title="profileTrack.name">
                   {{ profileTrack.name }}
+                </span>
+                <span
+                  v-if="isAllTracksMode && profileTrack.ownerName"
+                  class="track-map__all-owner"
+                >
+                  {{ profileTrack.ownerName }}
                 </span>
                 <!-- Чужие треки не переименовываем: карандаш только у своих -->
                 <button
@@ -1847,7 +2183,7 @@ onBeforeUnmount(() => {
           :groups="listedTrackGroups"
           :show-group-titles="showListedTrackYears"
           :active-id="activeListId"
-          :show-owners="isSearchActive"
+          :show-owners="isSearchActive || isAllTracksMode"
           :removable="canEditListTracks"
           :removing-id="removingId"
           :renameable="canEditListTracks"
@@ -1954,6 +2290,54 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.track-map__all-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.track-map__all-status-error {
+  color: #b91c1c;
+}
+
+.track-map__all-retry {
+  padding: 4px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.track-map__all-retry:hover {
+  border-color: #94a3b8;
+}
+
+.track-map__all-owner {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.track-map__all-tooltip-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: baseline;
+  font-size: 12px;
 }
 
 /* Карта с профилем слева, список треков — вертикальной панелью справа.

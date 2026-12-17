@@ -33,7 +33,7 @@ async function logout() {
       <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
       <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
            как его включить -->
-      <NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>
+      <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
       <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
       <NuxtLink class="auth-bar__link" to="/profile">Профиль</NuxtLink>
       <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">

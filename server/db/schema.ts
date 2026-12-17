@@ -92,6 +92,17 @@ export const tracks = sqliteTable(
     // bbox = [[minLon, minLat], [maxLon, maxLat]], simplifiedCoords = [[[lon, lat], ...]]
     bbox: text('bbox'),
     simplifiedCoords: text('simplified_coords'),
+    // Числовые границы для индексного поиска треков в видимой области карты.
+    // JSON bbox остаётся для совместимости, а выборка по bbox идёт по этим полям
+    minLat: real('min_lat'),
+    maxLat: real('max_lat'),
+    minLon: real('min_lon'),
+    maxLon: real('max_lon'),
+    // Геометрия для уровней детализации (LOD) карты всех треков: JSON-текст
+    // [[[lon, lat], ...]]. low — для мелкого масштаба, mid — для среднего,
+    // simplified_coords — для крупного
+    geomLow: text('geom_low'),
+    geomMid: text('geom_mid'),
     // Сам GPX лежит на диске (data/gpx/...), в базе — только путь к нему
     gpxPath: text('gpx_path').notNull(),
     // Оригинал GPX до первой правки точек: редактор трека сохраняет его рядом
@@ -110,7 +121,8 @@ export const tracks = sqliteTable(
   },
   (table) => [
     index('tracks_user_id_idx').on(table.userId),
-    index('tracks_started_at_idx').on(table.startedAt)
+    index('tracks_started_at_idx').on(table.startedAt),
+    index('tracks_bbox_idx').on(table.minLat, table.maxLat, table.minLon, table.maxLon)
   ]
 )
 

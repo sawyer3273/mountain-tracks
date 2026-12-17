@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { useRuntimeConfig } from '#imports'
+import { BBOX_PHOTOS_LIMIT } from '#shared/utils/trackView'
 import { db, photoGroups, photos, type Photo, type PhotoGroup } from './db'
 import { bboxOfCoords, parseBbox } from './photoGeo'
 
@@ -116,6 +117,28 @@ export function findPhoto(userId: string, photoId: string): Photo | null {
 // удаление по-прежнему идут через findPhoto — то есть только у владельца
 export function findVisiblePhoto(photoId: string): Photo | null {
   return db.select().from(photos).where(eq(photos.id, String(photoId ?? ''))).get() ?? null
+}
+
+// Фото видимых треков для обзора «все треки»: только снимки с координатами —
+// остальные на карте не поставить. Список ограничен, чтобы общий план не тащил
+// тысячи маркеров, а порядок постоянный: ответ стабильно кешируется по ETag
+export function photosForTracks(trackIds: string[], limit = BBOX_PHOTOS_LIMIT) {
+  const ids = (Array.isArray(trackIds) ? trackIds : []).filter(
+    (id): id is string => typeof id === 'string' && id.length > 0
+  )
+
+  if (!ids.length) return []
+
+  const max = Math.max(1, Math.trunc(Number(limit)) || BBOX_PHOTOS_LIMIT)
+  const rows = db
+    .select()
+    .from(photos)
+    .where(and(inArray(photos.trackId, ids), isNotNull(photos.lat), isNotNull(photos.lng)))
+    .orderBy(desc(photos.takenAt), desc(photos.createdAt), photos.id)
+    .limit(max)
+    .all()
+
+  return rows.map(publicPhoto)
 }
 
 export function findGroup(userId: string, groupId: string): PhotoGroup | null {
