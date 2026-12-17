@@ -4,10 +4,11 @@
 
 ## Состав
 - `landing/` — статический прототип лендинга (index.html, style.css, app.js, assets/). Это эталон вёрстки и анимаций.
-- Логотип: `landing/assets/icon.svg` и `landing/favicon.svg`. Слово HikeShot набирается текстом Inter 800, Shot цветом Trail Coral.
+- Логотип: `landing/assets/icon.svg` и `landing/favicon.svg`. 
 - `Hikeshot-brandbook.md` — старый брендбук. Палитра и шрифты в нём устарели, действует палитра ниже, голос бренда остаётся.
 
 ## Что сделать
+0. Текущая карта будет досупна по урлу /map. А лендинг на главной.
 1. Скопировать логотипы и иконки в `public/brand/`, favicon.svg в `public/favicon.svg`, фото лендинга в `public/landing/`.
 2. Вынести цвета в CSS-переменные в `assets/css/tokens.css` и подключить в `nuxt.config`:
    --night #14243A, --lime #DDF45A, --coral #FF6858, --paper #F4F2EB, --topo #C9D5E2.
