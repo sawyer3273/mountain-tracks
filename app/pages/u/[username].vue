@@ -1,0 +1,1163 @@
+<script setup>
+const route = useRoute()
+const requestEvent = useRequestEvent()
+const requestFetch = useRequestFetch()
+const username = computed(() => String(route.params.username ?? '').trim().toLowerCase())
+const baseUrl = computed(() => `/api/users/${encodeURIComponent(username.value)}`)
+const kilometersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+
+async function fetchJson(url) {
+  try {
+    // На SSR пробрасываем cookie, чтобы владелец сразу видел свои скрытые блоки
+    return await requestFetch(url)
+  } catch (error) {
+    return {
+      __failed: true,
+      statusCode: error?.statusCode || error?.status || 500,
+      ...(error?.data ?? {})
+    }
+  }
+}
+
+const { data: pageData } = await useAsyncData(
+  `public-profile:${username.value}`,
+  async () => {
+    const profileResponse = await fetchJson(baseUrl.value)
+
+    if (profileResponse.redirectTo) return { redirectTo: profileResponse.redirectTo }
+    if (profileResponse.__failed || profileResponse.ok === false) {
+      return {
+        failure: {
+          statusCode: profileResponse.statusCode || 404,
+          hidden: Boolean(profileResponse.hidden),
+          membersOnly: Boolean(profileResponse.membersOnly),
+          reason: profileResponse.reason || '',
+          message: profileResponse.message || 'Пользователь не найден'
+        }
+      }
+    }
+
+    const profile = profileResponse.profile
+    const [stats, activity, tracks, photos] = await Promise.all([
+      profile.blocks?.stats ? fetchJson(`${baseUrl.value}/stats`) : Promise.resolve(null),
+      profile.blocks?.calendar ? fetchJson(`${baseUrl.value}/activity`) : Promise.resolve(null),
+      fetchJson(`${baseUrl.value}/tracks?profile=1`),
+      fetchJson(`${baseUrl.value}/photos?profile=1`)
+    ])
+
+    return {
+      profile,
+      oldestHikeAt: profileResponse.oldestHikeAt ?? null,
+      stats: stats?.__failed ? null : stats,
+      activity: activity?.__failed ? null : activity,
+      tracks: tracks?.__failed ? { tracks: [], total: 0, years: [], nextCursor: null } : tracks,
+      photos: photos?.__failed ? { photos: [], total: 0, nextCursor: null } : photos
+    }
+  },
+  { watch: [username] }
+)
+
+if (pageData.value?.redirectTo) {
+  await navigateTo(pageData.value.redirectTo, { redirectCode: 301, replace: true })
+}
+
+const failure = computed(() => pageData.value?.failure ?? null)
+const profile = computed(() => pageData.value?.profile ?? null)
+const oldestHikeAt = computed(() => pageData.value?.oldestHikeAt ?? null)
+
+if (import.meta.server && failure.value && requestEvent) {
+  setResponseStatus(requestEvent, failure.value.statusCode || 404)
+}
+
+const statsYear = ref('all')
+const stats = ref(null)
+const statsLoading = ref(false)
+const activity = computed(() => pageData.value?.activity ?? null)
+const trackSort = ref('date')
+const trackYear = ref('all')
+const tracksData = ref({ tracks: [], total: 0, years: [], nextCursor: null })
+const pendingTracks = ref([])
+const privateTracks = ref([])
+const tracksLoading = ref(false)
+const moreTracksLoading = ref(false)
+const photosData = ref({ photos: [], total: 0, nextCursor: null })
+const morePhotosLoading = ref(false)
+
+function applyPageData(data) {
+  statsYear.value = 'all'
+  trackSort.value = 'date'
+  trackYear.value = 'all'
+  stats.value = data?.stats ?? null
+  tracksData.value = data?.tracks ?? { tracks: [], total: 0, years: [], nextCursor: null }
+  pendingTracks.value = tracksData.value.pendingTracks ?? []
+  privateTracks.value = tracksData.value.privateTracks ?? []
+  photosData.value = data?.photos ?? { photos: [], total: 0, nextCursor: null }
+}
+
+watch(pageData, applyPageData, { immediate: true })
+
+const years = computed(() => stats.value?.years ?? tracksData.value.years ?? [])
+const summary = computed(() => stats.value?.summary ?? null)
+const records = computed(() => stats.value?.records ?? null)
+const achievements = computed(() => stats.value?.achievements ?? [])
+
+async function loadStats() {
+  if (!profile.value?.blocks?.stats) return
+  statsLoading.value = true
+  const query = statsYear.value === 'all' ? '' : `?year=${statsYear.value}`
+  const data = await fetchJson(`${baseUrl.value}/stats${query}`)
+  if (!data?.__failed) stats.value = data
+  statsLoading.value = false
+}
+
+async function loadTracks() {
+  tracksLoading.value = true
+  const query = new URLSearchParams({ profile: '1', sort: trackSort.value })
+  if (trackYear.value !== 'all') query.set('year', trackYear.value)
+  const data = await fetchJson(`${baseUrl.value}/tracks?${query.toString()}`)
+  if (!data?.__failed) {
+    tracksData.value = { ...data, tracks: Array.isArray(data.tracks) ? data.tracks : [] }
+  }
+  tracksLoading.value = false
+}
+
+async function loadMoreTracks() {
+  if (moreTracksLoading.value || !tracksData.value.nextCursor) return
+  moreTracksLoading.value = true
+  const query = new URLSearchParams({
+    profile: '1',
+    sort: trackSort.value,
+    cursor: tracksData.value.nextCursor
+  })
+  if (trackYear.value !== 'all') query.set('year', trackYear.value)
+  const data = await fetchJson(`${baseUrl.value}/tracks?${query.toString()}`)
+  if (!data?.__failed) {
+    tracksData.value = {
+      ...tracksData.value,
+      tracks: [...tracksData.value.tracks, ...(data.tracks ?? [])],
+      nextCursor: data.nextCursor ?? null
+    }
+  }
+  moreTracksLoading.value = false
+}
+
+async function loadMorePhotos() {
+  if (morePhotosLoading.value || !photosData.value.nextCursor) return
+  morePhotosLoading.value = true
+  const data = await fetchJson(
+    `${baseUrl.value}/photos?profile=1&cursor=${encodeURIComponent(photosData.value.nextCursor)}`
+  )
+  if (!data?.__failed) {
+    photosData.value = {
+      ...photosData.value,
+      photos: [...photosData.value.photos, ...(data.photos ?? [])],
+      nextCursor: data.nextCursor ?? null
+    }
+  }
+  morePhotosLoading.value = false
+}
+function formatKm(value) {
+  return `${kilometersFormat.format(Number(value) || 0)} км`
+}
+
+function formatMeters(value) {
+  return `${metersFormat.format(Number(value) || 0)} м`
+}
+
+function formatMonthYear(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(date)
+}
+
+function trackLink(track) {
+  return {
+    path: '/map',
+    query: profile.value?.isOwner
+      ? { track: track.id }
+      : { user: username.value, track: track.id }
+  }
+}
+
+function photoLink(photo) {
+  return { path: '/map', query: { user: username.value, track: photo.trackId, photo: photo.id } }
+}
+
+function formatPhotoDate(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium' }).format(date)
+}
+
+function linkLabel(link) {
+  const labels = { telegram: 'Telegram', vk: 'VK', website: 'Сайт' }
+  if (link.kind !== 'website') return labels[link.kind] || 'Ссылка'
+  return link.url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+}
+
+const origin = useRequestURL().origin
+const canonicalUrl = computed(() => `${origin}/u/${encodeURIComponent(profile.value?.username || username.value)}`)
+const isPublicIndexable = computed(() => Boolean(profile.value && profile.value.visibility === 'public'))
+const seoTitle = computed(() =>
+  profile.value
+    ? `${profile.value.name} (@${profile.value.username}) на Трекаем.ру`
+    : failure.value?.hidden
+      ? 'Профиль скрыт — Трекаем.ру'
+      : 'Пользователь не найден — Трекаем.ру'
+)
+const seoDescription = computed(() => {
+  if (profile.value?.bio) return profile.value.bio.slice(0, 160)
+  if (summary.value) {
+    return `${summary.value.count} походов, ${formatKm(summary.value.distanceKm)}, набор ${formatMeters(summary.value.ascentM)} — профиль @${profile.value.username} на Трекаем.ру`
+  }
+  return profile.value
+    ? `Публичный профиль @${profile.value.username} на Трекаем.ру`
+    : 'Публичный профиль пользователя на Трекаем.ру'
+})
+const ogImage = computed(() => {
+  if (profile.value?.avatarUrl) {
+    const path = profile.value.avatarUrl.replace(/\/avatar\/\d+$/, '/avatar/512')
+    return `${origin}${path}`
+  }
+  return `${origin}/og-image.png`
+})
+
+useSeoMeta({
+  title: () => seoTitle.value,
+  description: () => seoDescription.value,
+  ogTitle: () => seoTitle.value,
+  ogDescription: () => seoDescription.value,
+  ogType: 'profile',
+  ogUrl: () => canonicalUrl.value,
+  ogImage: () => ogImage.value,
+  ogImageAlt: () => (profile.value ? `Аватар ${profile.value.name}` : 'Трекаем.ру'),
+  twitterCard: 'summary_large_image',
+  twitterTitle: () => seoTitle.value,
+  twitterDescription: () => seoDescription.value,
+  twitterImage: () => ogImage.value,
+  robots: () => (isPublicIndexable.value ? 'index, follow' : 'noindex, nofollow')
+})
+
+useHead(() => ({
+  link: profile.value ? [{ rel: 'canonical', href: canonicalUrl.value }] : [],
+  script: isPublicIndexable.value && profile.value
+    ? [
+        {
+          type: 'application/ld+json',
+          key: 'profile-person-jsonld',
+          innerHTML: JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'Person',
+            name: profile.value.name,
+            alternateName: `@${profile.value.username}`,
+            description: seoDescription.value,
+            url: canonicalUrl.value,
+            image: profile.value.avatarUrl ? `${origin}${profile.value.avatarUrl}` : undefined,
+            sameAs: (profile.value.links ?? []).map((link) => link.url)
+          })
+        }
+      ]
+    : []
+}))
+</script>
+
+<template>
+  <main class="profile-page">
+    <AuthBar />
+
+    <section v-if="failure" class="profile-state" :class="{ 'profile-state--hidden': failure.hidden }">
+      <div class="profile-state__icon" aria-hidden="true">{{ failure.hidden ? '🙈' : '🧭' }}</div>
+      <h1 class="profile-state__title">
+        {{ failure.hidden ? 'Профиль скрыт' : failure.membersOnly ? 'Профиль доступен только вошедшим' : 'Пользователь не найден' }}
+      </h1>
+      <p class="profile-state__text">
+        {{
+          failure.hidden
+            ? 'Владелец закрыл публичный доступ к своему профилю.'
+            : failure.membersOnly
+              ? 'Войдите в аккаунт, чтобы посмотреть этот профиль.'
+              : 'Проверьте адрес или найдите пользователя на карте.'
+        }}
+      </p>
+      <div class="profile-state__actions">
+        <NuxtLink
+          v-if="failure.membersOnly"
+          class="profile-button"
+          :to="{ path: '/login', query: { redirect: route.fullPath } }"
+        >
+          Войти
+        </NuxtLink>
+        <NuxtLink class="profile-button profile-button--ghost" to="/map">К карте</NuxtLink>
+      </div>
+    </section>
+
+    <template v-else-if="profile">
+      <header class="profile-header">
+        <UserAvatar
+          :name="profile.name"
+          :username="profile.username"
+          :avatar-url="profile.avatarUrl"
+          :size="96"
+        />
+        <div class="profile-header__main">
+          <p class="profile-header__eyebrow">@{{ profile.username }}</p>
+          <h1 class="profile-header__name">{{ profile.name }}</h1>
+          <p v-if="profile.bio" class="profile-header__bio">{{ profile.bio }}</p>
+          <p v-else class="profile-header__bio profile-header__bio--empty">
+            Пользователь ещё ничего не рассказал о себе
+          </p>
+          <div class="profile-header__meta">
+            <span v-if="profile.region" class="profile-header__chip">Регион: {{ profile.region }}</span>
+            <span v-if="oldestHikeAt" class="profile-header__chip">
+              Ходит с {{ formatMonthYear(oldestHikeAt) }}
+            </span>
+            <a
+              v-for="link in profile.links"
+              :key="link.url"
+              class="profile-header__link"
+              :href="link.url"
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+            >
+              {{ linkLabel(link) }}
+            </a>
+          </div>
+        </div>
+        <div class="profile-header__actions">
+          <NuxtLink v-if="profile.isOwner" class="profile-button" to="/settings/profile">
+            Редактировать
+          </NuxtLink>
+          <!-- Слот под будущие «Подписаться» и «Написать»: сейчас пустой -->
+          <div class="profile-header__social-slot" aria-hidden="true"></div>
+        </div>
+      </header>
+
+      <section v-if="profile.blocks?.stats && summary" class="profile-summary" aria-label="Сводка по походам">
+        <div class="profile-summary__item">
+          <span class="profile-summary__value">{{ summary.count }}</span>
+          <span class="profile-summary__label">Походов</span>
+        </div>
+        <div class="profile-summary__item">
+          <span class="profile-summary__value">{{ kilometersFormat.format(summary.distanceKm) }}</span>
+          <span class="profile-summary__label">Километров</span>
+        </div>
+        <div class="profile-summary__item">
+          <span class="profile-summary__value">{{ numberFormat.format(summary.ascentM) }}</span>
+          <span class="profile-summary__label">Набор высоты, м</span>
+        </div>
+        <div class="profile-summary__item">
+          <span class="profile-summary__value">{{ summary.photoCount }}</span>
+          <span class="profile-summary__label">Фото</span>
+        </div>
+        <div class="profile-summary__item">
+          <span class="profile-summary__value">{{ summary.regionsCount ?? '—' }}</span>
+          <span class="profile-summary__label">Регионов</span>
+        </div>
+      </section>
+
+      <ClientOnly v-if="profile.blocks?.map">
+        <ProfileTracksMap :username="profile.username" :is-owner="profile.isOwner" />
+        <template #fallback>
+          <section class="profile-panel profile-panel--fallback">Загружаем карту походов…</section>
+        </template>
+      </ClientOnly>
+
+      <section
+        v-if="profile.isOwner && (pendingTracks.length || privateTracks.length)"
+        class="profile-panel profile-owner-hidden"
+        aria-labelledby="profile-owner-hidden-title"
+      >
+        <h2 id="profile-owner-hidden-title" class="profile-panel__title">Скрытые треки</h2>
+        <p class="profile-panel__hint">
+          Этот блок виден только вам: ваши заявки на участие, ожидающие подтверждения, и приватные
+          треки не показываются другим.
+        </p>
+        <template v-if="pendingTracks.length">
+          <h3 class="profile-owner-hidden__subtitle">Ждут подтверждения</h3>
+          <div class="profile-track-grid profile-track-grid--compact">
+          <ProfileTrackCard
+            v-for="track in pendingTracks"
+            :key="`pending:${track.id}`"
+            :track="track"
+            :username="profile.username"
+            status="pending"
+          />
+          </div>
+        </template>
+        <template v-if="privateTracks.length">
+          <h3 class="profile-owner-hidden__subtitle">Приватные треки</h3>
+          <div class="profile-track-grid profile-track-grid--compact">
+            <ProfileTrackCard
+              v-for="track in privateTracks"
+              :key="`private:${track.id}`"
+              :track="track"
+              :username="profile.username"
+              status="private"
+            />
+          </div>
+        </template>
+      </section>
+
+      <section class="profile-panel" aria-labelledby="profile-tracks-title">
+        <div class="profile-panel__head">
+          <h2 id="profile-tracks-title" class="profile-panel__title">
+            Походы <span class="profile-panel__count">{{ tracksData.total }}</span>
+          </h2>
+          <div class="profile-filters">
+            <label class="profile-filters__field">
+              <span>Год</span>
+              <select v-model="trackYear" :disabled="tracksLoading" @change="loadTracks">
+                <option value="all">Все годы</option>
+                <option v-for="year in years" :key="year" :value="String(year)">{{ year }}</option>
+              </select>
+            </label>
+            <label class="profile-filters__field">
+              <span>Сортировка</span>
+              <select v-model="trackSort" :disabled="tracksLoading" @change="loadTracks">
+                <option value="date">По дате</option>
+                <option value="length">По длине</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <p v-if="tracksLoading" class="profile-panel__hint">Загружаем походы…</p>
+        <p v-else-if="!tracksData.tracks.length" class="profile-panel__empty">Пока нет походов</p>
+        <div v-else class="profile-track-grid">
+          <ProfileTrackCard
+            v-for="track in tracksData.tracks"
+            :key="track.id"
+            :track="track"
+            :username="profile.username"
+          />
+        </div>
+
+        <div v-if="tracksData.nextCursor" class="profile-more">
+          <button
+            type="button"
+            class="profile-button profile-button--ghost"
+            :disabled="moreTracksLoading"
+            @click="loadMoreTracks"
+          >
+            {{ moreTracksLoading ? 'Загружаем…' : 'Показать ещё' }}
+          </button>
+        </div>
+      </section>
+
+      <section class="profile-panel" aria-labelledby="profile-photos-title">
+        <div class="profile-panel__head">
+          <h2 id="profile-photos-title" class="profile-panel__title">
+            Фотографии <span class="profile-panel__count">{{ photosData.total }}</span>
+          </h2>
+        </div>
+        <p v-if="!photosData.photos.length" class="profile-panel__empty">Пока нет фото</p>
+        <div v-else class="profile-photos">
+          <NuxtLink
+            v-for="photo in photosData.photos"
+            :key="photo.id"
+            class="profile-photos__item"
+            :to="photoLink(photo)"
+            :aria-label="`Открыть фото${photo.trackName ? ` из трека ${photo.trackName}` : ''} на карте`"
+          >
+            <img
+              class="profile-photos__image"
+              :src="photo.thumbUrl"
+              :alt="photo.caption || `Фото из трека ${photo.trackName || 'без названия'}`"
+              loading="lazy"
+              decoding="async"
+            />
+            <span v-if="photo.takenAt || photo.trackName" class="profile-photos__meta">
+              <span v-if="photo.takenAt">{{ formatPhotoDate(photo.takenAt) }}</span>
+              <span v-if="photo.trackName">{{ photo.trackName }}</span>
+            </span>
+          </NuxtLink>
+        </div>
+        <div v-if="photosData.nextCursor" class="profile-more">
+          <button
+            type="button"
+            class="profile-button profile-button--ghost"
+            :disabled="morePhotosLoading"
+            @click="loadMorePhotos"
+          >
+            {{ morePhotosLoading ? 'Загружаем…' : 'Показать ещё фото' }}
+          </button>
+        </div>
+      </section>
+
+      <ProfileActivityCalendar
+        v-if="profile.blocks?.calendar && activity"
+        :username="profile.username"
+        :activity="activity"
+      />
+
+      <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-records-title">
+        <div class="profile-panel__head">
+          <h2 id="profile-records-title" class="profile-panel__title">Итоги и рекорды</h2>
+          <div v-if="years.length" class="profile-years" role="group" aria-label="Период итогов">
+            <button
+              type="button"
+              class="profile-years__button"
+              :class="{ 'profile-years__button--active': statsYear === 'all' }"
+              :aria-pressed="statsYear === 'all'"
+              :disabled="statsLoading"
+              @click="statsYear = 'all'; loadStats()"
+            >
+              Весь период
+            </button>
+            <button
+              v-for="year in years"
+              :key="year"
+              type="button"
+              class="profile-years__button"
+              :class="{ 'profile-years__button--active': statsYear === String(year) }"
+              :aria-pressed="statsYear === String(year)"
+              :disabled="statsLoading"
+              @click="statsYear = String(year); loadStats()"
+            >
+              {{ year }}
+            </button>
+          </div>
+        </div>
+
+        <p v-if="statsLoading" class="profile-panel__hint">Пересчитываем итоги…</p>
+        <p v-else-if="!summary?.count" class="profile-panel__empty">Пока нет походов</p>
+        <div v-else class="profile-records">
+          <article class="profile-record">
+            <h3 class="profile-record__title">Самый длинный поход</h3>
+            <p v-if="records?.longest" class="profile-record__value">
+              {{ formatKm(records.longest.distanceKm) }}
+            </p>
+            <NuxtLink v-if="records?.longest" class="profile-record__link" :to="trackLink(records.longest)">
+              {{ records.longest.name }}
+            </NuxtLink>
+            <p v-else class="profile-record__muted">Нет данных</p>
+          </article>
+          <article class="profile-record">
+            <h3 class="profile-record__title">Самый большой набор</h3>
+            <p v-if="records?.highestAscent" class="profile-record__value">
+              {{ formatMeters(records.highestAscent.ascentM) }}
+            </p>
+            <NuxtLink v-if="records?.highestAscent" class="profile-record__link" :to="trackLink(records.highestAscent)">
+              {{ records.highestAscent.name }}
+            </NuxtLink>
+            <p v-else class="profile-record__muted">Нет данных</p>
+          </article>
+          <article class="profile-record">
+            <h3 class="profile-record__title">Самое высокое место</h3>
+            <p v-if="records?.highestPlace" class="profile-record__value">
+              {{ formatMeters(records.highestPlace.elevationM) }}
+            </p>
+            <NuxtLink v-if="records?.highestPlace" class="profile-record__link" :to="trackLink(records.highestPlace)">
+              {{ records.highestPlace.name }}
+            </NuxtLink>
+            <p v-else class="profile-record__muted">Нет данных о высоте</p>
+          </article>
+          <article class="profile-record">
+            <h3 class="profile-record__title">Самый частый месяц</h3>
+            <p v-if="records?.mostFrequentMonth" class="profile-record__value">
+              {{ records.mostFrequentMonth.label }}
+            </p>
+            <p v-if="records?.mostFrequentMonth" class="profile-record__muted">
+              Походов: {{ records.mostFrequentMonth.count }}
+            </p>
+            <p v-else class="profile-record__muted">Нет данных</p>
+          </article>
+        </div>
+      </section>
+
+      <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-achievements-title">
+        <h2 id="profile-achievements-title" class="profile-panel__title">Достижения без накрутки</h2>
+        <p class="profile-panel__hint">Простые факты о ваших походах — без рейтингов и сравнения с другими.</p>
+        <p v-if="!achievements.length" class="profile-panel__empty">Пока нет достижений — они появятся вместе с походами.</p>
+        <ul v-else class="profile-achievements">
+          <li v-for="item in achievements" :key="item.id" class="profile-achievements__item">
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.text }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="profile.blocks?.region" class="profile-panel" aria-labelledby="profile-geography-title">
+        <h2 id="profile-geography-title" class="profile-panel__title">География</h2>
+        <p v-if="profile.region" class="profile-panel__hint">Регион из профиля: {{ profile.region }}</p>
+        <ul v-if="stats?.geography?.available && stats.geography.regions?.length" class="profile-regions">
+          <li v-for="region in stats.geography.regions" :key="region" class="profile-regions__item">
+            {{ region }}
+          </li>
+        </ul>
+        <p v-else class="profile-panel__hint">
+          Список посещённых регионов появится позже. Регионы будут определяться по координатам
+          треков через справочник или обратный геокодер — сейчас этот пункт оставлен под флагом.
+        </p>
+      </section>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.profile-page {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 16px 40px;
+  background: var(--paper);
+  color: var(--night);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
+}
+
+.profile-page > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1180px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.profile-page :deep(.auth-bar) {
+  width: 100%;
+}
+
+.profile-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 16px;
+  border: 1px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: 700 13px/1.2 var(--f);
+  text-decoration: none;
+  cursor: pointer;
+  transition: filter 0.15s ease, background 0.15s ease;
+}
+
+.profile-button:hover {
+  filter: brightness(0.97);
+  background: var(--coral-soft);
+}
+
+.profile-button:focus-visible,
+.profile-header__link:focus-visible,
+.profile-filters select:focus-visible,
+.profile-years__button:focus-visible,
+.profile-record__link:focus-visible,
+.profile-photos__item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.profile-button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.profile-button--ghost {
+  border-color: var(--line);
+}
+
+.profile-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 32px;
+  padding: 44px 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+}
+
+.profile-state__icon {
+  font-size: 42px;
+  line-height: 1;
+}
+
+.profile-state__title {
+  margin: 8px 0 0;
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.profile-state__text {
+  max-width: 460px;
+  margin: 0;
+  color: var(--stone);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.profile-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.profile-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px 20px;
+  padding: 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.profile-header__main {
+  min-width: 0;
+}
+
+.profile-header__eyebrow {
+  margin: 0 0 2px;
+  color: var(--stone);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.profile-header__name {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.profile-header__bio {
+  max-width: 680px;
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.profile-header__bio--empty {
+  color: var(--stone);
+  font-style: italic;
+}
+
+.profile-header__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+}
+
+.profile-header__chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--stone);
+  font-size: 12px;
+}
+
+.profile-header__link {
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.profile-header__link:hover {
+  text-decoration: underline;
+}
+
+.profile-header__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.profile-header__social-slot {
+  width: 132px;
+  height: 34px;
+}
+
+.profile-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-summary__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.profile-summary__value {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.profile-summary__label {
+  color: var(--stone);
+  font-size: 12px;
+}
+
+
+.profile-panel {
+  padding: 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.profile-panel--fallback {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--stone);
+  font-size: 14px;
+}
+
+.profile-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 12px;
+}
+
+.profile-panel__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.profile-panel > .profile-panel__title {
+  margin-bottom: 10px;
+}
+
+.profile-panel__count {
+  color: var(--stone);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.profile-panel__hint,
+.profile-panel__empty {
+  margin: 0;
+  color: var(--stone);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.profile-panel__empty {
+  padding: 18px 0;
+  text-align: center;
+}
+
+.profile-owner-hidden {
+  border-color: var(--lime);
+  background: color-mix(in srgb, var(--lime) 10%, var(--surface));
+}
+
+.profile-owner-hidden__subtitle {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.profile-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-filters__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--stone);
+  font-size: 12px;
+}
+
+.profile-filters select {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--night);
+  font: 600 12px/1.2 var(--f);
+}
+
+.profile-track-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.profile-track-grid--compact {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.profile-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.profile-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.profile-photos__item {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-soft);
+  color: var(--night);
+  text-decoration: none;
+}
+
+.profile-photos__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s ease;
+}
+
+.profile-photos__item:hover .profile-photos__image {
+  transform: scale(1.03);
+}
+
+.profile-photos__meta {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 18px 8px 6px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--night) 75%, transparent));
+  color: var(--surface);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.profile-photos__meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.profile-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-years__button {
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
+  font: 700 12px/1.2 var(--f);
+  cursor: pointer;
+}
+
+.profile-years__button--active {
+  border-color: var(--night);
+  background: var(--night);
+  color: var(--surface);
+}
+
+.profile-years__button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.profile-records {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-record {
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.profile-record__title {
+  margin: 0 0 6px;
+  color: var(--stone);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.profile-record__value {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.profile-record__link {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.profile-record__link:hover {
+  text-decoration: underline;
+}
+
+.profile-record__muted {
+  margin: 4px 0 0;
+  color: var(--stone);
+  font-size: 12px;
+}
+
+.profile-achievements {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-achievements__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--lime-soft);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.profile-achievements__item span {
+  color: var(--stone);
+  font-size: 12px;
+}
+
+.profile-regions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-regions__item {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .profile-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .profile-track-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-records {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .profile-page {
+    gap: 10px;
+    padding: 8px 8px 28px;
+  }
+
+  .profile-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 14px;
+  }
+
+  .profile-header__name {
+    font-size: 22px;
+  }
+
+  .profile-header__actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .profile-header__social-slot {
+    width: 96px;
+    height: 32px;
+  }
+
+  .profile-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-summary__item {
+    padding: 11px;
+  }
+
+  .profile-summary__value {
+    font-size: 19px;
+  }
+
+  .profile-panel {
+    padding: 12px;
+  }
+
+  .profile-track-grid,
+  .profile-track-grid--compact,
+  .profile-records,
+  .profile-achievements {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-photos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>
+

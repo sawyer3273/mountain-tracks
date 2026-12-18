@@ -2299,8 +2299,17 @@ onBeforeUnmount(() => {
           </button>
           <p v-if="isAllTracksMode && selectedTrack.ownerName" class="all-tracks-3d__card-owner">
             Автор:
+            <NuxtLink
+              v-if="selectedTrack.ownerUsername && !selectedTrack.ownerProfileHidden"
+              class="all-tracks-3d__card-owner-link"
+              :to="`/u/${encodeURIComponent(selectedTrack.ownerUsername)}`"
+              :title="`Открыть профиль ${selectedTrack.ownerName}`"
+              :aria-label="`Открыть профиль ${selectedTrack.ownerName}`"
+            >
+              {{ selectedTrack.ownerName }}
+            </NuxtLink>
             <button
-              v-if="selectedTrack.ownerId"
+              v-else-if="selectedTrack.ownerId && !selectedTrack.ownerProfileHidden"
               type="button"
               class="all-tracks-3d__card-owner-link"
               :title="`Открыть треки пользователя ${selectedTrack.ownerName}`"

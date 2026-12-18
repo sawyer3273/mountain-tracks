@@ -21,8 +21,11 @@ useHead({
     { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
     { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
     { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' },
-    // У страницы виджета свой robots noindex — канонический адрес ей не нужен
-    ...(route.path.startsWith('/embed/') ? [] : [{ rel: 'canonical', href: canonicalUrl.value }])
+    // У страницы виджета свой robots noindex — канонический адрес ей не нужен.
+    // Публичный профиль ставит canonical сам: username в адресе всегда в нижнем регистре
+    ...(route.path.startsWith('/embed/') || route.path.startsWith('/u/')
+      ? []
+      : [{ rel: 'canonical', href: canonicalUrl.value }])
   ]),
   meta: [
     { name: 'theme-color', content: '#14243A' },

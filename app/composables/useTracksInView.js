@@ -166,7 +166,7 @@ export function normalizeViewPayload(payload) {
             ? value.username
             : ''
 
-    tracks.push({
+    const item = {
       id,
       name,
       ownerId,
@@ -183,7 +183,16 @@ export function normalizeViewPayload(payload) {
       lines,
       segments: lines,
       bbox: normalizeBbox(value.bbox, lines)
-    })
+    }
+
+    // Добавочные поля владельца — только когда сервер их прислал, чтобы не
+    // менять форму старых ответов и тестов
+    if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
+      item.ownerUsername = value.ownerUsername
+    }
+    if (value.ownerProfileHidden === true) item.ownerProfileHidden = true
+
+    tracks.push(item)
   }
 
   const total = Number.isFinite(Number(payload?.total)) ? Number(payload.total) : tracks.length

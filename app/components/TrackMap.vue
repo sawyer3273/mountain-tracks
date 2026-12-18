@@ -64,6 +64,8 @@ const HEAT_OPTIONS = { radius: 8, blur: 10, minOpacity: 0.4 }
 // открывается ссылкой /map?user=<id>&track=<id> (см. блок «Адрес страницы» ниже)
 const ROUTE_TRACK_KEY = 'track'
 const ROUTE_USER_KEY = 'user'
+// Фото из публичного профиля: /map?user=<username>&track=<id>&photo=<id>
+const ROUTE_PHOTO_KEY = 'photo'
 
 // Подписи треков: постоянный tooltip с названием в середине линии. На мелком масштабе
 // они наезжают друг на друга, поэтому показываем их только при zoom >= LABELS_MIN_ZOOM —
@@ -102,6 +104,7 @@ const {
 // Треки пользователя, выбранного в блоке справа от карты. Пока показан другой человек,
 // свои треки на карте не рисуются — иначе линии и тепловая карта смешиваются
 const {
+  users,
   activeTracks,
   activeUser,
   activeUserId,
@@ -1106,6 +1109,27 @@ async function focusPhoto(photo) {
   photoMarkers.get(photo.id)?.openPopup()
 }
 
+// Переход из сетки фото публичного профиля: /map?user=<username>&track=<id>&photo=<id>.
+// Ждём, пока загрузятся треки и снимки выбранного человека, затем приближаемся к фото
+let lastRoutePhoto = ''
+
+async function applyRoutePhoto() {
+  const photoId = routeParam(ROUTE_PHOTO_KEY)
+  if (!photoId || photoId === lastRoutePhoto) return
+
+  const photo = mapPhotos.value.find((item) => item.id === photoId)
+  if (!photo) return
+
+  lastRoutePhoto = photoId
+  await focusPhoto(photo)
+}
+
+watch(
+  () => [routeParam(ROUTE_PHOTO_KEY), mapPhotos.value.length, activeTracks.value.length].join('|'),
+  () => nextTick(applyRoutePhoto),
+  { flush: 'post' }
+)
+
 // Редактор фото: карточка поверх страницы с превью, подписью и картой места
 // (components/PhotoEditor.vue). Открывается кнопкой в попапе маркера. Снимок
 // храним копией: список с сервера обновляется, а открытое фото подменять нельзя
@@ -1639,11 +1663,22 @@ function routeParam(key) {
   return typeof id === 'string' ? id.trim() : ''
 }
 
-// Владелец трека из адреса: пустая строка — свои треки
+// Владелец трека из адреса: пустая строка — свои треки. Публичный профиль пишет
+// в ссылку username — переводим его в id по уже загруженному списку пользователей
 function routeOwnerId() {
-  const id = routeParam(ROUTE_USER_KEY)
+  const raw = routeParam(ROUTE_USER_KEY)
+  if (!raw || raw === currentUserId.value) return ''
 
-  return id && id !== currentUserId.value ? id : ''
+  const byId = users.value.find((user) => user.id === raw)
+  if (byId) return byId.id === currentUserId.value ? '' : byId.id
+
+  const wanted = raw.toLowerCase()
+  const byName = users.value.find(
+    (user) => String(user.username || '').toLowerCase() === wanted
+  )
+  if (byName) return byName.id === currentUserId.value ? '' : byName.id
+
+  return raw
 }
 
 // Чьи треки искать в адресе: свои или пользователя, выбранного в блоке справа
@@ -1658,7 +1693,7 @@ function requestRouteOwner(ownerId) {
   if (requestedOwnerId === ownerId) return
 
   requestedOwnerId = ownerId
-  showUserTracks({ id: ownerId })
+  showUserTracks({ id: ownerId, username: ownerId })
 }
 
 // Открываем то, что записано в адресе. Треки приходят с сервера позже адреса,
@@ -2356,8 +2391,17 @@ onBeforeUnmount(() => {
                 <span class="track-map__track-name" :title="profileTrack.name">
                   {{ profileTrack.name }}
                 </span>
+                <NuxtLink
+                  v-if="isAllTracksMode && profileTrack.ownerName && profileTrack.ownerUsername && !profileTrack.ownerProfileHidden"
+                  class="track-map__all-owner"
+                  :to="`/u/${encodeURIComponent(profileTrack.ownerUsername)}`"
+                  :title="`Открыть профиль ${profileTrack.ownerName}`"
+                  :aria-label="`Открыть профиль ${profileTrack.ownerName}`"
+                >
+                  {{ profileTrack.ownerName }}
+                </NuxtLink>
                 <button
-                  v-if="isAllTracksMode && profileTrack.ownerName"
+                  v-else-if="isAllTracksMode && profileTrack.ownerName && !profileTrack.ownerProfileHidden"
                   type="button"
                   class="track-map__all-owner"
                   :title="`Открыть треки пользователя ${profileTrack.ownerName}`"
@@ -2366,6 +2410,12 @@ onBeforeUnmount(() => {
                 >
                   {{ profileTrack.ownerName }}
                 </button>
+                <span
+                  v-else-if="isAllTracksMode && profileTrack.ownerName"
+                  class="track-map__all-owner"
+                >
+                  {{ profileTrack.ownerName }}
+                </span>
                 <!-- Чужие треки не переименовываем: карандаш только у своих -->
                 <button
                   v-if="canManageOpenTrack"

@@ -67,6 +67,8 @@ export function trackFromMeta(meta) {
     // скачивание и открытие на карте. У своих треков этих полей нет
     ownerId: typeof meta.ownerId === 'string' ? meta.ownerId : '',
     ownerName: typeof meta.ownerName === 'string' ? meta.ownerName : '',
+    ownerUsername: typeof meta.ownerUsername === 'string' ? meta.ownerUsername : '',
+    ownerProfileHidden: meta.ownerProfileHidden === true,
     // pending — заявка ещё не подтверждена владельцем, approved — участник
     participationStatus: normalizeParticipantStatus(meta.participationStatus),
     segments: []
@@ -117,7 +119,9 @@ export async function searchAllTracks(query) {
   const list = (Array.isArray(tracks) ? tracks : []).map((meta) => ({
     ...trackFromMeta(meta),
     ownerId: typeof meta?.ownerId === 'string' ? meta.ownerId : '',
-    ownerName: typeof meta?.ownerName === 'string' ? meta.ownerName : ''
+    ownerName: typeof meta?.ownerName === 'string' ? meta.ownerName : '',
+    ownerUsername: typeof meta?.ownerUsername === 'string' ? meta.ownerUsername : '',
+    ownerProfileHidden: meta?.ownerProfileHidden === true
   }))
 
   return {
@@ -187,7 +191,7 @@ function overviewFromServer(value, ownerId = '') {
   // выбранного пользователя владелец известен из запроса
   const rowOwnerId = typeof value.ownerId === 'string' && value.ownerId ? value.ownerId : ownerId
 
-  return {
+  const result = {
     id: value.id,
     name: value.name,
     ownerId: rowOwnerId || null,
@@ -199,6 +203,13 @@ function overviewFromServer(value, ownerId = '') {
     lines,
     bbox: normalizeBbox(value.bbox, lines)
   }
+
+  if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
+    result.ownerUsername = value.ownerUsername
+  }
+  if (value.ownerProfileHidden === true) result.ownerProfileHidden = true
+
+  return result
 }
 
 // Обзор треков для режима «все треки в 3D»: лёгкая геометрия вместо полных

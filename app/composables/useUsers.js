@@ -132,23 +132,48 @@ export function useUsers() {
     return activeUserId.value ? '' : id ?? ''
   }
 
+  // Публичная ссылка /map?user=<username> приносит username, а карта работает с id:
+  // ищем человека в уже загруженном списке, при необходимости догружаем его
+  async function resolveUserForTracks(user) {
+    if (!user) return null
+
+    const direct = user.id ? users.value.find((item) => item.id === user.id) : null
+    if (direct) return direct
+
+    const wanted = String(user.username || user.id || '').trim().toLowerCase()
+
+    if (wanted) {
+      if (!hasLoadedUsers.value && !isLoadingUsers.value) await loadUsers()
+
+      const found = users.value.find(
+        (item) =>
+          String(item.username || '').toLowerCase() === wanted ||
+          String(item.id || '') === String(user.id || '')
+      )
+      if (found) return found
+    }
+
+    return user.id ? { id: user.id, username: user.username || user.id } : null
+  }
+
   // Повторный клик по тому же имени убирает треки с карты
   async function showUserTracks(user) {
-    if (!user?.id) return false
+    const target = await resolveUserForTracks(user)
+    if (!target?.id) return false
 
-    if (activeUserId.value === user.id) {
+    if (activeUserId.value === target.id) {
       clearActiveUser()
 
       return true
     }
 
-    activeUserId.value = user.id
+    activeUserId.value = target.id
     activeTracks.value = []
 
-    const loaded = await loadUserTracks(user.id)
+    const loaded = await loadUserTracks(target.id)
     // Ошибку отдаём только если этот пользователь ещё выбран: пока грузили,
     // могли выбрать другого или вернуться в обзор всех треков
-    if (!loaded && activeUserId.value === user.id) activeUserId.value = null
+    if (!loaded && activeUserId.value === target.id) activeUserId.value = null
 
     return loaded
   }

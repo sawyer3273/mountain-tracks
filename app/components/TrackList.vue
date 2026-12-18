@@ -243,8 +243,17 @@ watch(
                          поиск, обзор всех треков). Клик по имени открывает все треки
                          автора, а не этот трек -->
                     <template v-if="showOwners && track.ownerName">
+                      <NuxtLink
+                        v-if="track.ownerUsername && !track.ownerProfileHidden"
+                        class="track-map__item-owner track-map__item-owner--link"
+                        :to="`/u/${encodeURIComponent(track.ownerUsername)}`"
+                        :title="`Открыть профиль ${track.ownerName}`"
+                        :aria-label="`Открыть профиль ${track.ownerName}`"
+                      >
+                        {{ track.ownerName }}
+                      </NuxtLink>
                       <button
-                        v-if="track.ownerId"
+                        v-else-if="track.ownerId && !track.ownerProfileHidden"
                         type="button"
                         class="track-map__item-owner track-map__item-owner--link"
                         :title="`Открыть треки пользователя ${track.ownerName}`"
