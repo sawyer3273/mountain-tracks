@@ -248,87 +248,103 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="participants">
-    <template v-if="!currentUserId && canJoin">
-      <NuxtLink
-        class="participants__button participants__button--join"
-        :to="{ path: '/login', query: route.query }"
-      >
-        <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M12 5v14M5 12h14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-          />
-        </svg>
-        Войти, чтобы участвовать
-      </NuxtLink>
-    </template>
-    <template v-else-if="canJoin">
-      <template v-if="myStatus === 'pending'">
-        <span class="participants__status">Заявка на рассмотрении</span>
-        <button
-          type="button"
-          class="participants__button"
-          :disabled="isBusy"
-          @click="leave"
+    <div class="participants__row">
+      <template v-if="!currentUserId && canJoin">
+        <NuxtLink
+          class="participants__button participants__button--join"
+          :to="{ path: '/login', query: route.query }"
         >
-          {{ isBusy ? 'Отменяем…' : 'Отменить заявку' }}
+          <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 5v14M5 12h14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+          Войти, чтобы участвовать
+        </NuxtLink>
+      </template>
+      <template v-else-if="canJoin">
+        <template v-if="myStatus === 'pending'">
+          <span class="participants__status">
+            <span class="participants__status-text">Заявка на рассмотрении</span>
+          </span>
+          <button
+            type="button"
+            class="participants__button participants__button--cancel"
+            :disabled="isBusy"
+            :aria-label="isBusy ? 'Отменяем заявку' : 'Отменить заявку'"
+            :title="isBusy ? 'Отменяем…' : 'Отменить заявку'"
+            @click="leave"
+          >
+            <svg class="participants__icon participants__icon--cancel" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6 6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </template>
+        <template v-else-if="myStatus === 'approved'">
+          <span class="participants__status participants__status--approved">
+            <span class="participants__status-text">Вы участник</span>
+          </span>
+          <button
+            type="button"
+            class="participants__button"
+            :disabled="isBusy"
+            @click="leave"
+          >
+            {{ isBusy ? 'Выходим…' : 'Выйти из участников' }}
+          </button>
+        </template>
+        <button
+          v-else
+          type="button"
+          class="participants__button participants__button--join"
+          :disabled="isBusy"
+          @click="join"
+        >
+          <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 5v14M5 12h14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+          {{ isBusy ? 'Отправляем…' : 'Я там был' }}
         </button>
       </template>
-      <template v-else-if="myStatus === 'approved'">
-        <span class="participants__status participants__status--approved">Вы участник</span>
-        <button
-          type="button"
-          class="participants__button"
-          :disabled="isBusy"
-          @click="leave"
-        >
-          {{ isBusy ? 'Выходим…' : 'Выйти из участников' }}
-        </button>
-      </template>
-      <button
-        v-else
-        type="button"
-        class="participants__button participants__button--join"
-        :disabled="isBusy"
-        @click="join"
-      >
-        <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M12 5v14M5 12h14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-          />
-        </svg>
-        {{ isBusy ? 'Отправляем…' : 'Участвовать' }}
-      </button>
-    </template>
 
-    <button
-      type="button"
-      class="participants__button participants__button--members"
-      :aria-label="`Участники трека ${track.name}`"
-      @click="openModal"
-    >
-      <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="9" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="2" />
-        <path
-          d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M15.7 5.5a3.1 3.1 0 0 1 0 5M17.6 14.7c1.7.6 2.8 2.1 3.1 4.3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        />
-      </svg>
-      Участники<template v-if="count"> ({{ count }})</template>
-      <span v-if="isOwner && pending.length" class="participants__badge">
-        {{ pending.length }}
-      </span>
-    </button>
+      <button
+        type="button"
+        class="participants__button participants__button--members"
+        :aria-label="`Участники трека ${track.name}`"
+        @click="openModal"
+      >
+        <svg class="participants__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="9" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="2" />
+          <path
+            d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M15.7 5.5a3.1 3.1 0 0 1 0 5M17.6 14.7c1.7.6 2.8 2.1 3.1 4.3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        Участники<template v-if="count"> ({{ count }})</template>
+        <span v-if="isOwner && pending.length" class="participants__badge">
+          {{ pending.length }}
+        </span>
+      </button>
+    </div>
 
     <p v-if="actionError" class="participants__error" role="alert">{{ actionError }}</p>
   </div>
@@ -445,17 +461,29 @@ onBeforeUnmount(() => {
 <style scoped>
 .participants {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--f);
+}
+
+/* Кнопки участия всегда в один ряд: статус может сжаться с многоточием,
+   а действия и «Участники» остаются целиком */
+.participants__row {
+  display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-family: var(--f);
+  max-width: 100%;
 }
 
 /* Компактные кнопки-чипы в духе панелей сайта: тонкая рамка, скругление как у
    карточек списка и мелкий кегль — они соседствуют с названием трека и не спорят с ним */
 .participants__button {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   padding: 5px 10px;
@@ -467,6 +495,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
@@ -490,12 +519,27 @@ onBeforeUnmount(() => {
 .participants__button--join {
   border-color: var(--lime);
   background: var(--lime-soft);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .participants__button--join:hover:not(:disabled) {
   border-color: var(--lime);
   background: var(--lime);
+}
+
+/* Отмена заявки — маленький крестик без текста, размером с иконку */
+.participants__button--cancel {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  color: var(--stone);
+}
+
+.participants__button--cancel:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--coral) 55%, var(--line));
+  background: color-mix(in srgb, var(--coral) 12%, var(--surface));
+  color: var(--night);
 }
 
 .participants__button--members {
@@ -512,10 +556,17 @@ onBeforeUnmount(() => {
   height: 13px;
 }
 
+.participants__icon--cancel {
+  width: 10px;
+  height: 10px;
+}
+
 .participants__status {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   padding: 4px 8px;
   border: 1px solid var(--line-soft);
   border-radius: 10px;
@@ -524,6 +575,14 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 700;
   line-height: 1.25;
+  white-space: nowrap;
+}
+
+.participants__status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .participants__status::before {
