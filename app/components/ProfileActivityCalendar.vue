@@ -1,5 +1,6 @@
 <script setup>
 // Календарь активности: тепловая сетка по неделям за период с сервера.
+// Недели разбиты по месяцам: у каждого месяца свой заголовок и небольшой отступ.
 // День с походом — кнопка, по клику показываем список треков этого дня
 const props = defineProps({
   username: { type: String, required: true },
@@ -28,33 +29,70 @@ const dayMap = computed(() => {
   return map
 })
 
-const weeks = computed(() => {
+function weekdayOf(date) {
+  return (date.getUTCDay() + 6) % 7
+}
+
+const monthFormat = new Intl.DateTimeFormat('ru-RU', { month: 'short', timeZone: 'UTC' })
+const dayFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
+function monthLabel(date) {
+  const name = monthFormat.format(date).replace(/\.$/, '')
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${date.getUTCFullYear()}`
+}
+
+const months = computed(() => {
   const start = parseDay(props.activity?.start)
   const end = parseDay(props.activity?.end)
   if (!start || !end) return []
 
-  const weekday = (start.getUTCDay() + 6) % 7
-  const cursor = new Date(start.getTime() - weekday * DAY_MS)
   const result = []
+  const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1))
 
   while (cursor <= end) {
-    const week = []
-    for (let index = 0; index < 7; index += 1) {
-      const date = new Date(cursor.getTime() + index * DAY_MS)
-      const key = dayKey(date)
-      const data = dayMap.value.get(key)
-      const inRange = date >= start && date <= end
-      week.push({
-        key,
-        inRange,
-        count: inRange ? data?.count ?? 0 : 0,
-        tracks: inRange ? data?.tracks ?? [] : [],
-        label: new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(date)
-      })
+    const year = cursor.getUTCFullYear()
+    const month = cursor.getUTCMonth()
+    const firstOfMonth = new Date(Date.UTC(year, month, 1))
+    const lastOfMonth = new Date(Date.UTC(year, month + 1, 0))
+    // Каждый месяц начинается с недели, где есть его дни, и кончается неделей
+    // с его последним днём; дни соседних месяцев в этих неделях — скрытые распорки
+    const monthStart = firstOfMonth < start ? start : firstOfMonth
+    const monthEnd = lastOfMonth > end ? end : lastOfMonth
+    const gridStart = new Date(monthStart.getTime() - weekdayOf(monthStart) * DAY_MS)
+    const gridEnd = new Date(monthEnd.getTime() + (6 - weekdayOf(monthEnd)) * DAY_MS)
+    const weeks = []
+
+    for (let weekStart = new Date(gridStart); weekStart <= gridEnd; weekStart.setTime(weekStart.getTime() + 7 * DAY_MS)) {
+      const week = []
+      for (let index = 0; index < 7; index += 1) {
+        const date = new Date(weekStart.getTime() + index * DAY_MS)
+        const key = dayKey(date)
+        const placeholder = date.getUTCFullYear() !== year || date.getUTCMonth() !== month
+        const inRange = !placeholder && date >= start && date <= end
+        const data = inRange ? dayMap.value.get(key) : null
+        week.push({
+          key,
+          placeholder,
+          inRange,
+          count: data?.count ?? 0,
+          tracks: data?.tracks ?? [],
+          label: dayFormat.format(date)
+        })
+      }
+      weeks.push(week)
     }
-    result.push(week)
-    cursor.setTime(cursor.getTime() + 7 * DAY_MS)
-    if (result.length > 60) break
+
+    result.push({
+      key: `${year}-${String(month + 1).padStart(2, '0')}`,
+      label: monthLabel(firstOfMonth),
+      weeks
+    })
+    cursor.setUTCMonth(month + 1)
   }
 
   return result
@@ -97,22 +135,33 @@ function trackLink(track) {
 
     <div class="profile-calendar__scroll">
       <div class="profile-calendar__grid" role="group" :aria-label="summaryText">
-        <div v-for="(week, weekIndex) in weeks" :key="weekIndex" class="profile-calendar__week">
-          <component
-            :is="cell.tracks.length ? 'button' : 'span'"
-            v-for="cell in week"
-            :key="cell.key"
-            :type="cell.tracks.length ? 'button' : undefined"
-            class="profile-calendar__cell"
-            :class="[
-              `profile-calendar__cell--level-${levelFor(cell.count)}`,
-              { 'profile-calendar__cell--outside': !cell.inRange, 'profile-calendar__cell--selected': selectedDay === cell.key }
-            ]"
-            :aria-label="cell.tracks.length ? `${cell.label}: ${cell.count} походов` : undefined"
-            :aria-pressed="cell.tracks.length ? selectedDay === cell.key : undefined"
-            :title="cell.tracks.length ? `${cell.label}: ${cell.count}` : cell.label"
-            @click="selectDay(cell)"
-          />
+        <div v-for="month in months" :key="month.key" class="profile-calendar__month">
+          <span class="profile-calendar__month-label">{{ month.label }}</span>
+          <div class="profile-calendar__weeks">
+            <div v-for="(week, weekIndex) in month.weeks" :key="weekIndex" class="profile-calendar__week">
+              <template v-for="cell in week" :key="cell.key">
+                <span
+                  v-if="cell.placeholder"
+                  class="profile-calendar__cell profile-calendar__cell--placeholder"
+                  aria-hidden="true"
+                />
+                <component
+                  :is="cell.tracks.length ? 'button' : 'span'"
+                  v-else
+                  :type="cell.tracks.length ? 'button' : undefined"
+                  class="profile-calendar__cell"
+                  :class="[
+                    `profile-calendar__cell--level-${levelFor(cell.count)}`,
+                    { 'profile-calendar__cell--outside': !cell.inRange, 'profile-calendar__cell--selected': selectedDay === cell.key }
+                  ]"
+                  :aria-label="cell.tracks.length ? `${cell.label}: ${cell.count} походов` : undefined"
+                  :aria-pressed="cell.tracks.length ? selectedDay === cell.key : undefined"
+                  :title="cell.tracks.length ? `${cell.label}: ${cell.count}` : cell.label"
+                  @click="selectDay(cell)"
+                />
+              </template>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -184,8 +233,29 @@ function trackLink(track) {
 
 .profile-calendar__grid {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   width: max-content;
+}
+
+.profile-calendar__month {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.profile-calendar__month-label {
+  color: var(--stone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.profile-calendar__weeks {
+  display: flex;
+  gap: 3px;
 }
 
 .profile-calendar__week {
@@ -235,6 +305,10 @@ button.profile-calendar__cell {
 
 .profile-calendar__cell--outside {
   opacity: 0.25;
+}
+
+.profile-calendar__cell--placeholder {
+  visibility: hidden;
 }
 
 .profile-calendar__cell--selected {
