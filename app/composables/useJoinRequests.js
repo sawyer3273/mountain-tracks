@@ -2,6 +2,14 @@
 // Её читают шапка (счётчик) и профиль (список с кнопками), поэтому состояние
 // держим в useState — после решения по заявке обновляются оба места сразу.
 export function useJoinRequests() {
+  // Идущий запрос помечаем на экземпляре Nuxt-приложения: на сервере он свой
+  // у каждого запроса, в браузере один на вкладку, в payload SSR не попадает.
+  // Флаг isLoading из useState после серверной отрисовки приходит на клиент
+  // как true, и если блокировать загрузку по нему, клиент вообще не запросит
+  // заявки — поэтому защита от дублей живёт отдельно
+  const nuxtApp = useNuxtApp()
+  const flight = (nuxtApp._joinRequestsFlight ??= { inFlight: false })
+
   const requests = useState('join-requests:list', () => [])
   const isLoading = useState('join-requests:loading', () => false)
   const errorMessage = useState('join-requests:error', () => '')
@@ -15,9 +23,10 @@ export function useJoinRequests() {
   }
 
   async function loadJoinRequests(force = false) {
-    if (isLoading.value) return
+    if (flight.inFlight) return
     if (isLoaded.value && !force) return
 
+    flight.inFlight = true
     isLoading.value = true
     errorMessage.value = ''
 
@@ -34,6 +43,7 @@ export function useJoinRequests() {
         errorMessage.value = error?.data?.message || 'Не удалось загрузить заявки'
       }
     } finally {
+      flight.inFlight = false
       isLoading.value = false
     }
   }
