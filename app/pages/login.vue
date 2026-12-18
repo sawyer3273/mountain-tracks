@@ -11,8 +11,8 @@ import {
 } from '~/utils/authRules'
 
 usePageSeo({
-  title: 'Вход — Mountain Tracks',
-  description: 'Вход и регистрация в Mountain Tracks: загружайте GPX-треки, отмечайте походы на карте и привязывайте фото.'
+  title: 'Вход — Трекаем.ру',
+  description: 'Вход и регистрация в Трекаем.ру: загружайте GPX-треки, отмечайте походы на карте и привязывайте фото.'
 })
 
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
@@ -57,11 +57,11 @@ const canSubmit = computed(() => {
   )
 })
 
-// Адрес главной сохраняет параметры: открытый трек (?track=<id> или
+// Адрес карты сохраняет параметры: открытый трек (?track=<id> или
 // ?user=<id>&track=<id> у чужого) должен открыться и после входа —
 // ссылку на трек можно дать и незалогиненному
 function homeRoute() {
-  return { path: '/', query: { ...route.query } }
+  return { path: '/map', query: { ...route.query } }
 }
 
 // Уже авторизованы — форма не нужна
@@ -116,7 +116,7 @@ async function submit() {
 <template>
   <main class="login">
     <section class="login__card">
-      <h1 class="login__title">Mountain Tracks</h1>
+      <h1 class="login__title">Трекаем.ру</h1>
       <p class="login__subtitle">
         {{ mode === 'register' ? 'Создайте аккаунт' : 'Вход в аккаунт' }}
       </p>
@@ -245,7 +245,7 @@ async function submit() {
 
       <p class="login__hint">Пароль хранится только как scrypt-хеш с солью.</p>
 
-      <NuxtLink class="login__link" to="/">← К карте</NuxtLink>
+      <NuxtLink class="login__link" to="/map">← К карте</NuxtLink>
     </section>
   
   </main>

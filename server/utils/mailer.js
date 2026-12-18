@@ -62,11 +62,11 @@ export async function sendPasswordResetEmail(config, { to, username, resetUrl })
   await getTransport(config).sendMail({
     from: config.from,
     to,
-    subject: 'Сброс пароля — Mountain Tracks',
+    subject: 'Сброс пароля — Трекаем.ру',
     text: [
       username ? `Здравствуйте, ${username}!` : 'Здравствуйте!',
       '',
-      'Мы получили запрос на сброс пароля в Mountain Tracks.',
+      'Мы получили запрос на сброс пароля в Трекаем.ру.',
       'Чтобы задать новый пароль, перейдите по ссылке (она действует 30 минут):',
       resetUrl,
       '',

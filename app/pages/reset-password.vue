@@ -9,8 +9,8 @@ import {
 } from '~/utils/authRules'
 
 usePageSeo({
-  title: 'Новый пароль — Mountain Tracks',
-  description: 'Установка нового пароля Mountain Tracks по ссылке из письма.'
+  title: 'Новый пароль — Трекаем.ру',
+  description: 'Установка нового пароля Трекаем.ру по ссылке из письма.'
 })
 
 const route = useRoute()

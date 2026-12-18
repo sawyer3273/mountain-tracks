@@ -1,224 +1,315 @@
 <script setup>
-// Главная страница в двух режимах: обычная Leaflet-карта (по умолчанию) и обзор
-// всех треков в 3D на MapLibre. Режим переключается тем же переключателем видов,
-// что и «Треки / Heatmap / 3D все треки» над картой (components/MapViewModes.vue),
-// и запоминается в localStorage, поэтому восстанавливается при следующем открытии
-// страницы
-const MODE_MAP = 'map'
-const MODE_3D_TRACKS = '3d-tracks'
-const MODE_STORAGE_KEY = 'mountain-tracks.main-view'
-// Режим страницы виден в адресе: /?mode=3d открывает обзор всех треков в 3D. Такую
-// ссылку можно сохранить или передать другому — она откроет то же самое. Обычная
-// карта параметра не несёт
-const MODE_QUERY_KEY = 'mode'
-const MODE_QUERY_3D = '3d'
+// Главная страница — лендинг Трекаем.ру. Карта приложения осталась прежней
+// и открывается по адресу /map (app/pages/map.vue)
+const TITLE = 'Трекаем.ру: поход целиком на одной карте'
+const DESCRIPTION =
+  'Трекаем.ру — социальная сеть для походников. Трек, фото и рассказ собираются в один поход на общей карте.'
 
 const route = useRoute()
-const router = useRouter()
 
-// Значение параметра из адреса страницы; пустая строка — параметра нет
-function routeParam(key) {
-  const value = route.query[key]
-  const id = Array.isArray(value) ? value[0] : value
-
-  return typeof id === 'string' ? id.trim() : ''
+// Старые ссылки на карту с параметрами (?track=, ?user=, ?mode=) ведут на /map:
+// так открытый трек по прежнему адресу не потеряется после переноса карты
+if (route.query.track || route.query.user || route.query.mode) {
+  await navigateTo({ path: '/map', query: route.query }, { replace: true })
 }
 
-// Адрес главнее сохранённого режима: /?mode=3d открывает 3D сразу, без параметра —
-// обычную карту (сохранённый вид прочитаем в onMounted)
-const mode = ref(routeParam(MODE_QUERY_KEY) === MODE_QUERY_3D ? MODE_3D_TRACKS : MODE_MAP)
-// Вид обычной карты живёт в общем состоянии: из 3D-обзора можно вернуться сразу
-// в Heatmap или к линиям треков
-const { setViewMode } = useMapViewMode()
+const origin = useRequestURL().origin
+const ogImageUrl = `${origin}/og-image.png`
 
-function is3dMode() {
-  return mode.value === MODE_3D_TRACKS
-}
-
-// Приватный режим или отключённое хранилище: режим просто не запомнится
-function persistMode() {
-  try {
-    window.localStorage.setItem(MODE_STORAGE_KEY, mode.value)
-  } catch {
-    // Не критично: переключатель работает и без сохранения
-  }
-}
-
-// Режим в адресе: в 3D-обзоре это ?mode=3d, на карте параметра нет. Остальные
-// параметры (track, user) не трогаем — по ним открывается выбранное
-function syncModeRoute() {
-  const wanted = is3dMode() ? MODE_QUERY_3D : ''
-
-  if (routeParam(MODE_QUERY_KEY) === wanted) return
-
-  const query = { ...route.query }
-
-  if (wanted) query[MODE_QUERY_KEY] = wanted
-  else delete query[MODE_QUERY_KEY]
-
-  router.replace({ query })
-}
-
-function setMode(value) {
-  if (mode.value === value) return
-
-  mode.value = value
-  persistMode()
-  syncModeRoute()
-}
-
-// «Открыть трек» из 3D: возвращаемся на карту, трек открывается по адресу
-// (/?track=<id>) — так же, как по ссылке на трек. Чужой трек открывается ссылкой
-// с id владельца (/?user=<id>&track=<id>): в 3D видно ровно то, что и на карте
-function openTrack(payload) {
-  const { id, ownerId } = payload ?? {}
-
-  if (!id) return
-
-  const query = { ...route.query, track: id }
-
-  if (ownerId) query.user = ownerId
-  else delete query.user
-
-  // Трек открывается на обычной карте — режим из адреса убираем
-  delete query[MODE_QUERY_KEY]
-
-  mode.value = MODE_MAP
-  persistMode()
-  router.replace({ query })
-}
-
-// Возврат на карту из 3D-обзора. Переключатель мог попросить конкретный вид
-// (линии треков или Heatmap) — тогда карта откроется сразу в нём
-function showMap(mapView) {
-  if (mapView) setViewMode(mapView)
-
-  setMode(MODE_MAP)
-}
-
-// Сохранённый режим читаем только на клиенте: localStorage недоступен на сервере.
-// Если режим пришёл в адресе (/?mode=3d), адрес главный — сохранённое не применяем
-onMounted(() => {
-  if (routeParam(MODE_QUERY_KEY)) return
-
-  try {
-    const saved = window.localStorage.getItem(MODE_STORAGE_KEY)
-
-    if (saved === MODE_MAP || saved === MODE_3D_TRACKS) mode.value = saved
-  } catch {
-    // Приватный режим — остаёмся на режиме по умолчанию
-  }
+useHead({
+  title: TITLE,
+  link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]
 })
 
-// Адрес поправили вручную или вернулись кнопкой «назад» — режим берём из адреса.
-// setMode в адрес уже пишет, поэтому здесь только чтение: запись дала бы петлю
-watch(
-  () => routeParam(MODE_QUERY_KEY),
-  (value) => {
-    const next = value === MODE_QUERY_3D ? MODE_3D_TRACKS : MODE_MAP
+useSeoMeta({
+  description: DESCRIPTION,
+  ogType: 'website',
+  ogSiteName: 'Трекаем.ру',
+  ogLocale: 'ru_RU',
+  ogTitle: TITLE,
+  ogDescription: DESCRIPTION,
+  ogUrl: `${origin}${route.path}`,
+  ogImage: ogImageUrl,
+  ogImageAlt: 'Трекаем.ру — походы на карте',
+  twitterCard: 'summary_large_image',
+  twitterTitle: TITLE,
+  twitterDescription: DESCRIPTION,
+  twitterImage: ogImageUrl
+})
 
-    if (mode.value === next) return
+// Появление блоков при прокрутке: элементы с классом .rv получают .in, когда
+// попадают в окно. Обработчик из прототипа (design/landing/app.js) переписан на Vue:
+// классы расставлены в разметке секций, наблюдатель один на всю страницу
+const root = ref(null)
+let revealObserver = null
 
-    mode.value = next
-    persistMode()
+onMounted(() => {
+  const items = root.value ? Array.from(root.value.querySelectorAll('.rv')) : []
+  const reduceMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  // При отключённой анимации блоки показываем сразу, без ожидания прокрутки
+  if (reduceMotion || typeof IntersectionObserver === 'undefined') {
+    items.forEach((el) => el.classList.add('in'))
+
+    return
   }
-)
+
+  revealObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return
+
+        entry.target.classList.add('in')
+        revealObserver.unobserve(entry.target)
+      })
+    },
+    { threshold: 0.1 }
+  )
+
+  items.forEach((el) => revealObserver.observe(el))
+})
+
+onBeforeUnmount(() => {
+  revealObserver?.disconnect()
+})
 </script>
 
 <template>
-  <main class="page">
-    <AuthBar />
-    <div class="page__body">
-      <!-- Оба режима — только на клиенте: Leaflet и MapLibre работают с DOM и WebGL -->
-      <ClientOnly>
-        <!-- 3D-обзор создаётся по переключателю видов, при выходе из режима карта удаляется -->
-        <AllTracks3D
-          v-if="is3dMode()"
-          class="page__map"
-          @open-track="openTrack"
-          @show-map="showMap"
-        />
-        <TrackMap v-else class="page__map" @open-3d="setMode(MODE_3D_TRACKS)" />
-        <template #fallback>
-          <p class="page__fallback">Загрузка карты…</p>
-        </template>
-      </ClientOnly>
-      <!-- Блок пользователей общий для обоих режимов: выбранный человек показан
-           и на карте, и в 3D-обзоре -->
-      <UsersPanel class="page__users" />
-    </div>
-  </main>
+  <div id="top" ref="root" class="landing-page">
+    <LandingHero />
+    <main>
+      <LandingProblem />
+      <LandingWhy />
+      <LandingHowItWorks />
+      <LandingAppShowcase />
+      <LandingCompare />
+    </main>
+    <LandingSiteFooter />
+  </div>
 </template>
 
-<style scoped>
-.page {
+<style>
+/* Якоря лендинга не заезжают под фиксированную шапку */
+html {
+  scroll-padding-top: 80px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Общие стили лендинга из design/landing/style.css. Всё завёрнуто в .landing-page,
+   чтобы классы .btn, .wrap, .card не задевали остальные страницы приложения */
+.landing-page {
   box-sizing: border-box;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  font-family: var(--f);
+  background: var(--paper);
+  color: var(--night);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
-/* Карта слева, блок пользователей справа */
-.page__body {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 8px;
-  min-height: 0;
-}
-
-.page__map {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* Шириной блока управляет сам UsersPanel: развёрнутый — 260px, свёрнутый — 46px */
-.page__users {
-  flex: 0 0 auto;
-  min-height: 0;
-}
-
-.page__fallback {
+.landing-page *,
+.landing-page *::before,
+.landing-page *::after {
+  box-sizing: border-box;
   margin: 0;
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
+  padding: 0;
+}
+
+.landing-page img {
+  max-width: 100%;
+  display: block;
+}
+
+.landing-page a {
+  color: inherit;
+}
+
+.landing-page .wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.landing-page h1,
+.landing-page h2,
+.landing-page h3 {
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+
+.landing-page .sr {
+  position: absolute;
+  left: -9999px;
+}
+
+.landing-page .accent {
+  color: var(--coral);
+}
+
+.landing-page .eyebrow {
+  font: 700 13px/1 var(--f);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--lime);
+  margin-bottom: 18px;
+}
+
+.landing-page .eyebrow.dark {
+  color: var(--night);
+}
+
+.landing-page .ic {
+  width: 24px;
+  height: 24px;
+}
+
+.landing-page .lg-i {
+  width: 160px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.landing-page .lead2 {
+  color: var(--stone);
+  font-size: 18px;
+  max-width: 26em;
+}
+
+.landing-page .tile {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--topo);
+  display: grid;
+  place-items: center;
+  color: var(--night);
+}
+
+.landing-page .tile .ic {
+  width: 28px;
+  height: 28px;
+}
+
+.landing-page .tile.light {
+  background: var(--paper);
+  width: 64px;
+  height: 64px;
+}
+
+.landing-page .btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: system-ui, sans-serif;
-  color: #4a5568;
+  background: var(--coral);
+  color: var(--night);
+  font: 700 16px var(--f);
+  padding: 15px 28px;
+  border-radius: 999px;
+  text-decoration: none;
+  border: 2px solid var(--coral);
+  cursor: pointer;
+  transition: transform 0.2s, filter 0.2s, box-shadow 0.2s;
 }
 
-@media (max-width: 860px) {
-  /* На узких экранах блок пользователей уходит под карту, а страница прокручивается
-     целиком: карта, список треков и пользователи идут друг за другом и берут высоту
-     по содержимому. Иначе все три блока делили один экран, и от выбора пользователя
-     или трека списки сжимались до полоски в пару строк */
-  .page {
-    height: auto;
-    min-height: 100dvh;
+.landing-page .btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: 0 10px 28px -10px rgba(255, 104, 88, 0.8);
+}
+
+.landing-page .btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+  transform: none;
+  filter: none;
+  box-shadow: none;
+}
+
+.landing-page .btn:focus-visible,
+.landing-page input:focus-visible,
+.landing-page a:focus-visible {
+  outline: 3px solid var(--lime);
+  outline-offset: 3px;
+}
+
+.landing-page .btn-sm {
+  padding: 10px 22px;
+  font-size: 14px;
+}
+
+.landing-page .btn-ghost {
+  background: transparent;
+  color: #fff;
+  border-color: rgba(244, 242, 235, 0.7);
+}
+
+.landing-page .btn-ghost:hover {
+  background: rgba(244, 242, 235, 0.12);
+  box-shadow: none;
+  filter: none;
+}
+
+.landing-page .u {
+  position: relative;
+  white-space: nowrap;
+}
+
+.landing-page .u::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 10px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 10' preserveAspectRatio='none'%3E%3Cpath d='M2 7 C40 2 70 9 110 5 S170 3 198 6' fill='none' stroke='%23DDF45A' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E")
+    center/100% 100% no-repeat;
+}
+
+.landing-page .problem .u::after {
+  bottom: -6px;
+}
+
+.landing-page .rv {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 0.7s, transform 0.7s;
+}
+
+.landing-page .rv.in {
+  opacity: 1;
+  transform: none;
+}
+
+@media (max-width: 640px) {
+  .landing-page .btn {
+    width: 100%;
   }
 
-  .page__body {
-    flex: 0 0 auto;
-    flex-direction: column;
-  }
-
-  .page__map {
-    flex: 0 0 auto;
+  .landing-page .nav .btn {
+    width: auto;
   }
 }
 
-@media (max-width: 600px) {
-  .page {
-    gap: 0;
-    padding: 0;
+@media (prefers-reduced-motion: reduce) {
+  .landing-page *,
+  .landing-page *::before,
+  .landing-page *::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
   }
 
-  .page__body {
-    gap: 0;
+  .landing-page .rv {
+    opacity: 1;
+    transform: none;
   }
 }
 </style>
+

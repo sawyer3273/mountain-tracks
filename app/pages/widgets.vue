@@ -22,8 +22,8 @@ import {
 import { copyToClipboard } from '~/utils/clipboard'
 
 usePageSeo({
-  title: 'Виджеты — Mountain Tracks',
-  description: 'Кабинет виджетов Mountain Tracks: 3D-карта трека для встраивания на сайт клиента, домены и счётчик показов.'
+  title: 'Виджеты — Трекаем.ру',
+  description: 'Кабинет виджетов Трекаем.ру: 3D-карта трека для встраивания на сайт клиента, домены и счётчик показов.'
 })
 
 const route = useRoute()
@@ -433,7 +433,7 @@ onMounted(async () => {
           на всё окно. Код вставки, домены (или режим «любой домен») и счётчик показов.
         </p>
       </div>
-      <NuxtLink class="widgets-page__back" to="/">← К карте</NuxtLink>
+      <NuxtLink class="widgets-page__back" to="/map">← К карте</NuxtLink>
     </header>
 
     <p v-if="pageError" class="widgets-page__error" role="alert">{{ pageError }}</p>

@@ -5,8 +5,8 @@ import { toMessage } from '~/utils/trackApi'
 // группы фото (переименование и превращение в трек) и блок «Без места» с ручной
 // постановкой маркера. Саму привязку к трекам делает сервер — здесь только показ.
 usePageSeo({
-  title: 'Фото — Mountain Tracks',
-  description: 'Фото Mountain Tracks: загрузка снимков, привязка по EXIF к треку или группа фото на карте.'
+  title: 'Фото — Трекаем.ру',
+  description: 'Фото Трекаем.ру: загрузка снимков, привязка по EXIF к треку или группа фото на карте.'
 })
 
 const {
@@ -315,7 +315,7 @@ async function onConvertGroup(group) {
           Если в фото есть данные о месте съёмки (EXIF), приложение само привязывает его к треку или собирает соседние кадры в группу. Если данных нет, место нужно выбрать самостоятельно на карте.
         </p>
       </div>
-      <NuxtLink class="photos-page__back" to="/">← К карте</NuxtLink>
+      <NuxtLink class="photos-page__back" to="/map">← К карте</NuxtLink>
     </header>
 
     <p v-if="errorMessage" class="photos-page__error" role="alert">{{ errorMessage }}</p>

@@ -622,7 +622,7 @@ function buildGpxFromPhotos(
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="Mountain Tracks" xmlns="http://www.topografix.com/GPX/1/1">',
+    '<gpx version="1.1" creator="Трекаем.ру" xmlns="http://www.topografix.com/GPX/1/1">',
     `<trk><name>${escapeXml(name)}</name><trkseg>${body}</trkseg></trk>`,
     '</gpx>'
   ].join('\n')

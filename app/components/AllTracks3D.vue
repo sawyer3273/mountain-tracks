@@ -95,7 +95,7 @@ const router = useRouter()
 // можно поделиться: она откроет 3D-обзор с выделенным треком
 const ROUTE_TRACK_KEY = 'track'
 // Владелец открытого трека в адресе (?user=<id>): чужие треки открываются той же
-// парой параметров, что и на обычной карте — /?mode=3d&user=<id>&track=<id>
+// парой параметров, что и на обычной карте — /map?mode=3d&user=<id>&track=<id>
 const ROUTE_USER_KEY = 'user'
 const MODE_QUERY_KEY = 'mode'
 const MODE_QUERY_3D = '3d'
@@ -440,7 +440,7 @@ function selectTrack(id) {
   selectedId.value = next
   stopFlightAnim()
   applySelection()
-  // Открытый трек сразу попадает в адрес: /?mode=3d&track=<id>.
+  // Открытый трек сразу попадает в адрес: /map?mode=3d&track=<id>.
   // В обзоре всех треков адрес не привязываем к чужому треку
   if (!isAllTracksMode.value) syncRoute()
 
@@ -497,7 +497,7 @@ function flyToTrack(track) {
   })
 }
 
-// Открытый трек и сам режим — в адресе: /?mode=3d&track=<id>. Остальные параметры
+// Открытый трек и сам режим — в адресе: /map?mode=3d&track=<id>. Остальные параметры
 // (user, вид карты) не трогаем: по ним открывается выбранный пользователь
 function syncRoute() {
   if (isAllTracksMode.value) return
@@ -548,7 +548,7 @@ function applyRouteTrack({ flyToSelected = false } = {}) {
   focusTrack(track)
 }
 
-// Ссылка на трек: /?mode=3d&track=<id> владельца не несёт, а обзор без ?user=<id>
+// Ссылка на трек: /map?mode=3d&track=<id> владельца не несёт, а обзор без ?user=<id>
 // отдаёт только свои треки — гостю он вообще отвечает 401. Поэтому владельца берём
 // из адреса или спрашиваем у сервера по самому треку и показываем его треки тем же
 // путём, что и по ?user=<id>; дальше трек откроется сам (см. reloadOverview).

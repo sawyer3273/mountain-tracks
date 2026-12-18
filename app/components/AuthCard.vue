@@ -16,7 +16,7 @@ defineProps({
 
       <slot />
 
-      <NuxtLink class="auth__back" to="/">← К карте</NuxtLink>
+      <NuxtLink class="auth__back" to="/map">← К карте</NuxtLink>
     </section>
   </main>
 </template>

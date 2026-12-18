@@ -43,6 +43,13 @@
       "when": 1797501400996,
       "tag": "0005_track_bbox_lod",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797551818339,
+      "tag": "0006_fearless_christian_walker",
+      "breakpoints": true
     }
   ]
 }

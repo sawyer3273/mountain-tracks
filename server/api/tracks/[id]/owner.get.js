@@ -4,7 +4,7 @@ import { toPublicUser } from '../../../utils/session'
 import { findTrackOwner } from '../../../utils/trackStorage'
 
 // Владелец трека по его id — открытая справка для ссылок на трек:
-// /?track=<id> и /?mode=3d&track=<id> открываются и без входа, и под чужим
+// /map?track=<id> и /map?mode=3d&track=<id> открываются и без входа, и под чужим
 // аккаунтом. По ответу клиент показывает треки владельца тем же путём, что и
 // по ?user=<id> (этот обзор уже открыт всем). Наружу — только публичные поля
 export default defineEventHandler((event) => {

@@ -29,8 +29,14 @@ async function logout() {
 <template>
   <header class="auth-bar">
     <!-- Логотип слева — ссылка на главную, как в шапке обычного сайта -->
-    <NuxtLink class="auth-bar__logo" to="/" aria-label="Hikeshot — на главную">
-      <img class="auth-bar__logo-image" src="/logo.svg" alt="Hikeshot" width="190" height="64" />
+    <NuxtLink class="auth-bar__logo" to="/" aria-label="Трекаем.ру — на главную">
+      <img
+        class="auth-bar__logo-image"
+        src="/brand/icon-dark.svg"
+        alt="Трекаем.ру"
+        width="169"
+        height="40"
+      />
     </NuxtLink>
 
     <nav class="auth-bar__nav">
@@ -60,7 +66,7 @@ async function logout() {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  min-height: 64px;
+  min-height: 48px;
   padding: 6px 12px 10px;
   background: #fff;
   border-bottom: 1px solid #e2e8f0;
@@ -70,7 +76,6 @@ async function logout() {
   color: #4a5568;
 }
 
-/* Логотип: ссылка без подчёркивания, высота фиксирована, ширина по пропорциям SVG */
 .auth-bar__logo {
   display: inline-flex;
   flex: 0 0 auto;
@@ -81,7 +86,7 @@ async function logout() {
 .auth-bar__logo-image {
   display: block;
   width: auto;
-  height: 64px;
+  height: 40px;
 }
 
 /* На узком экране логотип поменьше, чтобы шапка не занимала пол-экрана */

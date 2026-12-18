@@ -2,6 +2,22 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
+  // Общие цветовые токены (палитра Трекаем.ру) и шрифт Inter с осью opsz.
+  // Google Fonts отдаёт кириллицу отдельным блоком @font-face с unicode-range,
+  // поэтому русский текст набирается тем же Inter, что и латиница
+  css: ['~/assets/css/tokens.css'],
+  app: {
+    head: {
+      link: [
+        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
+        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap'
+        }
+      ]
+    }
+  },
   runtimeConfig: {
     // Значения по умолчанию пустые, реальные приходят из переменных окружения
     // (SITE_URL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM) или из

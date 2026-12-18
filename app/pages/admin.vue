@@ -7,8 +7,8 @@
 import { allowsAnyDomain } from '#shared/utils/widgetDomains'
 
 usePageSeo({
-  title: 'Админка — Mountain Tracks',
-  description: 'Админка Mountain Tracks: пользователи, тарифы, виджеты клиентов и показы по дням.'
+  title: 'Админка — Трекаем.ру',
+  description: 'Админка Трекаем.ру: пользователи, тарифы, виджеты клиентов и показы по дням.'
 })
 
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
@@ -138,7 +138,7 @@ onMounted(async () => {
           Пользователи и тарифы, виджеты клиентов и показы по дням — основа для счетов.
         </p>
       </div>
-      <NuxtLink class="admin-page__back" to="/">← К карте</NuxtLink>
+      <NuxtLink class="admin-page__back" to="/map">← К карте</NuxtLink>
     </header>
 
     <p v-if="pageError" class="admin-page__error" role="alert">{{ pageError }}</p>

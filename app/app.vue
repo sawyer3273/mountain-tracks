@@ -2,7 +2,7 @@
 // Общие для всех страниц теги: заголовок вкладки по умолчанию, описание,
 // карточка для соцсетей, фавиконка и канонический адрес. Страницы переопределяют
 // заголовок и описание через usePageSeo (app/composables/usePageSeo.js)
-const SITE_NAME = 'Mountain Tracks'
+const SITE_NAME = 'Трекаем.ру'
 const SITE_TITLE = `${SITE_NAME} — треки и фото на карте`
 const SITE_DESCRIPTION =
   'Карта GPX-треков горных походов: профиль высоты, 3D-вид, фото с привязкой к маршруту и оценка калорий.'
@@ -25,7 +25,7 @@ useHead({
     ...(route.path.startsWith('/embed/') ? [] : [{ rel: 'canonical', href: canonicalUrl.value }])
   ]),
   meta: [
-    { name: 'theme-color', content: '#12332B' },
+    { name: 'theme-color', content: '#14243A' },
     { name: 'keywords', content: 'GPX, треки, горные походы, карта, профиль высоты, фото, 3D' }
   ]
 })

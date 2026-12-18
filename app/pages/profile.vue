@@ -3,8 +3,8 @@ import { WEIGHT_INVALID_MESSAGE, parseWeightKg } from '#shared/utils/profile'
 import { normalizeEmail, validateEmail } from '~/utils/authRules'
 
 usePageSeo({
-  title: 'Профиль — Mountain Tracks',
-  description: 'Профиль Mountain Tracks: email для восстановления пароля и вес для оценки сожжённых калорий.'
+  title: 'Профиль — Трекаем.ру',
+  description: 'Профиль Трекаем.ру: email для восстановления пароля и вес для оценки сожжённых калорий.'
 })
 
 // Ключ кэша общий с AuthBar и страницей входа: после сохранения обновляем те же данные
