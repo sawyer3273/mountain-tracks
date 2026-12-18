@@ -9,6 +9,7 @@ import {
   PROFILE_VISIBILITY_HIDDEN,
   PROFILE_VISIBILITY_MEMBERS
 } from '#shared/utils/publicProfile'
+import { parseFriendsPrivacyInput } from '#shared/utils/friends'
 import {
   db,
   findUserById,
@@ -238,6 +239,10 @@ export function updateOwnProfile(user, input) {
     }
     patch[key] = input[key]
   }
+
+  const privacy = parseFriendsPrivacyInput(input)
+  if (!privacy.ok) return { status: privacy.status, message: privacy.message }
+  Object.assign(patch, privacy.patch)
 
   let usernameChanged = false
 

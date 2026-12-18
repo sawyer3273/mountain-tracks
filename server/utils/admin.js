@@ -13,6 +13,7 @@ import {
   planInfo,
   widgetViewTotals
 } from './widgets'
+import { purgeFriendships } from './friends'
 import { isUserBlocked, setUserBlocked } from './userBlocks'
 
 export const ADMIN_PLANS = [PLAN_FREE, PLAN_PAID]
@@ -95,7 +96,10 @@ export function updateUserAccess(id, input, adminId = null) {
     db.update(users).set(patch).where(eq(users.id, user.id)).run()
   }
 
-  if (hasBlocked) setUserBlocked(user.id, Boolean(input.blocked), adminId)
+  if (hasBlocked) {
+    setUserBlocked(user.id, Boolean(input.blocked), adminId)
+    if (input.blocked) purgeFriendships(user.id)
+  }
 
   const updated = { ...user, ...patch }
   const blocked = hasBlocked ? Boolean(input.blocked) : isUserBlocked(user.id)

@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm'
+import { clearCompanionsCache } from './companionsCache'
 import { db, userBlocks } from './db'
 
 // Блокировка комментариев: запись в отдельной таблице user_blocks, существующую
@@ -16,6 +17,7 @@ export function setUserBlocked(userId, blocked, blockedBy = null) {
 
   if (!blocked) {
     db.delete(userBlocks).where(eq(userBlocks.userId, id)).run()
+    clearCompanionsCache()
 
     return false
   }
@@ -29,6 +31,7 @@ export function setUserBlocked(userId, blocked, blockedBy = null) {
       set: { blockedBy, createdAt: now }
     })
     .run()
+  clearCompanionsCache()
 
   return true
 }

@@ -31,6 +31,7 @@ import {
   users as usersTable
 } from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
+import { clearCompanionsCache } from './companionsCache'
 import { publicUserProfileFields } from './profilePublic'
 import { computeTrackMetrics } from './trackMetrics'
 import {
@@ -699,6 +700,7 @@ export async function updateVisibility(userId, trackId, visibility) {
     .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
     .returning()
     .get()
+  if (updated) clearCompanionsCache()
 
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
@@ -930,6 +932,7 @@ export async function remove(userId, trackId) {
   db.delete(tracksTable)
     .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
     .run()
+  clearCompanionsCache()
 
   // Виджеты, собранные под этот трек, остаются: без трека кабинет попросит
   // выбрать другой, а ключ и домены клиента при этом не теряются

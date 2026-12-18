@@ -9,6 +9,10 @@ import {
   validateUsername
 } from '#shared/utils/publicProfile'
 import { normalizeEmail, validateEmail } from '~/utils/authRules'
+import {
+  FRIEND_PRIVACIES,
+  FRIEND_PRIVACY_LABELS
+} from '#shared/utils/friends'
 
 usePageSeo({
   title: 'Настройки профиля — Трекаем.ру',
@@ -27,7 +31,11 @@ const form = reactive({
   showCalendar: true,
   showMap: true,
   showRegion: true,
-  showStats: true
+  showStats: true,
+  friendsVisibility: 'all',
+  showFriendsCount: true,
+  companionsVisibility: 'all',
+  showInCompanions: true
 })
 const links = ref([])
 
@@ -42,6 +50,10 @@ function fillForm(source) {
   form.showMap = source.showMap !== false
   form.showRegion = source.showRegion !== false
   form.showStats = source.showStats !== false
+  form.friendsVisibility = source.friendsVisibility || 'all'
+  form.showFriendsCount = source.showFriendsCount !== false
+  form.companionsVisibility = source.companionsVisibility || 'all'
+  form.showInCompanions = source.showInCompanions !== false
   links.value = (Array.isArray(source.links) ? source.links : []).map((link) => ({
     kind: link.kind || 'website',
     url: link.url || ''
@@ -162,7 +174,11 @@ async function save() {
         showCalendar: form.showCalendar,
         showMap: form.showMap,
         showRegion: form.showRegion,
-        showStats: form.showStats
+        showStats: form.showStats,
+        friendsVisibility: form.friendsVisibility,
+        showFriendsCount: form.showFriendsCount,
+        companionsVisibility: form.companionsVisibility,
+        showInCompanions: form.showInCompanions
       }
     })
     await refresh()
@@ -411,7 +427,7 @@ onBeforeUnmount(() => {
 
       <section class="settings-card" aria-labelledby="settings-requests-title">
         <h2 id="settings-requests-title" class="settings-card__title">
-          Заявки на участие
+          Заявки на добавление в трек
           <template v-if="joinRequests.length"> ({{ joinRequests.length }})</template>
         </h2>
 
@@ -535,7 +551,10 @@ onBeforeUnmount(() => {
             >
               {{ usernameMessage }}
             </span>
-            <span class="settings-rule">3–24 символа: латиница, цифры, дефис и подчёркивание. Старый адрес будет перенаправлять 30 дней.</span>
+            <span class="settings-rule">
+              Адрес вашего профиля: /u/{{ form.username || 'username' }}.
+              3–24 символа: латиница, цифры, дефис и подчёркивание. Старый адрес будет перенаправлять 30 дней.
+            </span>
           </label>
 
           <label class="settings-field">
@@ -645,6 +664,34 @@ onBeforeUnmount(() => {
               <span>Показывать сводку, рекорды и достижения</span>
             </label>
           </div>
+
+          <label class="settings-field">
+            <span class="settings-label">Кто видит список друзей</span>
+            <select v-model="form.friendsVisibility" class="settings-input" :disabled="isSaving">
+              <option v-for="value in FRIEND_PRIVACIES" :key="value" :value="value">
+                {{ FRIEND_PRIVACY_LABELS[value] }}
+              </option>
+            </select>
+          </label>
+          <label class="settings-field">
+            <span class="settings-label">Кто видит список «С кем ходил»</span>
+            <select v-model="form.companionsVisibility" class="settings-input" :disabled="isSaving">
+              <option v-for="value in FRIEND_PRIVACIES" :key="value" :value="value">
+                {{ FRIEND_PRIVACY_LABELS[value] }}
+              </option>
+            </select>
+          </label>
+
+          <div class="settings-toggles">
+            <label class="settings-toggle">
+              <input v-model="form.showFriendsCount" type="checkbox" :disabled="isSaving" />
+              <span>Показывать число друзей в профиле</span>
+            </label>
+            <label class="settings-toggle">
+              <input v-model="form.showInCompanions" type="checkbox" :disabled="isSaving" />
+              <span>Показывать меня в списках «С кем ходил» других пользователей</span>
+            </label>
+          </div>
         </section>
 
         <p v-if="saveError" class="settings-error" role="alert">{{ saveError }}</p>
@@ -694,6 +741,11 @@ onBeforeUnmount(() => {
               {{ isSavingEmail ? 'Сохраняем…' : 'Сохранить email' }}
             </button>
           </div>
+
+          <p class="settings-login" role="note">
+            Логин для входа: <strong>{{ user.login || user.username }}</strong>.
+            Он не меняется при смене имени и username.
+          </p>
         </section>
       </form>
 
@@ -808,6 +860,21 @@ onBeforeUnmount(() => {
 
 .settings-link:hover {
   text-decoration: underline;
+}
+
+.settings-login {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-soft);
+  color: var(--stone);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.settings-login strong {
+  color: var(--night);
 }
 
 .settings-notice {
@@ -971,7 +1038,6 @@ onBeforeUnmount(() => {
 }
 
 .settings-username__status {
-  min-height: 15px;
   font-size: 12px;
   line-height: 1.35;
 }

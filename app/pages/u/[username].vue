@@ -7,6 +7,12 @@ const baseUrl = computed(() => `/api/users/${encodeURIComponent(username.value)}
 const kilometersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+// День в формате нужен, чтобы месяц встал в родительный падеж: «августа», а не «август»
+const monthYearFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric'
+})
 
 async function fetchJson(url) {
   try {
@@ -21,7 +27,7 @@ async function fetchJson(url) {
   }
 }
 
-const { data: pageData } = await useAsyncData(
+const { data: pageData, refresh: refreshProfile } = await useAsyncData(
   `public-profile:${username.value}`,
   async () => {
     const profileResponse = await fetchJson(baseUrl.value)
@@ -49,6 +55,8 @@ const { data: pageData } = await useAsyncData(
 
     return {
       profile,
+      relation: profileResponse.relation ?? null,
+      social: profileResponse.social ?? null,
       oldestHikeAt: profileResponse.oldestHikeAt ?? null,
       stats: stats?.__failed ? null : stats,
       activity: activity?.__failed ? null : activity,
@@ -173,7 +181,11 @@ function formatMonthYear(value) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(date)
+  const parts = monthYearFormat.formatToParts(date)
+  const month = parts.find((part) => part.type === 'month')?.value
+  const year = parts.find((part) => part.type === 'year')?.value
+  if (!month || !year) return ''
+  return `${month} ${year} г.`
 }
 
 function trackLink(track) {
@@ -333,8 +345,14 @@ useHead(() => ({
           <NuxtLink v-if="profile.isOwner" class="profile-button" to="/settings/profile">
             Редактировать
           </NuxtLink>
-          <!-- Слот под будущие «Подписаться» и «Написать»: сейчас пустой -->
-          <div class="profile-header__social-slot" aria-hidden="true"></div>
+          <!-- Кнопка дружбы: состояние и права приходят с сервера вместе с профилем -->
+          <div v-if="!profile.isOwner" class="profile-header__social-slot">
+            <ProfileFriendButton
+              :username="profile.username"
+              :relation="pageData?.relation"
+              @updated="refreshProfile"
+            />
+          </div>
         </div>
       </header>
 
@@ -356,6 +374,7 @@ useHead(() => ({
           <span class="profile-summary__label">Фото</span>
         </div>
       </section>
+
 
       <ClientOnly v-if="profile.blocks?.map">
         <ProfileTracksMap :username="profile.username" :is-owner="profile.isOwner" />
@@ -575,6 +594,11 @@ useHead(() => ({
         @close="lightboxPhoto = null"
       />
 
+      <ProfileSocialBlocks
+        :username="profile.username"
+        :social="pageData?.social"
+        :is-owner="profile.isOwner"
+      />
       <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-achievements-title">
         <h2 id="profile-achievements-title" class="profile-panel__title">Достижения без накрутки</h2>
         <p class="profile-panel__hint">Простые факты о ваших походах — без рейтингов и сравнения с другими.</p>
@@ -791,8 +815,10 @@ useHead(() => ({
 }
 
 .profile-header__social-slot {
-  width: 132px;
-  height: 34px;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 132px;
+  min-height: 34px;
 }
 
 .profile-summary {
@@ -1140,8 +1166,9 @@ useHead(() => ({
   }
 
   .profile-header__social-slot {
-    width: 96px;
-    height: 32px;
+    justify-content: flex-start;
+    min-width: 0;
+    min-height: 32px;
   }
 
   .profile-summary {

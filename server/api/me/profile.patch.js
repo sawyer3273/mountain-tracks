@@ -1,5 +1,6 @@
 import { defineEventHandler, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
+import { clearCompanionsCache } from '../../utils/companionsCache'
 import { clearProfileCache } from '../../utils/profileData'
 import { updateOwnProfile } from '../../utils/profile'
 import { getSessionUser, toOwnUser } from '../../utils/session'
@@ -11,6 +12,7 @@ const STATUS_CODES = {
   'bad-links': 400,
   'bad-visibility': 400,
   'bad-toggle': 400,
+  'bad-privacy': 400,
   'bad-username': 400,
   'username-taken': 409
 }
@@ -36,6 +38,7 @@ export default defineEventHandler(async (event) => {
   }
 
   clearProfileCache()
+  clearCompanionsCache()
 
   return { ok: true, user: toOwnUser(result.user) }
 })

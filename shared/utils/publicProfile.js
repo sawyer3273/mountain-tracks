@@ -8,7 +8,7 @@ export const USERNAME_RE = /^[a-zA-Z0-9_-]+$/
 // Служебные адреса и разделы сайта: их нельзя занимать под публичный профиль
 export const RESERVED_USERNAMES = new Set([
   'admin', 'api', 'assets', 'auth', 'bookmarks', 'embed', 'feed',
-  'forgot-password', 'help', 'login', 'logout', 'map', 'me', 'new',
+  'forgot-password', 'friends', 'help', 'login', 'logout', 'map', 'me', 'new',
   'photos', 'profile', 'public', 'register', 'reset-password', 'settings',
   'signin', 'signup', 'static', 'tracks', 'u', 'users', 'widgets'
 ])

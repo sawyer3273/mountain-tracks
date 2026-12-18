@@ -32,7 +32,7 @@ const errorMessage = ref('')
 
 const isDeleted = computed(() => props.comment.deleted === true)
 const authorName = computed(
-  () => props.comment.author?.username || DELETED_USER_NAME
+  () => props.comment.author?.name || props.comment.author?.username || DELETED_USER_NAME
 )
 const timeLabel = computed(() => commentTimeAgo(props.comment.createdAt, props.now))
 const editLength = computed(() => editText.value.length)
@@ -167,10 +167,10 @@ function onReply() {
           v-if="comment.author?.id && !isDeleted"
           class="comment-item__author"
           :to="{ path: '/map', query: { user: comment.author.id } }"
-          :title="`Открыть треки пользователя ${comment.author.username}`"
+          :title="`Открыть треки пользователя ${authorName}`"
           @click="emit('close')"
         >
-          {{ comment.author.username }}
+          {{ authorName }}
         </NuxtLink>
         <span v-else class="comment-item__author comment-item__author--deleted">
           {{ authorName }}

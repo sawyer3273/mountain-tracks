@@ -32,7 +32,7 @@ const sortedUsers = computed(() => {
     .sort(
       (a, b) =>
         (b.tracksCount ?? 0) - (a.tracksCount ?? 0) ||
-        a.username.localeCompare(b.username, 'ru')
+        (a.name || a.username).localeCompare(b.name || b.username, 'ru')
     )
 
   return self ? [self, ...others] : others
@@ -164,7 +164,7 @@ function selectAllTracks() {
             />
             <span class="users-panel__text">
               <span class="users-panel__name">
-                {{ user.username }}
+                {{ user.name || user.username }}
                 <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
               </span>
               <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>

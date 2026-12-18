@@ -15,6 +15,7 @@ import {
   tracks as tracksTable,
   users as usersTable
 } from './db'
+import { clearCompanionsCache } from './companionsCache'
 import { findTrackById } from './trackStorage'
 
 // Заявки на участие в чужом треке и подтверждённые участники. Владелец трека
@@ -142,6 +143,7 @@ export function cancelJoin(user, trackId) {
   if (!row) throw createError({ statusCode: 404, message: 'Заявка не найдена' })
 
   db.delete(trackParticipantsTable).where(eq(trackParticipantsTable.id, row.id)).run()
+  clearCompanionsCache()
 
   return { status: null }
 }
@@ -244,6 +246,7 @@ export function decideRequest(owner, trackId, userId, decision) {
       )
     )
     .run()
+  if (status === PARTICIPANT_APPROVED) clearCompanionsCache()
 
   return { trackId: track.id, userId: row.userId, status }
 }
@@ -257,6 +260,7 @@ export function removeParticipant(owner, trackId, userId) {
   if (!row) throw createError({ statusCode: 404, message: 'Участник не найден' })
 
   db.delete(trackParticipantsTable).where(eq(trackParticipantsTable.id, row.id)).run()
+  if (row.status === PARTICIPANT_APPROVED) clearCompanionsCache()
 
   return { trackId: track.id, userId: row.userId, removed: row.status }
 }

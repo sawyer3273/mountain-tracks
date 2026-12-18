@@ -3,8 +3,10 @@ import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from '
 import { eq } from 'drizzle-orm'
 import { profileWeightKg } from '#shared/utils/profile'
 import { normalizeProfileVisibility, normalizeUsername, parseProfileLinks } from '#shared/utils/publicProfile'
+import { privacySettingsFromUser } from '#shared/utils/friends'
 import { isAdminUser } from './admins'
 import { db, deleteSession, findActiveSession, findUserById, insertSession, usernameHistory } from './db'
+import { friendsCounts } from './friends'
 import { avatarUrlFor, displayNameOf } from './profilePublic'
 import { planInfo } from './widgets'
 
@@ -141,6 +143,7 @@ export function toOwnUser(user) {
   // Тариф и права админа нужны клиенту сразу: от них зависит, видны ли кнопки
   // «Создать виджет» и ссылка на /admin. Само решение всё равно принимает сервер
   const plan = planInfo(user)
+  const friendTotals = friendsCounts(user.id)
 
   return {
     ...publicUser,
@@ -165,6 +168,10 @@ export function toOwnUser(user) {
     showMap: user.showMap !== false,
     showRegion: user.showRegion !== false,
     showStats: user.showStats !== false,
+    ...privacySettingsFromUser(user),
+    friendsCount: friendTotals.friendsCount,
+    incomingFriendRequests: friendTotals.incomingCount,
+    outgoingFriendRequests: friendTotals.outgoingCount,
     // Пользователю со сгенерированным из логина username предложим выбрать свой.
     // Если он уже менял username (есть запись в истории), напоминание больше не нужно
     needsUsernameReview: Boolean(

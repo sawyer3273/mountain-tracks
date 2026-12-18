@@ -5,9 +5,21 @@ const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' }
 const user = computed(() => data.value?.user ?? null)
 const isLoggingOut = ref(false)
 
-// Входящие заявки на участие: счётчик у «Профиля» подсказывает владельцу, что
-// его ждут. Очередь общая с профилем (composables/useJoinRequests.js)
+// Входящие заявки на участие: счётчик у имени в шапке подсказывает владельцу,
+// что его ждут. Очередь общая с профилем (composables/useJoinRequests.js)
 const { requests: joinRequests, loadJoinRequests, resetJoinRequests } = useJoinRequests()
+
+// Аватар и имя в шапке ведут на публичную страницу своего профиля
+const profileLink = computed(() =>
+  user.value?.username
+    ? { path: `/u/${encodeURIComponent(user.value.username)}` }
+    : '/settings/profile'
+)
+const profileAriaLabel = computed(() =>
+  joinRequests.value.length
+    ? `Мой профиль, входящих заявок на участие: ${joinRequests.value.length}`
+    : 'Мой профиль'
+)
 
 // Уведомления о комментариях и ответах: пока только запись в базе и счётчик
 // в шапке, без писем и push
@@ -106,7 +118,7 @@ async function logout() {
 
     <nav class="auth-bar__nav">
       <template v-if="user">
-        <span class="auth-bar__user">
+        <NuxtLink class="auth-bar__user" :to="profileLink" :aria-label="profileAriaLabel">
           <UserAvatar
             aria-hidden="true"
             :name="user.name || user.username"
@@ -114,23 +126,30 @@ async function logout() {
             :avatar-url="user.avatarUrl || ''"
             :size="24"
           />
-          <span><strong>{{ user.username }}</strong></span>
-        </span>
-        <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
-        <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
-             как его включить -->
-        <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
-        <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
-        <NuxtLink class="auth-bar__link" to="/settings/profile">
-          Профиль
+          <span><strong>{{ user.name || user.username }}</strong></span>
           <span
             v-if="joinRequests.length"
             class="auth-bar__badge"
-            :aria-label="`Входящих заявок: ${joinRequests.length}`"
+            aria-hidden="true"
           >
             {{ joinRequests.length }}
           </span>
         </NuxtLink>
+        <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
+        <NuxtLink class="auth-bar__link" to="/friends">
+          Друзья
+          <span
+            v-if="user.incomingFriendRequests"
+            class="auth-bar__badge"
+            :aria-label="`Входящих заявок в друзья: ${user.incomingFriendRequests}`"
+          >
+            {{ user.incomingFriendRequests }}
+          </span>
+        </NuxtLink>
+        <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
+             как его включить -->
+        <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
+        <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
         <div ref="notificationsWrap" class="auth-bar__notifications">
           <button
             type="button"
@@ -278,13 +297,36 @@ async function logout() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  border-radius: 999px;
   color: var(--stone);
   font-size: 13px;
+  text-decoration: none;
+}
+
+.auth-bar__user:hover {
+  color: var(--night);
+  text-decoration: none;
+}
+
+.auth-bar__user:hover strong {
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+
+.auth-bar__user:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .auth-bar__user strong {
   color: var(--night);
   font-weight: 700;
+}
+
+.auth-bar__user .auth-bar__badge {
+  margin-left: 0;
 }
 
 .auth-bar__button {

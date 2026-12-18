@@ -119,6 +119,7 @@ function commentRowSelect() {
       comment: commentsTable,
       authorLogin: usersTable.login,
       authorUsername: usersTable.username,
+      authorDisplayName: usersTable.displayName,
       authorAvatarKey: usersTable.avatarKey
     })
     .from(commentsTable)
@@ -130,6 +131,7 @@ function commentRowSelect() {
 export function publicComment(row, { viewer = null, trackOwner = null, pinned = false } = {}) {
   const comment = row.comment ?? row
   const authorLogin = row.authorLogin ?? null
+  const authorDisplayName = row.authorDisplayName ?? null
   const viewerData = viewerInfo(viewer)
   const deleted = Boolean(comment.deletedAt)
 
@@ -141,6 +143,7 @@ export function publicComment(row, { viewer = null, trackOwner = null, pinned = 
       : comment.authorId && authorLogin
         ? {
             id: comment.authorId,
+            name: authorDisplayName || authorLogin,
             username: authorLogin,
             avatarUrl: avatarUrlFor(
               {
@@ -350,7 +353,7 @@ function previewComment(row) {
   if (!row) return null
 
   const authorName = row.comment.authorId && row.authorLogin
-    ? row.authorLogin
+    ? row.authorDisplayName || row.authorLogin
     : DELETED_USER_NAME
 
   return {
@@ -683,6 +686,7 @@ export function createComment(viewer, trackId, body) {
         comment: row,
         authorLogin: viewer.login ?? null,
         authorUsername: viewer.username ?? null,
+        authorDisplayName: viewer.displayName ?? null,
         authorAvatarKey: viewer.avatarKey ?? null
       },
       { viewer, trackOwner: track.ownerId }
@@ -732,6 +736,7 @@ export function updateComment(viewer, id, body) {
         comment: { ...row, text: validated.text, editedAt },
         authorLogin: viewer.login ?? null,
         authorUsername: viewer.username ?? null,
+        authorDisplayName: viewer.displayName ?? null,
         authorAvatarKey: viewer.avatarKey ?? null
       },
       { viewer, trackOwner: track.ownerId }

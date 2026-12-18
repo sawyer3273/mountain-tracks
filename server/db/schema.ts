@@ -54,6 +54,12 @@ export const users = sqliteTable(
     showMap: integer('show_map', { mode: 'boolean' }).notNull().default(true),
     showRegion: integer('show_region', { mode: 'boolean' }).notNull().default(true),
     showStats: integer('show_stats', { mode: 'boolean' }).notNull().default(true),
+    // Приватность друзей и списка «С кем ходил»: all — всем, friends — только
+    // друзьям, none — никому. Показ счётчика и участие в чужих списках — флажки
+    friendsVisibility: text('friends_visibility').notNull().default('all'),
+    showFriendsCount: integer('show_friends_count', { mode: 'boolean' }).notNull().default(true),
+    companionsVisibility: text('companions_visibility').notNull().default('all'),
+    showInCompanions: integer('show_in_companions', { mode: 'boolean' }).notNull().default(true),
     createdAt: text('created_at').notNull()
   },
   (table) => [
@@ -474,3 +480,43 @@ export const userBlocks = sqliteTable(
 )
 
 export type UserBlock = typeof userBlocks.$inferSelect
+
+// Дружба: одна строка на пару пользователей. Пара нормализована (user_low_id <
+// user_high_id), поэтому уникальный индекс не даёт двум встречным заявкам
+// разойтись в две записи. requester_id — кто отправил заявку, addressee_id — кому.
+// status — pending | accepted | declined (значения в shared/utils/friends.js).
+// Отклонённую заявку не удаляем: по responded_at считается пауза на повторную
+export const friendships = sqliteTable(
+  'friendships',
+  {
+    id: text('id').primaryKey(),
+    userLowId: text('user_low_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userHighId: text('user_high_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    requesterId: text('requester_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    addresseeId: text('addressee_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('pending'),
+    createdAt: text('created_at').notNull(),
+    respondedAt: text('responded_at')
+  },
+  (table) => [
+    uniqueIndex('friendships_pair_unique').on(table.userLowId, table.userHighId),
+    index('friendships_addressee_status_idx').on(table.addresseeId, table.status),
+    index('friendships_requester_status_idx').on(table.requesterId, table.status),
+    check(
+      'friendships_status_check',
+      sql`${table.status} IN ('pending', 'accepted', 'declined')`
+    ),
+    check('friendships_pair_check', sql`${table.userLowId} < ${table.userHighId}`),
+    check('friendships_self_check', sql`${table.requesterId} <> ${table.addresseeId}`)
+  ]
+)
+
+export type Friendship = typeof friendships.$inferSelect
