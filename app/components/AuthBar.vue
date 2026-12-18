@@ -5,6 +5,23 @@ const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' }
 const user = computed(() => data.value?.user ?? null)
 const isLoggingOut = ref(false)
 
+// Входящие заявки на участие: счётчик у «Профиля» подсказывает владельцу, что
+// его ждут. Очередь общая с профилем (composables/useJoinRequests.js)
+const { requests: joinRequests, loadJoinRequests, resetJoinRequests } = useJoinRequests()
+
+watch(
+  user,
+  (value) => {
+    if (!value) {
+      resetJoinRequests()
+      return
+    }
+
+    loadJoinRequests(true)
+  },
+  { immediate: true }
+)
+
 // Ссылка на вход сохраняет параметры адреса: открытый трек (?track=<id>,
 // у чужого трека ещё и ?user=<id>) должен открыться и после входа
 const route = useRoute()
@@ -47,7 +64,16 @@ async function logout() {
              как его включить -->
         <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
         <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
-        <NuxtLink class="auth-bar__link" to="/profile">Профиль</NuxtLink>
+        <NuxtLink class="auth-bar__link" to="/profile">
+          Профиль
+          <span
+            v-if="joinRequests.length"
+            class="auth-bar__badge"
+            :aria-label="`Входящих заявок: ${joinRequests.length}`"
+          >
+            {{ joinRequests.length }}
+          </span>
+        </NuxtLink>
         <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
@@ -176,6 +202,21 @@ async function logout() {
   border-radius: 999px;
   outline: var(--focus-ring);
   outline-offset: 3px;
+}
+
+.auth-bar__badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--coral);
+  color: var(--night);
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
 }
 
 /* Гостю «Войти» — главная кнопка шапки, как коралловые CTA на лендинге */

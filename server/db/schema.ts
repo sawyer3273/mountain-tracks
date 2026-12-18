@@ -126,10 +126,38 @@ export const tracks = sqliteTable(
   ]
 )
 
+// Участники трека: заявка на чужой трек, которую подтверждает владелец.
+// status — pending | approved | rejected (значения в shared/utils/trackParticipants.js).
+// Пара track_id + user_id уникальна: одна заявка на трек от человека. Отклонённую
+// заявку не удаляем, а держим с датой решения — по ней считается пауза на повторную.
+// decided_by — кто из владельцев рассмотрел заявку (сейчас это всегда владелец)
+export const trackParticipants = sqliteTable(
+  'track_participants',
+  {
+    id: text('id').primaryKey(),
+    trackId: text('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('pending'),
+    createdAt: text('created_at').notNull(),
+    decidedAt: text('decided_at'),
+    decidedBy: text('decided_by').references(() => users.id, { onDelete: 'set null' })
+  },
+  (table) => [
+    uniqueIndex('track_participants_track_user_unique').on(table.trackId, table.userId),
+    index('track_participants_user_id_idx').on(table.userId),
+    index('track_participants_track_status_idx').on(table.trackId, table.status)
+  ]
+)
+
 export type User = typeof users.$inferSelect
 export type Session = typeof sessions.$inferSelect
 export type PasswordResetToken = typeof passwordResetTokens.$inferSelect
 export type Track = typeof tracks.$inferSelect
+export type TrackParticipant = typeof trackParticipants.$inferSelect
 
 // Группа фото: снимки одного места, которым пока не нашлось трека. Как только
 // рядом появляется трек, фото уходят к нему, а группа расформировывается.

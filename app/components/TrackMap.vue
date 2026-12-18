@@ -87,6 +87,7 @@ const {
   selectTrack,
   applyTrackEdit,
   addTrack,
+  loadTracks,
   migrateLegacyTracks
 } = useTracks()
 
@@ -496,6 +497,34 @@ const canEditListTracks = computed(
   () => !isOtherUserActive.value && !isSearchActive.value && !isAllTracksMode.value
 )
 
+// Правки открытого трека — только у своего: в своём списке рядом лежат и чужие
+// треки с участием, у них есть ownerId, менять их нельзя
+const canManageOpenTrack = computed(
+  () => canEditListTracks.value && Boolean(profileTrack.value) && !profileTrack.value.ownerId
+)
+
+// Клик по автору в карточке трека, в поиске или в окне участников: показываем все
+// треки этого человека, как при выборе в блоке справа. Из обзора всех треков выходим,
+// поиск сбрасываем, чтобы список снова показывал треки выбранного автора
+function openOwnerTracks(target) {
+  const ownerId = target?.ownerId
+  if (!ownerId) return
+
+  searchQuery.value = ''
+
+  if (isAllTracksMode.value) setAllTracksMode(false)
+
+  if (ownerId === currentUserId.value) {
+    clearActiveUser()
+
+    return
+  }
+
+  if (activeUserId.value === ownerId) return
+
+  showUserTracks({ id: ownerId })
+}
+
 // Редактор трека: только для своего трека — чужой править нельзя, да и список
 // своих треков без сессии не приходит. Открытый редактор хранится снимком
 // { id, name }: окно полноэкранное, страница под ним недоступна, поэтому
@@ -509,7 +538,7 @@ function openTrackEditor(track = null) {
   // Кнопка в строке приносит свой трек; запасной вариант — открытый на карте
   const target = track?.id ? track : selectedTrack.value
 
-  if (!target?.id) return
+  if (!target?.id || target.ownerId) return
 
   // Редактор полноэкранный, как и 3D-вид: одновременно они не нужны
   is3dOpen.value = false
@@ -1638,6 +1667,12 @@ function openListedTrack(track) {
   })
 }
 
+// Заявка, подтверждение или выход из участников: свой список треков мог
+// измениться (появилась заявка или трек пропал), поэтому перечитываем его
+async function onParticipationChanged() {
+  await loadTracks()
+}
+
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
 async function onRemoveTrack(id) {
   removingId.value = id
@@ -1677,7 +1712,7 @@ function startOpenTrackRename() {
   const track = profileTrack.value
 
   // Чужие треки не правим: карандаша у них и нет, но проверка не помешает
-  if (!track || !canEditListTracks.value) return
+  if (!track || !canManageOpenTrack.value) return
 
   openTrackRenameSent = false
   isOpenTrackRenaming.value = true
@@ -2024,15 +2059,19 @@ onBeforeUnmount(() => {
                 <span class="track-map__track-name" :title="profileTrack.name">
                   {{ profileTrack.name }}
                 </span>
-                <span
+                <button
                   v-if="isAllTracksMode && profileTrack.ownerName"
+                  type="button"
                   class="track-map__all-owner"
+                  :title="`Открыть треки пользователя ${profileTrack.ownerName}`"
+                  :aria-label="`Открыть треки пользователя ${profileTrack.ownerName}`"
+                  @click="openOwnerTracks(profileTrack)"
                 >
                   {{ profileTrack.ownerName }}
-                </span>
+                </button>
                 <!-- Чужие треки не переименовываем: карандаш только у своих -->
                 <button
-                  v-if="canEditListTracks"
+                  v-if="canManageOpenTrack"
                   type="button"
                   class="track-map__track-rename"
                   :aria-label="`Переименовать трек ${profileTrack.name}`"
@@ -2058,7 +2097,7 @@ onBeforeUnmount(() => {
                    строке списка (components/TrackList.vue): трек берётся открытый
                    на карте, а не выбранный в списке -->
               <button
-                v-if="canEditListTracks && profileTrack.segments?.length"
+                v-if="canManageOpenTrack && profileTrack.segments?.length"
                 type="button"
                 class="track-map__button track-map__button--edit"
                 :aria-label="`Редактировать трек ${profileTrack.name}`"
@@ -2082,6 +2121,11 @@ onBeforeUnmount(() => {
                 Редактировать
               </button>
             </template>
+            <TrackParticipants
+              :track="profileTrack"
+              @changed="onParticipationChanged"
+              @open-owner="openOwnerTracks"
+            />
           </div>
 
           <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
@@ -2196,6 +2240,7 @@ onBeforeUnmount(() => {
           @rename="onRenameTrack"
           @edit="onListedTrackEdit"
           @download="downloadTrack"
+          @open-owner="openOwnerTracks"
         >
           <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
                найденное показывается вместо своего списка, у чужих строк — имя владельца.
@@ -2335,13 +2380,30 @@ onBeforeUnmount(() => {
 }
 
 .track-map__all-owner {
+  display: inline-flex;
+  align-items: center;
   padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--lime) 70%, var(--line-soft));
   border-radius: 999px;
   background: var(--lime-soft);
   color: var(--night);
+  font: inherit;
   font-size: 12px;
   font-weight: 700;
+  line-height: 1.2;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-map__all-owner:hover {
+  border-color: var(--lime);
+  background: var(--lime);
+}
+
+.track-map__all-owner:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .track-map__all-tooltip-text {

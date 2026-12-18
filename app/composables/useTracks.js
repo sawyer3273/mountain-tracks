@@ -98,7 +98,10 @@ export function useTracks() {
     try {
       tracks.value = await fetchTracks(
         '/api/tracks',
-        (meta) => `/api/tracks/${meta.id}/points`
+        (meta) =>
+          meta.ownerId
+            ? `/api/users/${encodeURIComponent(meta.ownerId)}/tracks/${encodeURIComponent(meta.id)}/points`
+            : `/api/tracks/${meta.id}/points`
       )
       authRequired.value = false
 

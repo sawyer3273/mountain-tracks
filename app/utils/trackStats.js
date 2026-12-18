@@ -14,7 +14,11 @@ function isPositive(value) {
 // сумма в сводке сходится со строками списка, а после смены веса пересчитывается.
 // kcal = null, если посчитать нечем (нет веса в профиле или длины у треков)
 export function summarizeTracks(tracks, kcalOf = () => null) {
-  const list = Array.isArray(tracks) ? tracks : []
+  // Заявки на чужой трек в сводку не идут: владелец ещё не подтвердил участие,
+  // и трек не должен прибавлять километры и калории к своим
+  const list = (Array.isArray(tracks) ? tracks : []).filter(
+    (track) => track?.participationStatus !== 'pending'
+  )
 
   let distanceKm = 0
   let ascentM = 0

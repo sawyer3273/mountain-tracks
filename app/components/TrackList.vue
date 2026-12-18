@@ -38,7 +38,7 @@ const props = defineProps({
   emptyText: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select', 'remove', 'rename', 'edit', 'download'])
+const emit = defineEmits(['select', 'remove', 'rename', 'edit', 'download', 'open-owner'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -48,11 +48,20 @@ const { formatKcal } = useTrackKcal()
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const canWidget = computed(() => props.renameable && sessionData.value?.user?.widgetsAllowed === true)
 
-// Кнопки действий справа от карточки: скачивание, редактор точек и «×».
-// Все три стоят столбцом, поэтому строка занимает ширину одной кнопки, а не трёх,
-// а высоту строки делят между собой: у чужого трека одна кнопка скачивания
-// занимает всю высоту карточки. Если кнопок нет вовсе, столбец не создаётся
-const hasActions = computed(() => props.downloadable || props.editable || props.removable)
+// Свой список теперь может содержать и чужие треки с участием: строку с ownerId
+// владелец списка не правит и не удаляет, кнопки действий остаются только для чтения
+const currentUserId = computed(() => sessionData.value?.user?.id ?? '')
+
+function canManageTrack(track) {
+  if (!track) return false
+  if (!track.ownerId) return true
+
+  return Boolean(currentUserId.value) && track.ownerId === currentUserId.value
+}
+
+const hasTrackActionsFor = (track) =>
+  props.downloadable ||
+  (canManageTrack(track) && (props.editable || props.removable))
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -147,7 +156,10 @@ watch(
             v-for="track in group.tracks"
             :key="track.id"
             class="track-map__item"
-            :class="{ 'track-map__item--active': track.id === activeId }"
+            :class="{
+              'track-map__item--active': track.id === activeId,
+              'track-map__item--pending': track.participationStatus === 'pending'
+            }"
           >
             <!-- Правка названия: строка на время превращается в поле ввода.
                  Enter сохраняет, Esc отменяет — как в обычной форме -->
@@ -204,7 +216,7 @@ watch(
                     <!-- Название правится в самой строке: маленький карандаш рядом
                          с именем превращает строку в поле ввода -->
                     <button
-                      v-if="renameable"
+                      v-if="renameable && canManageTrack(track)"
                       type="button"
                       class="track-map__item-rename"
                       :aria-label="`Переименовать трек ${track.name}`"
@@ -227,9 +239,20 @@ watch(
                     </button>
                   </span>
                   <span class="track-map__item-meta">
-                    <!-- Владелец трека: в результатах поиска рядом лежат чужие строки -->
+                    <!-- Владелец трека: в результатах поиска рядом лежат чужие строки.
+                         Клик по имени открывает все треки автора, а не этот трек -->
                     <template v-if="showOwners && track.ownerName">
-                      <span class="track-map__item-owner">{{ track.ownerName }}</span> ·
+                      <button
+                        v-if="track.ownerId"
+                        type="button"
+                        class="track-map__item-owner track-map__item-owner--link"
+                        :title="`Открыть треки пользователя ${track.ownerName}`"
+                        :aria-label="`Открыть треки пользователя ${track.ownerName}`"
+                        @click="emit('open-owner', track)"
+                      >
+                        {{ track.ownerName }}
+                      </button>
+                      <span v-else class="track-map__item-owner">{{ track.ownerName }}</span> ·
                     </template>
                     <!-- Треки прошлой версии без даты: дату не показываем вовсе -->
                     <template v-if="formatTrackDate(track)">
@@ -239,6 +262,12 @@ watch(
                     <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
                       · {{ formatKcal(track) }}
                     </span>
+                  </span>
+                  <span
+                    v-if="track.participationStatus === 'pending'"
+                    class="track-map__item-pending"
+                  >
+                    Владелец ещё не подтвердил
                   </span>
                 </span>
               </div>
@@ -265,7 +294,7 @@ watch(
               <!-- Кнопки действий справа от карточки: столбец, а не ряд, — три кнопки
                    занимают ширину одной и не отбирают место у названия и метрик.
                    Одна кнопка (скачивание у чужого трека) растягивается на всю высоту -->
-              <div v-if="hasActions" class="track-map__item-actions">
+              <div v-if="hasTrackActionsFor(track)" class="track-map__item-actions">
                 <!-- Скачать трек: у своего GPX отдаётся по сессии, у чужого — по открытому
                      адресу владельца; имя файла собирает клиент — по названию трека.
                      Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
@@ -305,7 +334,7 @@ watch(
                 <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
                      Значок — линия с точками, чтобы не путался с карандашом названия -->
                 <button
-                  v-if="editable"
+                  v-if="editable && canManageTrack(track)"
                   type="button"
                   class="track-map__item-edit"
                   :aria-label="`Редактировать трек ${track.name}`"
@@ -329,7 +358,7 @@ watch(
                 </button>
                 <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
                 <button
-                  v-if="removable"
+                  v-if="removable && canManageTrack(track)"
                   type="button"
                   class="track-map__item-remove"
                   :aria-label="`Удалить трек ${track.name}`"
@@ -467,6 +496,23 @@ watch(
   background: var(--lime);
 }
 
+/* Заявка на чужой трек ещё не подтверждена: карточка приглушена, чтобы её
+   не путали со своим треком, и подписана статусом */
+.track-map__item--pending .track-map__item-card {
+  opacity: 0.55;
+}
+
+.track-map__item-pending {
+  flex: 1 1 100%;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.track-map__item--active .track-map__item-pending {
+  color: var(--night);
+}
+
 /* Кнопка выбора трека: растянута на всю карточку и лежит под текстом, поэтому клик
    по любому месту строки открывает трек, а карандаш перехватывает клик только свой */
 .track-map__item-button {
@@ -541,6 +587,31 @@ watch(
 .track-map__item-owner {
   color: var(--accent-ink);
   font-weight: 700;
+}
+
+/* Кнопка-ссылка на треки автора: перехватывает клик у кнопки выбора строки */
+.track-map__item-owner--link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.track-map__item-owner--link:hover {
+  color: var(--night);
+}
+
+.track-map__item-owner--link:focus-visible {
+  border-radius: 4px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Калории — оценка, поэтому подчёркиваем пунктиром: по наведению видна подсказка */

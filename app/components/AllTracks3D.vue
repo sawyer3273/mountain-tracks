@@ -48,8 +48,10 @@ const emit = defineEmits(['open-track', 'show-map'])
 
 // «Открыть трек» на обычной карте: чужой трек открывается по ссылке с id владельца
 function openTrack(track) {
+  // Владелец строки — у чужого трека в обзоре всех треков и у трека участия;
+  // у своих треков ownerId нет, а в чужом обзоре владелец — viewedUserId
   const ownerId =
-    isAllTracksMode.value && track.ownerId && track.ownerId !== currentUserId.value
+    track.ownerId && track.ownerId !== currentUserId.value
       ? track.ownerId
       : viewedUserId.value
 
@@ -389,7 +391,9 @@ async function ensureGeometry(trackId) {
   const request = (async () => {
     try {
       const track = tracks.value.find((item) => item.id === trackId)
-      const ownerId = isAllTracksMode.value ? (track?.ownerId ?? null) : viewedUserId.value
+      // В своём обзоре чужие треки участия несут ownerId, у своих его нет; в
+      // чужом обзоре владелец — viewedUserId, а в обзоре всех треков — сам трек
+      const ownerId = track?.ownerId || viewedUserId.value || null
       const segments = await fetchTrackSegments(trackId, ownerId)
 
       fullGeometry.set(trackId, segments)
@@ -1695,6 +1699,46 @@ watch(viewedUserId, () => {
   reloadOverview()
 })
 
+// Клик по автору в карточке трека, в списке или в окне участников: показываем все
+// треки этого автора. Из обзора всех треков выходим и пишем владельца в адрес —
+// ссылка на его треки откроется и после перезагрузки. Поиск сбрасываем
+function openOwnerTracks(target) {
+  const ownerId = target?.ownerId
+  if (!ownerId) return
+
+  search.value = ''
+
+  if (isAllTracksMode.value) setAllTracksMode(false)
+
+  if (ownerId === currentUserId.value) {
+    showOwnTracks()
+
+    return
+  }
+
+  if (viewedUserId.value === ownerId) return
+
+  const query = { ...route.query, [ROUTE_USER_KEY]: ownerId }
+  delete query[ROUTE_TRACK_KEY]
+
+  if (
+    routeParam(ROUTE_USER_KEY) !== ownerId ||
+    routeParam(ROUTE_TRACK_KEY)
+  ) {
+    router.replace({ query })
+  }
+
+  showUserTracks({ id: ownerId })
+}
+
+// Участие в треке из карточки: в своём обзоре список меняется (заявка или
+// выход из участников), в обзоре всех треков строки чужих треков не трогаем
+async function onParticipationChanged() {
+  if (isAllTracksMode.value) return
+
+  await reloadOverview()
+}
+
 // Треки видимой области пришли из bbox-запроса — обновляем линии и карточку
 watch(viewTracks, (list) => {
   if (!isAllTracksMode.value) return
@@ -2023,8 +2067,24 @@ onBeforeUnmount(() => {
         >
           <h2 class="all-tracks-3d__card-title">{{ selectedTrack.name }}</h2>
           <p v-if="isAllTracksMode && selectedTrack.ownerName" class="all-tracks-3d__card-owner">
-            Автор: {{ selectedTrack.ownerName }}
+            Автор:
+            <button
+              v-if="selectedTrack.ownerId"
+              type="button"
+              class="all-tracks-3d__card-owner-link"
+              :title="`Открыть треки пользователя ${selectedTrack.ownerName}`"
+              :aria-label="`Открыть треки пользователя ${selectedTrack.ownerName}`"
+              @click="openOwnerTracks(selectedTrack)"
+            >
+              {{ selectedTrack.ownerName }}
+            </button>
+            <template v-else>{{ selectedTrack.ownerName }}</template>
           </p>
+          <TrackParticipants
+            :track="selectedTrack"
+            @changed="onParticipationChanged"
+            @open-owner="openOwnerTracks"
+          />
           <dl class="all-tracks-3d__stats">
             <div v-if="formatDate(selectedTrack)" class="all-tracks-3d__stat">
               <dt>Дата</dt>
@@ -2110,6 +2170,7 @@ onBeforeUnmount(() => {
           @rename="onRenameTrack"
           @edit="onListedTrackEdit"
           @download="onDownloadTrack"
+          @open-owner="openOwnerTracks"
         >
           <!-- Поиск по названию: поле на виду всегда -->
           <template #top>
@@ -2504,6 +2565,31 @@ onBeforeUnmount(() => {
   margin: -4px 0 8px;
   color: var(--stone);
   font-size: 12px;
+}
+
+/* Имя автора в карточке — ссылка на все его треки */
+.all-tracks-3d__card-owner-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.all-tracks-3d__card-owner-link:hover {
+  color: var(--night);
+}
+
+.all-tracks-3d__card-owner-link:focus-visible {
+  border-radius: 4px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .all-tracks-3d__link {

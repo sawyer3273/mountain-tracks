@@ -3,6 +3,7 @@
 // Точки отдаёт сервер (/points) и он же их прореживает, поэтому GPX в браузер
 // не скачивается и не разбирается: карта сразу получает сегменты.
 import { isTrackDateSource } from '#shared/utils/trackDate'
+import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
 
 // Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
@@ -62,6 +63,12 @@ export function trackFromMeta(meta) {
     // Трек уже правили в редакторе, и сохранён ли оригинал GPX для возврата к нему
     edited: meta.edited === true,
     hasOriginal: meta.hasOriginal === true,
+    // Чужой трек приходит участнику с владельцем: по нему берутся точки,
+    // скачивание и открытие на карте. У своих треков этих полей нет
+    ownerId: typeof meta.ownerId === 'string' ? meta.ownerId : '',
+    ownerName: typeof meta.ownerName === 'string' ? meta.ownerName : '',
+    // pending — заявка ещё не подтверждена владельцем, approved — участник
+    participationStatus: normalizeParticipantStatus(meta.participationStatus),
     segments: []
   }
 }
@@ -176,10 +183,16 @@ function overviewFromServer(value, ownerId = '') {
 
   if (!lines.length) return null
 
+  // Владелец строки: у треков участия сервер присылает его сам, у треков
+  // выбранного пользователя владелец известен из запроса
+  const rowOwnerId = typeof value.ownerId === 'string' && value.ownerId ? value.ownerId : ownerId
+
   return {
     id: value.id,
     name: value.name,
-    ownerId: ownerId || null,
+    ownerId: rowOwnerId || null,
+    ownerName: typeof value.ownerName === 'string' ? value.ownerName : '',
+    participationStatus: normalizeParticipantStatus(value.participationStatus),
     startedAt: typeof value.startedAt === 'string' ? value.startedAt : null,
     distanceKm: numberOrNull(value.distanceKm) ?? 0,
     ascentM: numberOrNull(value.ascentM) ?? 0,

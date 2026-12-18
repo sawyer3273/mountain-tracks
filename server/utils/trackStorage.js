@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { and, count, desc, eq, gte, isNotNull, lte, ne, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import {
   DATE_SOURCE_UPLOAD,
@@ -23,7 +23,13 @@ import {
   LOD_MID,
   lodForZoom
 } from '#shared/utils/trackView'
-import { db, findUserById, tracks as tracksTable, users as usersTable } from './db'
+import {
+  db,
+  findUserById,
+  trackParticipants as trackParticipantsTable,
+  tracks as tracksTable,
+  users as usersTable
+} from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
 import { computeTrackMetrics } from './trackMetrics'
 import {
@@ -169,12 +175,54 @@ export async function countTracks(userId) {
   return result?.value ?? 0
 }
 
+// Участие пользователя в чужих треках: заявки и подтверждённое участие.
+// Отклонённые заявки в список не попадают — трек для человека закрыт
+function participationsOf(userId) {
+  return db
+    .select({ trackId: trackParticipantsTable.trackId, status: trackParticipantsTable.status })
+    .from(trackParticipantsTable)
+    .where(
+      and(
+        eq(trackParticipantsTable.userId, userId),
+        ne(trackParticipantsTable.status, 'rejected')
+      )
+    )
+    .all()
+}
+
+// Треки, в которых пользователь участник (или ждёт подтверждения), вместе с
+// владельцем: в списке они стоят рядом со своими и помечены статусом участия
+function sharedTracksOf(userId, excludeIds = []) {
+  const parts = participationsOf(userId).filter((part) => !excludeIds.includes(part.trackId))
+
+  if (!parts.length) return []
+
+  const statuses = new Map(parts.map((part) => [part.trackId, part.status]))
+  const rows = db
+    .select({ track: tracksTable, ownerName: usersTable.login })
+    .from(tracksTable)
+    .innerJoin(usersTable, eq(usersTable.id, tracksTable.userId))
+    .where(inArray(tracksTable.id, [...statuses.keys()]))
+    .all()
+
+  return rows.map(({ track, ownerName }) => ({
+    ...rowToTrack(track),
+    ownerId: track.userId,
+    ownerName,
+    participationStatus: statuses.get(track.id) ?? null
+  }))
+}
+
 // Список метаданных пользователя, новые треки — первыми: по дате похода, а у треков
-// без неё — по дате записи (см. shared/utils/trackDate.js)
+// без неё — по дате записи (см. shared/utils/trackDate.js). Сюда же попадают чужие
+// треки, куда человек подал заявку или уже принят участником
 export async function list(userId) {
   const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
+  const own = rows.map(rowToTrack)
+  const ownIds = rows.map((row) => row.id)
+  const shared = sharedTracksOf(userId, ownIds)
 
-  return sortTracksByDate(rows.map(rowToTrack)).map(toPublicMeta)
+  return sortTracksByDate([...own, ...shared]).map(toPublicMeta)
 }
 
 // Сколько найденных строк отдаём: поиск идёт по всей базе, а в панель списка должно
@@ -387,7 +435,20 @@ async function readOverview(track) {
 // поэтому фото, лежащие рядом, нужно привязать заново
 export async function overview(userId, { onGeometryRebuilt } = {}) {
   const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
-  const tracks = rows.map(rowToTrack)
+  const ownIds = rows.map((row) => row.id)
+  const own = rows.map((row) => ({
+    ...rowToTrack(row),
+    ownerId: row.userId,
+    ownerName: null,
+    participationStatus: null
+  }))
+  // Участие в чужих треках: в 3D-обзоре они показываются рядом со своими,
+  // поэтому строке нужен владелец — по нему докачиваются точки и открывается трек
+  const shared = sharedTracksOf(userId, ownIds).map((track) => ({
+    ...track,
+    ownerName: track.ownerName ?? null
+  }))
+  const tracks = [...own, ...shared]
   const missing = tracks.filter((track) => !track.coords || !track.bbox)
 
   for (const track of missing) {
@@ -403,21 +464,33 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
         ...geometryColumns(built),
         updatedAt: new Date().toISOString()
       })
-      .where(and(eq(tracksTable.id, track.id), eq(tracksTable.userId, userId)))
+      .where(eq(tracksTable.id, track.id))
       .run()
 
     if (typeof onGeometryRebuilt === 'function') await onGeometryRebuilt(track.id)
   }
 
-  return sortTracksByDate(tracks).map((track) => ({
-    id: track.id,
-    name: track.name,
-    startedAt: track.startedAt,
-    distanceKm: track.distanceKm,
-    ascentM: track.ascentM,
-    coords: track.coords ?? [],
-    bbox: track.bbox
-  }))
+  return sortTracksByDate(tracks).map((track) => {
+    const meta = {
+      id: track.id,
+      name: track.name,
+      startedAt: track.startedAt,
+      distanceKm: track.distanceKm,
+      ascentM: track.ascentM,
+      coords: track.coords ?? [],
+      bbox: track.bbox,
+      participationStatus: track.participationStatus ?? null
+    }
+
+    // Владелец — только у треков, где он не сам пользователь: свои строки
+    // в обзоре остаются прежними
+    if (track.ownerId !== userId) {
+      meta.ownerId = track.ownerId
+      meta.ownerName = track.ownerName
+    }
+
+    return meta
+  })
 }
 
 // Метаданные + исходный GPX; null, если трека нет (или файл потерялся).
@@ -443,6 +516,19 @@ export async function get(userId, trackId) {
 
     throw error
   }
+}
+
+// Трек по одному id, без условия по владельцу: нужен заявкам на участие, где
+// владелец проверяется уже после того, как трек найден. Возвращает и ownerId,
+// которого нет в публичных метаданных
+export function findTrackById(trackId) {
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(eq(tracksTable.id, String(trackId ?? '')))
+    .get()
+
+  return row ? { ...rowToTrack(row), ownerId: row.userId } : null
 }
 
 // Метаданные трека без чтения GPX: нужны там, где важны только владелец и

@@ -12,6 +12,41 @@ const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' }
 
 const user = computed(() => data.value?.user ?? null)
 
+// Входящие заявки на участие в моих треках: та же очередь, что и счётчик в шапке
+const {
+  requests: joinRequests,
+  isLoading: isJoinLoading,
+  errorMessage: joinError,
+  loadJoinRequests,
+  decideJoinRequest
+} = useJoinRequests()
+const joinBusyKey = ref('')
+const joinActionError = ref('')
+
+watch(
+  user,
+  (value) => {
+    joinActionError.value = ''
+
+    if (value) loadJoinRequests(true)
+  },
+  { immediate: true }
+)
+
+async function decideJoin(request, decision) {
+  joinBusyKey.value = `${decision}:${request.trackId}:${request.userId}`
+  joinActionError.value = ''
+
+  try {
+    await decideJoinRequest(request.trackId, request.userId, decision)
+  } catch (error) {
+    joinActionError.value =
+      error?.data?.message || 'Не удалось обработать заявку, попробуйте ещё раз'
+  } finally {
+    joinBusyKey.value = ''
+  }
+}
+
 // Email необязателен, но без него не работает сброс пароля
 const email = ref(user.value?.email ?? '')
 const errorMessage = ref('')
@@ -189,6 +224,56 @@ async function saveWeight() {
         Вес нужен только для оценки сожжённых калорий в карточке трека (формула ACSM).
         Другим пользователям он не виден. Без веса вместо калорий будет ссылка на эту страницу.
       </p>
+
+      <section class="profile-requests" aria-labelledby="profile-requests-title">
+        <h2 id="profile-requests-title" class="profile-requests__title">
+          Заявки на участие
+          <template v-if="joinRequests.length"> ({{ joinRequests.length }})</template>
+        </h2>
+
+        <p v-if="isJoinLoading && !joinRequests.length" class="profile-requests__hint">
+          Загружаем заявки…
+        </p>
+        <p v-else-if="joinError" class="auth-form__error" role="alert">{{ joinError }}</p>
+        <p v-else-if="!joinRequests.length" class="profile-requests__hint">
+          Новых заявок нет.
+        </p>
+
+        <ul v-else class="profile-requests__list">
+          <li
+            v-for="request in joinRequests"
+            :key="`${request.trackId}:${request.userId}`"
+            class="profile-requests__item"
+          >
+            <p class="profile-requests__text">
+              <strong>{{ request.username }}</strong> хочет присоединиться к треку
+              «{{ request.trackName }}»
+            </p>
+            <div class="profile-requests__actions">
+              <button
+                type="button"
+                class="profile-requests__button profile-requests__button--approve"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'approve')"
+              >
+                Принять
+              </button>
+              <button
+                type="button"
+                class="profile-requests__button"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'reject')"
+              >
+                Отклонить
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <p v-if="joinActionError" class="auth-form__error" role="alert">
+          {{ joinActionError }}
+        </p>
+      </section>
     </template>
   </AuthCard>
 </template>
@@ -199,6 +284,82 @@ async function saveWeight() {
   margin-top: 18px;
   padding-top: 18px;
   border-top: 1px solid #e2e8f0;
+}
+
+/* Входящие заявки на участие в треках */
+.profile-requests {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+  font-family: var(--f);
+  color: var(--night);
+}
+
+.profile-requests__title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.profile-requests__hint {
+  margin: 0;
+  color: var(--stone);
+  font-size: 13px;
+}
+
+.profile-requests__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-requests__item {
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.profile-requests__text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.profile-requests__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-requests__button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.profile-requests__button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.profile-requests__button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.profile-requests__button--approve {
+  border-color: var(--lime);
+  background: var(--lime);
 }
 </style>
 
