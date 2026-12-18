@@ -443,15 +443,16 @@ onBeforeUnmount(() => {
   /* Высота задана графиком: в колонке карты блок не должен сжиматься */
   flex: none;
   min-width: 0;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
 }
 
 .elevation__chart {
   min-width: 0;
   padding: 4px 4px 0;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
 }
 
 .elevation__svg {
@@ -479,51 +480,51 @@ onBeforeUnmount(() => {
 }
 
 .elevation__grid {
-  stroke: #e2e8f0;
+  stroke: var(--line-soft);
   stroke-width: 1;
 }
 
 .elevation__axis {
-  stroke: #cbd5e1;
+  stroke: var(--topo);
   stroke-width: 1;
 }
 
 .elevation__tick,
 .elevation__unit {
-  fill: #64748b;
+  fill: var(--stone);
   font-size: 11px;
 }
 
 /* Курсор на графике: вертикальная линия и точка на профиле */
 .elevation__cursor {
-  stroke: #475569;
+  stroke: var(--stone);
   stroke-width: 1;
   stroke-dasharray: 3 3;
 }
 
 .elevation__point {
-  fill: #fff;
+  fill: var(--surface);
   stroke: var(--elevation-accent, #d9480f);
   stroke-width: 2.5;
 }
 
 .elevation__tooltip-bg {
-  fill: rgba(15, 23, 42, 0.9);
+  fill: color-mix(in srgb, var(--night) 90%, transparent);
 }
 
 .elevation__tooltip-text {
-  fill: #f8fafc;
+  fill: var(--paper);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .elevation__empty {
   margin: 0;
   padding: 12px 14px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 12px;
-  background: #f8fafc;
-  color: #64748b;
+  border: 1px dashed var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  color: var(--stone);
   font-size: 13px;
 }
 
@@ -532,10 +533,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px 20px;
   margin: 0;
-  padding: 10px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
 }
 
 .elevation__total {
@@ -546,15 +547,15 @@ onBeforeUnmount(() => {
 }
 
 .elevation__total dt {
-  color: #64748b;
+  color: var(--stone);
   font-size: 13px;
 }
 
 .elevation__total dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--night);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 @media (max-width: 600px) {

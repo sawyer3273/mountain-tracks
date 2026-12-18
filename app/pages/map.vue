@@ -156,15 +156,19 @@ watch(
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   padding: 12px;
+  background: var(--paper);
+  color: var(--night);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Карта слева, блок пользователей справа */
 .page__body {
   display: flex;
   flex: 1 1 auto;
-  gap: 8px;
+  gap: 12px;
   min-height: 0;
 }
 
@@ -174,7 +178,7 @@ watch(
   min-height: 0;
 }
 
-/* Шириной блока управляет сам UsersPanel: развёрнутый — 260px, свёрнутый — 46px */
+/* Шириной блока управляет сам UsersPanel: развёрнутый — 260px, свёрнутый — 50px */
 .page__users {
   flex: 0 0 auto;
   min-height: 0;
@@ -187,8 +191,8 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: system-ui, sans-serif;
-  color: #4a5568;
+  font-family: var(--f);
+  color: var(--stone);
 }
 
 @media (max-width: 860px) {
@@ -213,12 +217,12 @@ watch(
 
 @media (max-width: 600px) {
   .page {
-    gap: 0;
-    padding: 0;
+    gap: 8px;
+    padding: 8px;
   }
 
   .page__body {
-    gap: 0;
+    gap: 8px;
   }
 }
 </style>

@@ -36,8 +36,9 @@ const { photosVisible, togglePhotos } = useMapPhotos()
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  color: #0f172a;
+  color: var(--night);
   font: inherit;
+  font-family: var(--f);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -64,7 +65,7 @@ const { photosVisible, togglePhotos } = useMapPhotos()
   width: 34px;
   height: 20px;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--topo);
   transition: background 0.15s ease;
 }
 
@@ -75,23 +76,24 @@ const { photosVisible, togglePhotos } = useMapPhotos()
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.3);
-  transition: transform 0.15s ease;
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--night) 30%, transparent);
+  transition: transform 0.15s ease, background 0.15s ease;
 }
 
 .photo-switch__input:checked + .photo-switch__track {
-  background: #2b6cb0;
+  background: var(--lime);
 }
 
 .photo-switch__input:checked + .photo-switch__track .photo-switch__thumb {
+  background: var(--night);
   transform: translateX(14px);
 }
 
 /* Клавиатурный фокус виден на самой «дорожке»: чекбокс спрятан */
 .photo-switch__input:focus-visible + .photo-switch__track {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Плашка поверх карты: та же «таблетка», что у переключателя видов */
@@ -101,24 +103,22 @@ const { photosVisible, togglePhotos } = useMapPhotos()
   right: 10px;
   /* Выше слоёв карты, но ниже попапов — попап фото важнее свитчера */
   z-index: 700;
-  padding: 6px 12px;
-  border: 1px solid #cbd5e1;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.14),
-    0 6px 16px rgba(15, 23, 42, 0.18);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow-floating);
 }
 
 .photo-switch--floating:hover {
-  background: #fff;
+  background: var(--surface);
 }
 
 /* В панели над картой: сосед переключателя видов */
 .photo-switch--plain {
-  padding: 6px 12px;
-  border: 1px solid #cbd5e1;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--surface);
 }
 </style>

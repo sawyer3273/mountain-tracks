@@ -2260,7 +2260,9 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 320px;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--night);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
 }
 
 .all-tracks-3d__toolbar {
@@ -2291,64 +2293,80 @@ onBeforeUnmount(() => {
 }
 
 .all-tracks-3d__button {
-  padding: 8px 16px;
-  border: none;
-  border-radius: 8px;
-  background: #e2e8f0;
-  color: #1e293b;
+  padding: 9px 18px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .all-tracks-3d__button:hover:not(:disabled) {
-  background: #cbd5e1;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
 }
 
 .all-tracks-3d__button:disabled {
   cursor: progress;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .all-tracks-3d__button:focus-visible {
-  outline: 2px solid #040404;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта.
-   Загрузка — синяя (главное действие), создание — светлая с рамкой */
+   Загрузка — коралловая (главное действие), создание — прозрачная с рамкой */
 .all-tracks-3d__action {
-  padding: 4px 12px;
-  border: 1px solid #cbd5e0;
+  padding: 9px 18px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
   border-radius: 999px;
-  background: #fff;
-  color: #2b6cb0;
+  background: transparent;
+  color: var(--night);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .all-tracks-3d__action:hover:not(:disabled) {
-  background: #ebf4ff;
-  border-color: #90cdf4;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.all-tracks-3d__action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .all-tracks-3d__action:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .all-tracks-3d__action--primary {
-  border-color: #2b6cb0;
-  background: #2b6cb0;
-  color: #fff;
+  border-color: var(--coral);
+  background: var(--coral);
+  color: var(--night);
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
 
 .all-tracks-3d__action--primary:hover:not(:disabled) {
-  border-color: #2c5282;
-  background: #2c5282;
+  border-color: var(--coral);
+  background: var(--coral);
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-coral);
+}
+
+.all-tracks-3d__action--primary:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 /* Поле выбора GPX скрытое: его открывает кнопка загрузки */
@@ -2359,28 +2377,35 @@ onBeforeUnmount(() => {
 /* Ошибка чтения файлов и сохранения — та же плашка, что и на обычной карте */
 .all-tracks-3d__upload-error {
   margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #fff5f5;
-  color: #c53030;
+  padding: 10px 14px;
+  border-radius: var(--r);
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 14px;
 }
 
 .all-tracks-3d__button--primary {
-  background: #1c7ed6;
-  color: #f8fafc;
+  border-color: var(--coral);
+  background: var(--coral);
+  color: var(--night);
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
 
 .all-tracks-3d__button--primary:hover:not(:disabled) {
-  background: #1864ab;
+  border-color: var(--coral);
+  background: var(--coral);
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-coral);
 }
 
 /* Кнопка «снять выделение» — компактная, в одну букву */
 .all-tracks-3d__button--ghost {
   padding: 4px 12px 8px;
+  border-color: var(--line-soft);
   font-size: 20px;
   line-height: 1;
-  background: transparent;
+  background: var(--surface);
 }
 
 /* Чьи треки на карте: та же подпись, что и в блоке справа на обычной карте */
@@ -2389,10 +2414,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   margin: 0;
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--surface-soft);
+  color: var(--stone);
   font-size: 12px;
 }
 
@@ -2400,15 +2425,20 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   background: none;
-  color: #1c7ed6;
+  color: var(--night);
   font: inherit;
+  font-weight: 700;
   text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .all-tracks-3d__owner-reset:focus-visible {
-  outline: 2px solid #93c5fd;
-  outline-offset: 2px;
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .all-tracks-3d__body {
@@ -2423,9 +2453,10 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  border-radius: 12px;
+  border-radius: var(--r);
   overflow: hidden;
-  background: #dbe4ee;
+  background: var(--topo);
+  box-shadow: 0 0 0 1px var(--line-soft), var(--shadow-panel);
 }
 
 .all-tracks-3d__map {
@@ -2449,19 +2480,21 @@ onBeforeUnmount(() => {
 
 .all-tracks-3d__hint {
   margin: 0;
-  padding: 6px 14px;
+  padding: 7px 14px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
-  color: #1e293b;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow-floating);
+  color: var(--night);
   font-size: 13px;
   text-align: center;
 }
 
 .all-tracks-3d__hint--error {
-  background: #fff5f5;
-  color: #c92a2a;
-  font-weight: 600;
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 700;
 }
 
 .all-tracks-3d__all-retry {
@@ -2469,32 +2502,46 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   background: none;
-  color: #1c7ed6;
+  color: var(--night);
   font: inherit;
+  font-weight: 700;
   text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .all-tracks-3d__all-retry:focus-visible {
-  outline: 2px solid #93c5fd;
-  outline-offset: 2px;
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .all-tracks-3d__card-owner {
   margin: -4px 0 8px;
-  color: #475569;
+  color: var(--stone);
   font-size: 12px;
 }
 
 .all-tracks-3d__link {
-  color: #1c7ed6;
-  font-weight: 600;
-  text-decoration: none;
+  color: var(--night);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
   white-space: nowrap;
 }
 
 .all-tracks-3d__link:hover {
-  text-decoration: underline;
+  color: var(--accent-ink);
+}
+
+.all-tracks-3d__link:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Пустое состояние: треков нет — подсказка вместо пустой карты */
@@ -2506,21 +2553,22 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: min(360px, calc(100% - 32px));
-  padding: 16px;
+  padding: 20px;
   transform: translate(-50%, -50%);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--shadow-floating);
   text-align: center;
 }
 
 .all-tracks-3d__empty-text {
   margin: 0;
-  color: #1e293b;
+  color: var(--stone);
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 /* Карточка выбранного трека: поверх карты, слева снизу */
@@ -2531,18 +2579,21 @@ onBeforeUnmount(() => {
   z-index: 3;
   box-sizing: border-box;
   width: min(340px, calc(100% - 24px));
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(8px);
 }
 
 .all-tracks-3d__card-title {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   overflow: hidden;
-  color: #0f172a;
-  font-size: 15px;
-  font-weight: 600;
+  color: var(--night);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2551,20 +2602,21 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 12px;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 
 .all-tracks-3d__stat dt {
-  color: #64748b;
+  color: var(--stone);
   font-size: 11px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .all-tracks-3d__stat dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--night);
   font-size: 13px;
+  font-weight: 700;
 }
 
 .all-tracks-3d__card-actions {
@@ -2602,32 +2654,34 @@ onBeforeUnmount(() => {
   gap: 8px;
   box-sizing: border-box;
   width: 100%;
-  padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
-  color: #475569;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  color: var(--stone);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .all-tracks-3d__panel-toggle:hover {
-  background: #eef2f7;
+  background: var(--surface);
+  color: var(--night);
 }
 
 .all-tracks-3d__panel-toggle:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .all-tracks-3d__panel-toggle-title {
   min-width: 0;
   overflow: hidden;
   color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2635,47 +2689,56 @@ onBeforeUnmount(() => {
 
 .all-tracks-3d__panel-toggle-count {
   flex: 0 0 auto;
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--lime);
+  color: var(--night);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .all-tracks-3d__search {
-  padding: 7px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  box-sizing: border-box;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
   font: inherit;
   font-size: 13px;
+}
+
+.all-tracks-3d__search:focus-visible {
+  border-color: var(--night);
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Подсказка под списком: калории не считаются без веса в профиле */
 .all-tracks-3d__kcal-hint {
   margin: 0;
-  color: #64748b;
+  color: var(--stone);
   font-size: 12px;
   line-height: 1.4;
 }
 
 /* Подписи треков на карте создаются в JS: без :global scoped-стили до них не достанут */
 :global(.all-tracks-3d__label) {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
-  color: #1e293b;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--night) 20%, transparent);
+  color: var(--night);
+  font-family: var(--f);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
 }
 
 :global(.all-tracks-3d__label--active) {
-  background: #1c7ed6;
-  color: #f8fafc;
+  background: var(--coral);
+  color: var(--night);
 }
 
 /* Маркер фото — круглая миниатюра над рельефом (создаётся в JS) */
@@ -3070,7 +3133,7 @@ onBeforeUnmount(() => {
   height: auto;
   min-height: 0;
   padding: 0;
-  background: #f8fafc;
+  background: var(--paper);
 }
 
 /* В полном экране нет ни строки кнопок (загрузка, виды, свитчер фото), ни списка
@@ -3108,21 +3171,22 @@ onBeforeUnmount(() => {
   width: 36px;
   height: 36px;
   padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: #e2e8f0;
-  color: #1e293b;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .all-tracks-3d__icon-button:hover {
-  background: #cbd5e1;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
 }
 
 .all-tracks-3d__icon-button:focus-visible {
-  outline: 2px solid #040404;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .all-tracks-3d__icon {
@@ -3143,26 +3207,27 @@ onBeforeUnmount(() => {
   justify-content: center;
   box-sizing: border-box;
   gap: 6px;
-  padding: 8px 12px;
-  border: none;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
-  color: #1e293b;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--shadow-floating);
+  color: var(--night);
   font: inherit;
   font-size: 13px;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease;
 }
 
 .all-tracks-3d__fs-exit:hover {
-  background: #eef2f7;
+  background: var(--surface);
 }
 
 .all-tracks-3d__fs-exit:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Кнопки MapLibre («+/−» и рельеф) стоят в том же правом верхнем углу карты:

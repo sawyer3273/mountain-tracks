@@ -109,16 +109,17 @@ function yearLabel(group) {
 </template>
 
 <style scoped>
-/* Сводка живёт в панели списка: светлая карточка на белом фоне, как строки треков */
+/* Сводка живёт в панели списка: белая карточка с тёплой рамкой, как строки треков */
 .track-stats {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-family: var(--f);
 }
 
 .track-stats__title {
@@ -126,21 +127,21 @@ function yearLabel(group) {
   align-items: center;
   gap: 8px;
   margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  color: var(--stone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
-/* Счётчик треков — той же «пилюлей», что у свёрнутых панелей */
+/* Счётчик треков — той же лаймовой «пилюлей», что у свёрнутых панелей */
 .track-stats__count {
   padding: 1px 7px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--lime);
+  color: var(--night);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0;
   text-transform: none;
 }
@@ -161,28 +162,28 @@ function yearLabel(group) {
 }
 
 .track-stats__item dt {
-  color: #64748b;
+  color: var(--stone);
   font-size: 11px;
   line-height: 1.3;
 }
 
 .track-stats__item dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--night);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.3;
   white-space: nowrap;
 }
 
-/* Калории — оценка: зелёный цвет и подсказка по наведению, как в строках списка */
+/* Калории — оценка: тёплый акцент и подсказка по наведению, как в строках списка */
 .track-stats__item dd.track-stats__kcal {
-  color: #2f855a;
+  color: var(--accent-ink);
   cursor: help;
 }
 
 .track-stats__item dd.track-stats__empty {
-  color: #94a3b8;
+  color: var(--topo);
 }
 
 .track-stats__years {
@@ -192,16 +193,19 @@ function yearLabel(group) {
 }
 
 .track-stats__summary {
-  color: #2b6cb0;
+  color: var(--night);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .track-stats__summary:focus-visible {
   border-radius: 4px;
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Сколько лет в разбивке — маленькая «пилюля» рядом с подписью */
@@ -209,10 +213,10 @@ function yearLabel(group) {
   margin-left: 4px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #ebf4ff;
-  color: #2b6cb0;
+  background: var(--lime-soft);
+  color: var(--night);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .track-stats__year-list {
@@ -231,7 +235,7 @@ function yearLabel(group) {
   align-items: baseline;
   gap: 2px 6px;
   padding: 4px 0;
-  border-top: 1px solid #eef2f7;
+  border-top: 1px solid var(--line-soft);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -241,20 +245,20 @@ function yearLabel(group) {
 }
 
 .track-stats__year-name {
-  color: #1e293b;
-  font-weight: 600;
+  color: var(--night);
+  font-weight: 700;
 }
 
 .track-stats__year-count {
-  color: #64748b;
+  color: var(--stone);
 }
 
 .track-stats__year-meta {
-  color: #475569;
+  color: var(--stone);
 }
 
 .track-stats__year-kcal {
-  color: #2f855a;
+  color: var(--accent-ink);
   cursor: help;
 }
 </style>

@@ -37,39 +37,41 @@ const VIEWS = [
 .map-view-modes {
   display: inline-flex;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid #cbd5e1;
+  padding: 3px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--surface);
+  font-family: var(--f);
 }
 
 .map-view-modes__button {
-  padding: 6px 16px;
+  padding: 7px 16px;
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: #475569;
+  color: var(--stone);
   font: inherit;
   font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .map-view-modes__button:hover:not(.map-view-modes__button--active) {
-  color: #1e293b;
+  background: var(--surface-soft);
+  color: var(--night);
 }
 
 .map-view-modes__button--active {
-  background: #fff;
-  color: #1e293b;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+  background: var(--lime);
+  color: var(--night);
+  font-weight: 700;
 }
 
 .map-view-modes__button:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* На узких экранах три вида не влезают в строку — делим её поровну */

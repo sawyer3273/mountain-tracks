@@ -200,20 +200,23 @@ function selectAllTracks() {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
   width: 260px;
   min-height: 0;
-  padding: 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  box-shadow: var(--shadow-panel);
+  font-family: var(--f);
+  color: var(--night);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Свёрнутый вид: вместо списка остаётся узкая кнопка-«корешок» у края */
 .users-panel--collapsed {
-  width: 46px;
+  width: 50px;
   padding: 0;
 }
 
@@ -228,28 +231,30 @@ function selectAllTracks() {
   min-height: 0;
   padding: 12px 0;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--r);
   background: transparent;
-  color: #475569;
+  color: var(--stone);
   font: inherit;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .users-panel__rail:hover {
-  background: #eef2f7;
+  background: var(--surface);
+  color: var(--night);
 }
 
 .users-panel__rail:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Название блока читается снизу вверх вдоль узкой кнопки */
 .users-panel__rail-title {
   color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
   writing-mode: vertical-rl;
@@ -257,12 +262,12 @@ function selectAllTracks() {
 }
 
 .users-panel__rail-count {
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--lime);
+  color: var(--night);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .users-panel__head {
@@ -276,45 +281,51 @@ function selectAllTracks() {
 }
 
 .users-panel__collapse {
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
-  color: #64748b;
+  color: var(--stone);
   font: inherit;
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .users-panel__collapse:hover {
-  background: #e2e8f0;
-  color: #1e293b;
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 /* Шапка кликабельна: при наведении подпись темнеет, как «×» рядом */
 .users-panel__head:hover .users-panel__title {
-  color: #1e293b;
+  color: var(--night);
 }
 
 .users-panel__collapse:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 1px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .users-panel__title {
   margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  color: var(--stone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .users-panel__list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -331,51 +342,63 @@ function selectAllTracks() {
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 8px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--night);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .users-panel__user:hover:not(:disabled) {
-  background: #f1f5f9;
+  border-color: var(--line);
+  background: var(--surface-soft);
 }
 
 .users-panel__user:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .users-panel__user--active {
-  border-color: #2b6cb0;
-  background: #ebf4ff;
+  border-color: var(--lime);
+  background: var(--lime);
+}
+
+.users-panel__user--active:hover:not(:disabled) {
+  border-color: var(--lime);
+  background: var(--lime);
 }
 
 .users-panel__user:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .users-panel__name {
   overflow: hidden;
-  color: #1e293b;
+  color: var(--night);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .users-panel__self {
-  color: #64748b;
-  font-weight: 400;
+  color: var(--stone);
+  font-weight: 500;
+}
+
+.users-panel__user--active .users-panel__self,
+.users-panel__user--active .users-panel__meta {
+  color: color-mix(in srgb, var(--night) 78%, var(--paper));
 }
 
 .users-panel__meta {
-  color: #64748b;
+  color: var(--stone);
   font-size: 13px;
 }
 
@@ -385,54 +408,63 @@ function selectAllTracks() {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: #ebf4ff;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--lime) 55%, var(--night));
+  border-radius: var(--r);
+  background: var(--lime-soft);
 }
 
 .users-panel__active-text {
   flex: 1 1 120px;
   margin: 0;
-  color: #2c5282;
+  color: var(--night);
   font-size: 13px;
 }
 
 .users-panel__clear {
-  padding: 4px 12px;
-  border: 1px solid #90cdf4;
+  padding: 5px 12px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
   border-radius: 999px;
-  background: #fff;
-  color: #2b6cb0;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .users-panel__clear:hover {
-  background: #f1f5f9;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.users-panel__clear:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Пояснение, почему свои треки пропали с карты */
 .users-panel__hint {
   flex: 1 1 100%;
   margin: 0;
-  color: #2c5282;
+  color: var(--stone);
   font-size: 12px;
 }
 
 .users-panel__notice {
   margin: 0;
-  color: #475569;
+  color: var(--stone);
   font-size: 13px;
   line-height: 1.4;
 }
 
 .users-panel__error {
   margin: 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #fff5f5;
-  color: #c53030;
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 13px;
 }
 

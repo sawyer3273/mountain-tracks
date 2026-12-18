@@ -52,7 +52,11 @@ async function logout() {
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
       </template>
-      <NuxtLink v-else class="auth-bar__link" :to="{ path: '/login', query: route.query }">
+      <NuxtLink
+        v-else
+        class="auth-bar__link auth-bar__link--login"
+        :to="{ path: '/login', query: route.query }"
+      >
         Войти
       </NuxtLink>
     </nav>
@@ -65,22 +69,30 @@ async function logout() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  min-height: 48px;
-  padding: 6px 12px 10px;
-  background: #fff;
-  border-bottom: 1px solid #e2e8f0;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  font-size: 13px;
-  color: #4a5568;
+  gap: 8px 16px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  font-family: var(--f);
+  font-size: 14px;
+  color: var(--stone);
+  -webkit-font-smoothing: antialiased;
 }
 
 .auth-bar__logo {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  border-radius: 14px;
   text-decoration: none;
+}
+
+.auth-bar__logo:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .auth-bar__logo-image {
@@ -92,7 +104,7 @@ async function logout() {
 /* На узком экране логотип поменьше, чтобы шапка не занимала пол-экрана */
 @media (max-width: 600px) {
   .auth-bar__logo-image {
-    height: 48px;
+    height: 36px;
   }
 }
 
@@ -103,43 +115,90 @@ async function logout() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
 }
 
+.auth-bar__user {
+  color: var(--stone);
+  font-size: 13px;
+}
+
 .auth-bar__user strong {
-  font-weight: 600;
-  color: #1a202c;
+  color: var(--night);
+  font-weight: 700;
 }
 
 .auth-bar__button {
-  padding: 4px 12px;
-  border: 1px solid #cbd5e0;
+  padding: 8px 16px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
   border-radius: 999px;
-  background: #fff;
-  color: #2b6cb0;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .auth-bar__button:hover:not(:disabled) {
-  background: #ebf4ff;
-  border-color: #90cdf4;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.auth-bar__button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .auth-bar__button:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .auth-bar__link {
-  color: #2b6cb0;
+  color: var(--stone);
+  font-weight: 600;
   text-decoration: none;
+  transition: color 0.15s ease;
 }
 
 .auth-bar__link:hover {
+  color: var(--night);
   text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+
+.auth-bar__link:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* Гостю «Войти» — главная кнопка шапки, как коралловые CTA на лендинге */
+.auth-bar__link--login {
+  padding: 8px 18px;
+  border: 2px solid var(--coral);
+  border-radius: 999px;
+  background: var(--coral);
+  color: var(--night);
+  font-size: 14px;
+  font-weight: 700;
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+}
+
+.auth-bar__link--login:hover {
+  color: var(--night);
+  text-decoration: none;
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-coral);
+}
+
+.auth-bar__link--login:active {
+  transform: translateY(0);
 }
 </style>

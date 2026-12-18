@@ -2283,7 +2283,9 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 320px;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--night);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
 }
 
 .track-map__toolbar {
@@ -2297,38 +2299,48 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #f1f5f9;
-  color: #475569;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  color: var(--stone);
   font-size: 13px;
   line-height: 1.35;
 }
 
 .track-map__all-status-error {
-  color: #b91c1c;
+  color: var(--danger);
 }
 
 .track-map__all-retry {
-  padding: 4px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #fff;
-  color: #1e293b;
+  padding: 5px 12px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font: inherit;
+  font-weight: 700;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__all-retry:hover {
-  border-color: #94a3b8;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.track-map__all-retry:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__all-owner {
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #475569;
+  background: var(--lime-soft);
+  color: var(--night);
   font-size: 12px;
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -2374,59 +2386,85 @@ onBeforeUnmount(() => {
 }
 
 .track-map__button {
-  padding: 8px 16px;
-  border: none;
-  border-radius: 8px;
-  background: #2b6cb0;
-  color: #fff;
+  padding: 10px 20px;
+  border: 2px solid var(--coral);
+  border-radius: 999px;
+  background: var(--coral);
+  color: var(--night);
   font: inherit;
   font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
 
 .track-map__button:hover:not(:disabled) {
-  background: #2c5282;
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-coral);
+}
+
+.track-map__button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.track-map__button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__button:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 /* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта.
-   Загрузка — синяя (главное действие), создание — светлая с рамкой */
+   Загрузка — коралловая (главное действие), создание — прозрачная с рамкой */
 .track-map__action {
-  padding: 4px 12px;
-  border: 1px solid #cbd5e0;
+  padding: 9px 18px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
   border-radius: 999px;
-  background: #fff;
-  color: #2b6cb0;
+  background: transparent;
+  color: var(--night);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__action:hover:not(:disabled) {
-  background: #ebf4ff;
-  border-color: #90cdf4;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.track-map__action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__action:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .track-map__action--primary {
-  border-color: #2b6cb0;
-  background: #2b6cb0;
-  color: #fff;
+  border-color: var(--coral);
+  background: var(--coral);
+  color: var(--night);
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
 
 .track-map__action--primary:hover:not(:disabled) {
-  border-color: #2c5282;
-  background: #2c5282;
+  border-color: var(--coral);
+  background: var(--coral);
+  transform: translateY(-2px);
+  filter: brightness(1.07);
+  box-shadow: var(--shadow-coral);
+}
+
+.track-map__action--primary:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 /* Поле выбора GPX скрытое: его открывает кнопка загрузки */
@@ -2459,9 +2497,10 @@ onBeforeUnmount(() => {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: #1e293b;
-  font-size: 15px;
-  font-weight: 600;
+  color: var(--night);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2471,24 +2510,26 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #fff;
-  color: #2b6cb0;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--stone);
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .track-map__track-rename:hover {
-  border-color: #bee3f8;
-  background: #ebf4ff;
+  border-color: var(--lime);
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 .track-map__track-rename:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__track-rename-icon {
@@ -2506,21 +2547,27 @@ onBeforeUnmount(() => {
   gap: 6px;
   /* Кнопка уходит к правому краю строки: имя с карандашом остаются слева вместе */
   margin-left: auto;
-  padding: 6px 12px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  color: #2b6cb0;
+  padding: 7px 14px;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font-size: 13px;
+  font-weight: 700;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__button--edit:hover:not(:disabled) {
-  border-color: #bee3f8;
-  background: #ebf4ff;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+  transform: none;
+  filter: none;
+  box-shadow: none;
 }
 
 .track-map__button--edit:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__button-icon {
@@ -2542,29 +2589,30 @@ onBeforeUnmount(() => {
 .track-map__rename-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid #2b6cb0;
-  border-radius: 8px;
-  background: #fff;
-  color: #1e293b;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
 }
 
 .track-map__rename-input:focus {
-  outline: 2px solid #bee3f8;
-  outline-offset: -1px;
+  border-color: var(--night);
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__rename-save,
 .track-map__rename-cancel {
   flex: 0 0 auto;
   min-width: 38px;
-  padding: 6px 8px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #fff;
+  padding: 7px 10px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
   font: inherit;
   font-size: 13px;
   line-height: 1;
@@ -2572,28 +2620,38 @@ onBeforeUnmount(() => {
 }
 
 .track-map__rename-save {
-  border-color: #c6f6d5;
-  color: #2f855a;
-  font-weight: 600;
+  border-color: var(--coral);
+  background: var(--coral);
+  color: var(--night);
+  font-weight: 700;
 }
 
 .track-map__rename-save:hover:enabled {
-  background: #f0fff4;
+  filter: brightness(1.07);
 }
 
 .track-map__rename-cancel {
-  color: #64748b;
+  border-color: color-mix(in srgb, var(--night) 22%, transparent);
+  color: var(--stone);
   font-size: 15px;
 }
 
 .track-map__rename-cancel:hover:enabled {
-  background: #f1f5f9;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+  color: var(--night);
+}
+
+.track-map__rename-save:focus-visible,
+.track-map__rename-cancel:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__rename-save:disabled,
 .track-map__rename-cancel:disabled {
   cursor: progress;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 /* На узком экране имя не растягивает карандаш и не ломает строку: оно по-прежнему
@@ -2640,8 +2698,10 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 240px;
-  border-radius: 12px;
+  border-radius: var(--r);
   overflow: hidden;
+  background: var(--surface-soft);
+  box-shadow: 0 0 0 1px var(--line-soft), var(--shadow-panel);
 }
 
 /* leaflet.heat кладёт canvas поверх всей карты — он не должен перехватывать клики и драг */
@@ -2657,14 +2717,15 @@ onBeforeUnmount(() => {
   /* Ни рамки, ни стрелки: подпись читается как аккуратная плашка поверх карты */
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   /* Мягкая тень отделяет плашку от пёстрой карты, не споря с линией трека */
   box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.14),
-    0 6px 16px rgba(15, 23, 42, 0.18);
-  color: #0f172a;
+    0 1px 2px color-mix(in srgb, var(--night) 14%, transparent),
+    0 6px 16px color-mix(in srgb, var(--night) 18%, transparent);
+  color: var(--night);
+  font-family: var(--f);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.01em;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -2685,11 +2746,11 @@ onBeforeUnmount(() => {
 
 /* Подпись выбранного трека — того же цвета, что и его линия */
 .track-map__canvas :deep(.track-label--active) {
-  background: #d9480f;
-  color: #fff;
+  background: var(--coral);
+  color: var(--night);
   box-shadow:
-    0 1px 2px rgba(124, 45, 18, 0.3),
-    0 8px 20px rgba(217, 72, 15, 0.35);
+    0 1px 2px color-mix(in srgb, var(--night) 28%, transparent),
+    0 8px 20px color-mix(in srgb, var(--coral) 45%, transparent);
 }
 
 /* Мелкий масштаб: подписи скрыты, чтобы не наезжали друг на друга.
@@ -2746,13 +2807,13 @@ onBeforeUnmount(() => {
    padding карточки — те же 5 px, что у 3D, а поля контента сняты */
 .track-map__canvas :deep(.leaflet-popup-content-wrapper) {
   padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  border-radius: 12px;
-  background: rgba(248, 250, 252, 0.55);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+  border: 1px solid color-mix(in srgb, var(--surface) 60%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--night) 30%, transparent);
   backdrop-filter: blur(8px);
-  color: #1e293b;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--night);
+  font-family: var(--f);
 }
 
 .track-map__canvas :deep(.leaflet-popup-content) {
@@ -2763,7 +2824,7 @@ onBeforeUnmount(() => {
 /* Носик — того же стеклянного цвета, что и ободок карточки. Своя тень у него была бы
    второй полосой под попапом, поэтому оставляем только заливку */
 .track-map__canvas :deep(.leaflet-popup-tip) {
-  background: rgba(248, 250, 252, 0.8);
+  background: color-mix(in srgb, var(--paper) 85%, transparent);
   box-shadow: none;
 }
 
@@ -2785,41 +2846,42 @@ onBeforeUnmount(() => {
 .track-map__canvas :deep(.track-photo-popup__caption),
 .track-map__canvas :deep(.track-photo-popup__title) {
   margin: 0;
-  color: #1e293b;
+  color: var(--night);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.4;
 }
 
 .track-map__canvas :deep(.track-photo-popup__link) {
-  color: #2b6cb0;
+  color: var(--accent-ink);
   font-size: 12px;
+  font-weight: 600;
 }
 
 /* Кнопка редактора в попапе: та же стеклянная карточка, что и вокруг, поэтому
    кнопка полупрозрачная — иначе она вырезала бы из неё белый прямоугольник */
 .track-map__canvas :deep(.track-photo-popup__edit) {
   padding: 5px 10px;
-  border: 1px solid rgba(43, 108, 176, 0.35);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.7);
-  color: #2b6cb0;
+  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__canvas :deep(.track-photo-popup__edit:hover) {
-  border-color: rgba(43, 108, 176, 0.6);
-  background: #fff;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 
 .track-map__canvas :deep(.track-photo-popup__edit:focus-visible) {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__canvas :deep(.track-photo-popup__list) {
@@ -2838,26 +2900,41 @@ onBeforeUnmount(() => {
 
 .track-map__error {
   margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #fff5f5;
-  color: #c53030;
+  padding: 10px 14px;
+  border-radius: var(--r);
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 14px;
 }
 
 /* Нейтральные подсказки: вход на сервер (стоит над картой) и загрузка списка треков */
 .track-map__notice {
   margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
-  color: #475569;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  color: var(--stone);
   font-size: 14px;
 }
 
 .track-map__link {
-  color: #2b6cb0;
-  font-weight: 600;
+  color: var(--night);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.track-map__link:hover {
+  color: var(--accent-ink);
+}
+
+.track-map__link:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Предложение перенести треки, оставшиеся в localStorage прошлой версии */
@@ -2866,16 +2943,16 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 10px 14px;
-  border: 1px solid #fde68a;
-  border-radius: 12px;
-  background: #fffbeb;
+  padding: 14px 18px;
+  border: 1px solid var(--lime);
+  border-radius: var(--r);
+  background: var(--lime-soft);
 }
 
 .track-map__migration-text {
   flex: 1 1 240px;
   margin: 0;
-  color: #78350f;
+  color: var(--night);
   font-size: 14px;
 }
 
@@ -2884,10 +2961,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px 24px;
   margin: 0;
-  padding: 10px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
 }
 
 .track-map__stat {
@@ -2898,28 +2975,28 @@ onBeforeUnmount(() => {
 }
 
 .track-map__stat dt {
-  color: #64748b;
+  color: var(--stone);
   font-size: 13px;
 }
 
 .track-map__stat dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--night);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* Калории — оценка, поэтому подчёркиваем пунктиром: по наведению видна подсказка */
 .track-map__kcal {
-  color: #2f855a;
-  text-decoration: underline dotted #94a3b8;
+  color: var(--accent-ink);
+  text-decoration: underline dotted var(--topo);
   text-underline-offset: 3px;
   cursor: help;
 }
 
 .track-map__kcal-hint {
   margin: 0;
-  color: #64748b;
+  color: var(--stone);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -2929,25 +3006,30 @@ onBeforeUnmount(() => {
 .track-map__search {
   box-sizing: border-box;
   width: 100%;
-  padding: 7px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  color: #1e293b;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
   font: inherit;
   font-size: 13px;
 }
 
+.track-map__search::placeholder {
+  color: var(--stone);
+  opacity: 0.75;
+}
+
 .track-map__search:focus-visible {
-  border-color: #2b6cb0;
-  outline: 2px solid rgba(43, 108, 176, 0.25);
-  outline-offset: 1px;
+  border-color: var(--night);
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Подсказка под списком: показана только часть найденного */
 .track-map__list-hint {
   margin: 0;
-  color: #64748b;
+  color: var(--stone);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -2981,32 +3063,34 @@ onBeforeUnmount(() => {
   gap: 8px;
   box-sizing: border-box;
   width: 100%;
-  padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
-  color: #475569;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  color: var(--stone);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .track-map__list-toggle:hover {
-  background: #eef2f7;
+  background: var(--surface);
+  color: var(--night);
 }
 
 .track-map__list-toggle:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__list-toggle-title {
   min-width: 0;
   overflow: hidden;
   color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -3014,12 +3098,12 @@ onBeforeUnmount(() => {
 
 .track-map__list-toggle-count {
   flex: 0 0 auto;
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--lime);
+  color: var(--night);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 @media (max-width: 860px) {

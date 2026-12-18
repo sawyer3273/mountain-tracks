@@ -11,4 +11,21 @@
   --stone: color-mix(in srgb, #14243a 72%, #f4f2eb);
   --f: 'Inter', system-ui, sans-serif;
   --r: 22px;
+
+  /* Производные поверхности и состояния: собраны здесь, чтобы компоненты
+     не повторяли собственные оттенки и опирались только на палитру бренда */
+  --surface: #ffffff;
+  --surface-soft: color-mix(in srgb, var(--paper) 60%, var(--surface));
+  --line: var(--topo);
+  --line-soft: color-mix(in srgb, var(--topo) 55%, var(--paper));
+  --ink-muted: var(--stone);
+  --coral-soft: color-mix(in srgb, var(--coral) 14%, var(--paper));
+  --lime-soft: color-mix(in srgb, var(--lime) 32%, var(--paper));
+  --danger: color-mix(in srgb, var(--coral) 68%, var(--night));
+  --danger-soft: color-mix(in srgb, var(--coral) 14%, var(--paper));
+  --accent-ink: color-mix(in srgb, var(--coral) 72%, var(--night));
+  --focus-ring: 3px solid var(--lime);
+  --shadow-panel: 0 14px 30px -24px color-mix(in srgb, var(--night) 65%, transparent);
+  --shadow-floating: 0 8px 22px -10px color-mix(in srgb, var(--night) 45%, transparent);
+  --shadow-coral: 0 10px 28px -10px color-mix(in srgb, var(--coral) 80%, transparent);
 }

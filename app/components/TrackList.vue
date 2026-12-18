@@ -237,7 +237,7 @@ watch(
                 </span>
               </div>
               <!-- Код вставки для сайта клиента: открывает кабинет виджетов с этим
-                   треком. Значок — угловые скобки: «встроить на страницу» -->
+                   треком. Значок — угловые скобки: «встроить на страницу»
               <NuxtLink
                 v-if="canWidget"
                 class="track-map__item-widget"
@@ -255,7 +255,7 @@ watch(
                     stroke-linejoin="round"
                   />
                 </svg>
-              </NuxtLink>
+              </NuxtLink> -->
               <!-- Скачать трек: сервер отдаёт GPX текущей версии (с правками редактора)
                    файлом, а имя файла собирает клиент — по названию трека.
                    Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
@@ -347,22 +347,25 @@ watch(
 .track-map__tracks {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
   min-height: 0;
-  padding: 10px;
+  padding: 12px;
   overflow: hidden;
-  border-radius: 12px;
-  background: #f8fafc;
-  box-shadow: inset 0 0 0 1px #e2e8f0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-soft);
+  box-shadow: var(--shadow-panel);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
 }
 
 .track-map__tracks-title {
   margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  color: var(--stone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
@@ -372,7 +375,7 @@ watch(
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-height: 0;
   overflow-y: auto;
 }
@@ -380,7 +383,7 @@ watch(
 .track-map__group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 /* Год — как заголовок раздела, но мельче: липнет к верху прокручиваемого списка */
@@ -388,18 +391,19 @@ watch(
   top: 0;
   z-index: 1;
   margin: 0;
-  padding: 2px;
-  background: #f8fafc;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  padding: 4px 2px;
+  background: var(--surface-soft);
+  color: var(--stone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .track-map__list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -407,7 +411,7 @@ watch(
 
 .track-map__item {
   display: flex;
-  gap: 4px;
+  gap: 6px;
 }
 
 /* Строка списка — карточка: рамка и фон здесь, а сама кнопка выбора трека лежит
@@ -418,18 +422,20 @@ watch(
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__item-card:hover {
-  background: #f1f5f9;
+  border-color: var(--line);
+  background: var(--surface);
 }
 
 .track-map__item--active .track-map__item-card {
-  border-color: #2b6cb0;
-  background: #ebf4ff;
+  border-color: var(--lime);
+  background: var(--lime);
 }
 
 /* Кнопка выбора трека: растянута на всю карточку и лежит под текстом, поэтому клик
@@ -448,8 +454,8 @@ watch(
 }
 
 .track-map__item-button:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Текст строки: над кнопкой выбора и без своих кликов — они уходят кнопке.
@@ -463,7 +469,7 @@ watch(
   align-items: baseline;
   gap: 2px 10px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 9px 12px;
   pointer-events: none;
 }
 
@@ -480,32 +486,38 @@ watch(
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  color: #1e293b;
+  color: var(--night);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .track-map__item-meta {
-  color: #64748b;
+  color: var(--stone);
   font-size: 13px;
 }
 
 /* Дата похода в карточке: чуть темнее метрик, чтобы строку было проще читать */
 .track-map__item-date {
-  color: #475569;
+  color: color-mix(in srgb, var(--night) 78%, var(--paper));
 }
+
+.track-map__item--active .track-map__item-meta,
+.track-map__item--active .track-map__item-date {
+  color: color-mix(in srgb, var(--night) 78%, var(--paper));
+}
+
 /* Владелец трека в результатах поиска: имя выделено цветом, как ссылка на человека */
 .track-map__item-owner {
-  color: #2b6cb0;
-  font-weight: 600;
+  color: var(--accent-ink);
+  font-weight: 700;
 }
 
 /* Калории — оценка, поэтому подчёркиваем пунктиром: по наведению видна подсказка */
 .track-map__kcal {
-  color: #2f855a;
-  text-decoration: underline dotted #94a3b8;
+  color: var(--accent-ink);
+  text-decoration: underline dotted var(--topo);
   text-underline-offset: 3px;
   cursor: help;
 }
@@ -513,22 +525,24 @@ watch(
 .track-map__item-remove {
   flex: 0 0 auto;
   width: 34px;
-  border: 1px solid #fed7d7;
-  border-radius: 10px;
-  background: #fff;
-  color: #c53030;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--danger);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .track-map__item-remove:hover {
-  background: #fff5f5;
+  border-color: var(--danger-soft);
+  background: var(--danger-soft);
 }
 
 .track-map__item-remove:disabled {
   cursor: progress;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 /* Маленький карандаш рядом с именем: тихая кнопка без рамки, клик по ней
@@ -542,20 +556,22 @@ watch(
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
-  color: #2b6cb0;
+  color: var(--stone);
   cursor: pointer;
   pointer-events: auto;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .track-map__item-rename:hover {
-  background: #dbeafe;
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 .track-map__item-rename:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -1px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Кнопка скачивания GPX: та же форма, что у редактора и «×», и стоит прямо перед
@@ -566,21 +582,23 @@ watch(
   align-items: center;
   justify-content: center;
   width: 34px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  color: #2b6cb0;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--stone);
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .track-map__item-download:hover {
-  background: #ebf4ff;
-  border-color: #bee3f8;
+  border-color: var(--lime);
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 .track-map__item-download:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Кнопка «Виджет»: та же форма, что у скачивания, — рядом стоят обе */
@@ -590,21 +608,23 @@ watch(
   align-items: center;
   justify-content: center;
   width: 34px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  color: #2b6cb0;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--stone);
   text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .track-map__item-widget:hover {
-  background: #ebf4ff;
-  border-color: #bee3f8;
+  border-color: var(--lime);
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 .track-map__item-widget:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Кнопка редактора точек: та же форма, что у «×», но спокойного цвета.
@@ -615,21 +635,23 @@ watch(
   align-items: center;
   justify-content: center;
   width: 34px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  color: #2b6cb0;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--stone);
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .track-map__item-edit:hover {
-  background: #ebf4ff;
-  border-color: #bee3f8;
+  border-color: var(--lime);
+  background: var(--lime-soft);
+  color: var(--night);
 }
 
 .track-map__item-edit:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: -2px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Значки строки — инлайновые SVG: иконок из библиотек у нас нет, лишних
@@ -650,35 +672,36 @@ watch(
 .track-map__rename {
   display: flex;
   flex: 1 1 auto;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .track-map__rename-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid #2b6cb0;
-  border-radius: 10px;
-  background: #fff;
-  color: #1e293b;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--night);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
 }
 
 .track-map__rename-input:focus {
-  outline: 2px solid #bee3f8;
-  outline-offset: -1px;
+  border-color: var(--night);
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__rename-save,
 .track-map__rename-cancel {
   flex: 0 0 auto;
   min-width: 42px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
   font: inherit;
   font-size: 13px;
   line-height: 1;
@@ -686,33 +709,43 @@ watch(
 }
 
 .track-map__rename-save {
-  border-color: #c6f6d5;
-  color: #2f855a;
-  font-weight: 600;
+  border-color: var(--coral);
+  background: var(--coral);
+  color: var(--night);
+  font-weight: 700;
 }
 
 .track-map__rename-save:hover:enabled {
-  background: #f0fff4;
+  filter: brightness(1.07);
 }
 
 .track-map__rename-cancel {
-  color: #64748b;
+  border-color: color-mix(in srgb, var(--night) 22%, transparent);
+  color: var(--stone);
   font-size: 15px;
 }
 
 .track-map__rename-cancel:hover:enabled {
-  background: #f1f5f9;
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+  color: var(--night);
+}
+
+.track-map__rename-save:focus-visible,
+.track-map__rename-cancel:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .track-map__rename-save:disabled,
 .track-map__rename-cancel:disabled {
   cursor: progress;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .track-map__empty {
   margin: 0;
-  color: #64748b;
+  color: var(--stone);
   font-size: 13px;
 }
 
