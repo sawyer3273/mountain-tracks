@@ -7,12 +7,12 @@ import { fail } from '../../../utils/apiResponse'
 // админа. Платный план без даты — бессрочный: так удобно выдавать доступ
 // знакомым, а срок ставить тем, кто платит помесячно
 export default defineEventHandler(async (event) => {
-  const { error } = await requireAdmin(event)
+  const { user, error } = await requireAdmin(event)
 
   if (error) return error
 
   const body = await readBody(event).catch(() => null)
-  const result = updateUserAccess(getRouterParam(event, 'id'), body)
+  const result = updateUserAccess(getRouterParam(event, 'id'), body, user.id)
 
   if (result.status === 'not-found') return fail(event, 404, 'Пользователь не найден')
   if (result.status === 'bad-plan') return fail(event, 400, 'Тариф: free или paid')
@@ -26,7 +26,8 @@ export default defineEventHandler(async (event) => {
       username: result.user.login,
       plan: result.user.plan,
       planUntil: result.user.planUntil,
-      isAdmin: result.user.isAdmin
+      isAdmin: result.user.isAdmin,
+      blocked: result.user.blocked === true
     }
   }
 })

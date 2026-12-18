@@ -11,11 +11,15 @@ const props = defineProps({
   // Высота графика вместе с подписями осей, px
   height: { type: Number, default: 176 },
   // Цвет линии графика: у своего трека оранжевый, у чужого — синий, как линия на карте
-  accent: { type: String, default: '#d9480f' }
+  accent: { type: String, default: '#d9480f' },
+  // Точки с комментариями: distanceM от начала трека и число комментариев.
+  // По клику открывается панель обсуждения этой точки
+  commentMarkers: { type: Array, default: () => [] }
 })
 
-// hover — точка под курсором (её показывает маркер на карте), leave — курсор ушёл
-const emit = defineEmits(['hover', 'leave'])
+// hover — точка под курсором (её показывает маркер на карте), leave — курсор ушёл.
+// comment-click — нажали на маркер комментария рядом с отметкой
+const emit = defineEmits(['hover', 'leave', 'comment-click'])
 
 // Поля вокруг области графика: слева подписи высоты, снизу — дистанции
 const PADDING = { top: 16, right: 16, bottom: 28, left: 46 }
@@ -192,6 +196,44 @@ const yTicks = computed(() => {
 
 // Точка под курсором
 const hover = computed(() => plotPoints.value[hoverIndex.value] ?? null)
+
+// Маркеры комментариев на графике: x — по distanceM от начала трека, y — по
+// ближайшей точке профиля. Несколько комментариев на одной отметке — один маркер
+const commentMarkersOnPlot = computed(() => {
+  const markers = Array.isArray(props.commentMarkers) ? props.commentMarkers : []
+  const points = plotPoints.value
+  const { left, right, top, bottom } = plot.value
+  const { totalKm, available } = profile.value
+
+  if (!available || !(totalKm > 0) || !points.length) return []
+
+  return markers
+    .map((marker) => {
+      const distanceM = Number(marker?.distanceM)
+      const count = Math.trunc(Number(marker?.count))
+      if (!Number.isFinite(distanceM) || distanceM < 0 || !(count > 0)) return null
+
+      const km = Math.min(distanceM / 1000, totalKm)
+      const x = left + (km / totalKm) * (right - left)
+      let nearest = points[0]
+
+      for (const point of points) {
+        if (Math.abs(point.distanceKm - km) < Math.abs(nearest.distanceKm - km)) nearest = point
+      }
+
+      const badgeY = Math.max(top + 12, Math.min(bottom - 12, nearest.y - 18))
+
+      return {
+        ...marker,
+        key: marker.pointKey || marker.key || `${marker.lat},${marker.lon}`,
+        count,
+        x,
+        y: nearest.y,
+        badgeY
+      }
+    })
+    .filter(Boolean)
+})
 
 // Подсказка «5,2 км · 1 840 м»: держим её у точки, но не даём вылезти за график
 const tooltip = computed(() => {
@@ -389,6 +431,41 @@ onBeforeUnmount(() => {
           </text>
           <text class="elevation__unit" x="8" :y="plot.top - 5">м</text>
 
+          <!-- Маркеры комментариев на отметках профиля: клик открывает обсуждение -->
+          <g
+            v-for="marker in commentMarkersOnPlot"
+            :key="`comment-${marker.key}`"
+            class="elevation__comment"
+            role="button"
+            tabindex="0"
+            :aria-label="`Комментарии к точке: ${marker.count}`"
+            @click.stop="emit('comment-click', marker)"
+            @keydown.enter.prevent="emit('comment-click', marker)"
+            @keydown.space.prevent="emit('comment-click', marker)"
+          >
+            <line
+              class="elevation__comment-line"
+              :x1="marker.x"
+              :x2="marker.x"
+              :y1="marker.badgeY + 9"
+              :y2="marker.y"
+            />
+            <circle
+              class="elevation__comment-dot"
+              :cx="marker.x"
+              :cy="marker.badgeY"
+              r="9"
+            />
+            <text
+              class="elevation__comment-text"
+              :x="marker.x"
+              :y="marker.badgeY + 4"
+              text-anchor="middle"
+            >
+              {{ marker.count }}
+            </text>
+          </g>
+
           <!-- Точка под курсором: вертикальная линия, точка на профиле и подсказка -->
           <g v-if="hover && tooltip">
             <line
@@ -516,6 +593,43 @@ onBeforeUnmount(() => {
   fill: var(--paper);
   font-size: 12px;
   font-weight: 700;
+}
+
+/* Маркер комментария на профиле: коралловый кружок с числом и линия к отметке */
+.elevation__comment {
+  cursor: pointer;
+}
+
+.elevation__comment-line {
+  stroke: var(--topo);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.elevation__comment-dot {
+  fill: var(--coral);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.elevation__comment-text {
+  fill: var(--night);
+  font-size: 10px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.elevation__comment:hover .elevation__comment-dot {
+  fill: var(--lime);
+}
+
+.elevation__comment:focus-visible {
+  outline: none;
+}
+
+.elevation__comment:focus-visible .elevation__comment-dot {
+  stroke: var(--night);
+  stroke-width: 2.5;
 }
 
 .elevation__empty {

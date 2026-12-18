@@ -6,6 +6,14 @@ import {
   sortTracksByDate
 } from '#shared/utils/trackDate'
 import {
+  COMMENT_POINT_SNAP_M,
+  COMMENT_TARGET_PHOTO,
+  COMMENT_TARGET_POINT,
+  commentPointKey,
+  nearestCommentPoint,
+  nearestTrackPoint
+} from '#shared/utils/comments'
+import {
   ALL_TRACKS_MIN_ZOOM,
   authorColor,
   bboxFromLeafletBounds,
@@ -149,6 +157,17 @@ const {
   photosOfActiveGroup
 } = usePhotos()
 
+// Комментарии: сводка по трекам (числа на фото и точках) и открытая панель
+// обсуждения. Панель — одна на карту: фото, точка маркера или точка на линии
+const { summaries: commentSummaries, summaryOf, loadSummary } = useTrackComments()
+const commentPanel = ref(null)
+const commentPanelKey = computed(() => {
+  const target = commentPanel.value
+  if (!target) return ''
+
+  return `${target.trackId}:${target.targetType}:${target.photoId ?? target.pointKey ?? ''}`
+})
+
 // Маркеры на карте — снимки всех треков показанного пользователя разом, а не только
 // открытого: по ним видно, где сделаны фотографии по всем походам. Снимки из групп
 // не дублируем: у группы своя метка со счётчиком.
@@ -228,6 +247,11 @@ let pendingFitTrack = null
 let photoLayer = null
 // Маркер фото по id — нужен кнопке «Показать на карте», чтобы открыть попап
 const photoMarkers = new Map()
+// Слой маркеров-«облачков» с комментариями к точкам открытого трека: отдельный
+// от линий и фото, чтобы перерисовка треков и снимков его не трогала
+let commentMarkerLayer = null
+const commentPointMarkers = new Map()
+let lineCommentPopup = null
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -667,10 +691,27 @@ function addLabel(entry) {
 // «Группа: N фото» другого цвета. Подписи и названия групп попадают в DOM
 // только через textContent: пользовательский текст разметкой не становится
 
+// Число комментариев к фото: сводка приходит по треку снимка, поэтому у фото
+// без привязки к треку бейджа нет
+function photoCommentCount(photo) {
+  if (!photo?.trackId) return 0
+
+  const summary = summaryOf(photo.trackId)
+  const target = (summary.photos ?? []).find((item) => item.photoId === photo.id)
+
+  return Number(target?.count) || 0
+}
+
 function photoMarkerIcon(photo) {
   const element = document.createElement('div')
 
   element.className = 'track-photo-marker'
+
+  // Круг с превью — отдельный внутренний блок, чтобы бейдж комментариев
+  // мог выступать за его край и не обрезался скруглением
+  const circle = document.createElement('div')
+
+  circle.className = 'track-photo-marker__circle'
 
   const image = document.createElement('img')
 
@@ -678,7 +719,19 @@ function photoMarkerIcon(photo) {
   image.src = photo.thumbUrl
   image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
   image.loading = 'lazy'
-  element.append(image)
+  circle.append(image)
+  element.append(circle)
+
+  const count = photoCommentCount(photo)
+
+  if (count > 0) {
+    const badge = document.createElement('span')
+
+    badge.className = 'track-photo-marker__badge'
+    badge.textContent = String(count)
+    badge.setAttribute('aria-label', `Комментариев к фото: ${count}`)
+    element.append(badge)
+  }
 
   return leaflet.divIcon({
     html: element,
@@ -699,6 +752,18 @@ function photoPopupContent(photo) {
   image.src = photo.thumbUrl
   image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
   image.loading = 'lazy'
+  image.title = 'Открыть фото и комментарии'
+  image.setAttribute('role', 'button')
+  image.tabIndex = 0
+  // Клик по фото открывает существующий просмотр (большое фото) с панелью
+  // комментариев: на десктопе она справа, на мобильном снизу
+  image.addEventListener('click', () => openPhotoComments(photo))
+  image.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+
+    event.preventDefault()
+    openPhotoComments(photo)
+  })
   root.append(image)
 
   if (photo.caption) {
@@ -708,6 +773,7 @@ function photoPopupContent(photo) {
     caption.textContent = photo.caption
     root.append(caption)
   }
+
 
   // Своё фото правится прямо с карты: кнопка открывает редактор, где меняются
   // подпись и место съёмки (components/PhotoEditor.vue). У чужого снимка кнопки
@@ -724,12 +790,6 @@ function photoPopupContent(photo) {
   } else {
     const link = document.createElement('a')
 
-    link.className = 'track-photo-popup__link'
-    link.href = photo.photoUrl
-    link.target = '_blank'
-    link.rel = 'noopener'
-    link.textContent = 'Открыть фото'
-    root.append(link)
   }
 
   return root
@@ -839,6 +899,196 @@ function renderPhotoMarkers() {
 
 // «Показать на карте» из блока фото: приближаемся к снимку и открываем его попап.
 // Фото могли скрыть переключателем — тогда сначала показываем их обратно
+
+// --- Комментарии на карте ---------------------------------------------------
+// Открытая панель одна: фото, маркер точки или точка, выбранная на линии.
+
+function closeCommentPanel() {
+  commentPanel.value = null
+}
+
+async function onCommentsChanged() {
+  const target = commentPanel.value
+  if (target?.trackId) await loadSummary(target.trackId, { force: true })
+}
+
+function openPhotoComments(photo) {
+  const trackId = photo?.trackId || profileTrack.value?.id
+  if (!photo?.id || !trackId) return
+
+  closeLineCommentPopup()
+  map?.closePopup()
+  commentPanel.value = {
+    trackId,
+    targetType: COMMENT_TARGET_PHOTO,
+    photoId: photo.id,
+    photo: { ...photo }
+  }
+  loadSummary(trackId)
+}
+
+function openPointComments(trackId, point) {
+  const lat = Number(point?.lat)
+  const lon = Number(point?.lon)
+  if (!trackId || !Number.isFinite(lat) || !Number.isFinite(lon)) return
+
+  closeLineCommentPopup()
+  map?.closePopup()
+  commentPanel.value = {
+    trackId,
+    targetType: COMMENT_TARGET_POINT,
+    pointKey: point.pointKey || commentPointKey(lat, lon),
+    lat,
+    lon,
+    distanceM: Number.isFinite(Number(point.distanceM)) ? Number(point.distanceM) : null
+  }
+  loadSummary(trackId)
+}
+
+function onProfileCommentClick(marker) {
+  const track = profileTrack.value
+  if (track?.id) openPointComments(track.id, marker)
+}
+
+// Маркеры-«облачка» с числом комментариев у точек открытого трека. Слой
+// отдельный от фото и линий, поэтому не мешает кликам по треку и не ломает
+// маркеры снимков
+const openPointMarkers = computed(() => {
+  const track = profileTrack.value
+  if (!track?.id) return []
+
+  return summaryOf(track.id).points ?? []
+})
+
+function commentMarkerIcon(point) {
+  const element = document.createElement('div')
+
+  element.className = 'track-comment-marker'
+  element.textContent = String(point.count)
+  element.title = `Комментарии к точке: ${point.count}`
+  element.setAttribute('aria-label', `Комментарии к точке: ${point.count}`)
+
+  return leaflet.divIcon({
+    html: element,
+    className: 'track-comment-marker-wrapper',
+    iconSize: [30, 30],
+    iconAnchor: [15, 27]
+  })
+}
+
+function clearCommentMarkers() {
+  if (commentMarkerLayer) {
+    commentMarkerLayer.remove()
+    commentMarkerLayer = null
+  }
+
+  commentPointMarkers.clear()
+}
+
+function renderCommentMarkers() {
+  if (!map || !leaflet) return
+
+  clearCommentMarkers()
+
+  if (isHeatMode.value || isAllTracksMode.value) return
+
+  const track = profileTrack.value
+  if (!track?.id) return
+
+  const points = summaryOf(track.id).points ?? []
+  if (!points.length) return
+
+  commentMarkerLayer = leaflet.layerGroup().addTo(map)
+
+  for (const point of points) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue
+
+    const marker = leaflet.marker([point.lat, point.lon], {
+      icon: commentMarkerIcon(point),
+      title: `Комментарии к точке: ${point.count}`,
+      bubblingMouseEvents: false,
+      zIndexOffset: 400
+    })
+
+    marker.on('click', (event) => {
+      if (event?.originalEvent) leaflet.DomEvent.stopPropagation(event.originalEvent)
+
+      openPointComments(track.id, point)
+    })
+    marker.addTo(commentMarkerLayer)
+    commentPointMarkers.set(point.pointKey, marker)
+  }
+}
+
+function closeLineCommentPopup() {
+  if (!lineCommentPopup) return
+
+  if (!map || map.hasLayer(lineCommentPopup)) lineCommentPopup.remove()
+
+  lineCommentPopup = null
+}
+
+// Клик по уже открытой линии (или правый клик): предлагаем прокомментировать
+// это место. Точка проецируется на линию и привязывается к уже существующей
+// ветке, если рядом (в пределах COMMENT_POINT_SNAP_M) уже есть обсуждение
+function openLineCommentPopup(track, latlng) {
+  if (!map || !leaflet || !track?.id || !latlng) return
+
+  const nearest = track.segments?.length
+    ? nearestTrackPoint(track.segments, latlng.lat, latlng.lng)
+    : null
+  const base = nearest ?? { lat: latlng.lat, lon: latlng.lng, distanceM: 0 }
+  const points = summaryOf(track.id).points ?? []
+  const snapped = nearestCommentPoint(points, base.lat, base.lon, COMMENT_POINT_SNAP_M)
+  const point = snapped
+    ? {
+        lat: snapped.lat,
+        lon: snapped.lon,
+        distanceM: snapped.distanceM,
+        pointKey: snapped.pointKey,
+        count: snapped.count
+      }
+    : {
+        lat: base.lat,
+        lon: base.lon,
+        distanceM: base.distanceM,
+        pointKey: commentPointKey(base.lat, base.lon),
+        count: 0
+      }
+
+  closeLineCommentPopup()
+
+  const root = document.createElement('div')
+
+  root.className = 'track-map__line-comment'
+
+  const hint = document.createElement('p')
+
+  hint.className = 'track-map__line-comment-hint'
+  hint.textContent = point.count > 0
+    ? `Здесь уже есть обсуждение · ${point.count}`
+    : 'Точка на треке'
+  root.append(hint)
+
+  const button = document.createElement('button')
+
+  button.type = 'button'
+  button.className = 'track-map__line-comment-button'
+  button.textContent = 'Комментировать это место'
+  button.addEventListener('click', (event) => {
+    event.stopPropagation()
+    map?.closePopup()
+    openPointComments(track.id, point)
+  })
+  root.append(button)
+
+  lineCommentPopup = leaflet
+    .popup({ className: 'track-map__line-comment-popup', closeButton: false, offset: [0, -6] })
+    .setLatLng([latlng.lat, latlng.lng])
+    .setContent(root)
+  lineCommentPopup.openOn(map)
+}
+
 async function focusPhoto(photo) {
   if (!map || !leaflet || photo.lat === null || photo.lng === null) return
 
@@ -1044,9 +1294,31 @@ function segmentsOf(entries) {
 // /map?user=<id>&track=<id>), под картой появляются его статистика, фото и график
 // высоты, а строка в списке подсвечивается
 function addTrackLine(entry, style, handlers = null) {
+  const openCommentPrompt = (event) => {
+    if (!event?.latlng) return
+
+    if (event.originalEvent) {
+      event.originalEvent.stopPropagation?.()
+      leaflet.DomEvent.preventDefault(event.originalEvent)
+    }
+
+    openLineCommentPopup(entry.track, event.latlng)
+  }
+
   const layer = layerFromSegments(entry.segments, style, {
     ...handlers,
-    click: () => onTrackClick(entry.track)
+    click: (event) => {
+      // Первый клик открывает трек, как раньше; повторный клик по уже открытой
+      // линии (или правый клик) предлагает прокомментировать это место
+      if (profileTrack.value?.id === entry.track.id) {
+        openCommentPrompt(event)
+
+        return
+      }
+
+      onTrackClick(entry.track)
+    },
+    contextmenu: openCommentPrompt
   })
 
   trackLayers.push(layer.addTo(map))
@@ -1187,6 +1459,24 @@ watch(mapPhotos, renderPhotoMarkers, { flush: 'post' })
 watch([mapGroups, isHeatMode, photosVisible], renderPhotoMarkers, {
   flush: 'post'
 })
+
+// Комментарии: бейджи на фото перерисовываются, когда пришла сводка трека;
+// для показанных снимков сводки запрашиваются один раз на трек (не больше 60),
+// а маркеры точек и профиль высоты живут только у открытого трека
+function loadSummaryForPhotos(photos) {
+  const trackIds = [...new Set((photos ?? []).map((photo) => photo?.trackId).filter(Boolean))]
+
+  for (const trackId of trackIds.slice(0, 60)) loadSummary(trackId)
+}
+
+watch(commentSummaries, renderPhotoMarkers, { flush: 'post' })
+watch(mapPhotos, loadSummaryForPhotos, { flush: 'post' })
+watch(() => profileTrack.value?.id, (id) => { if (id) loadSummary(id) }, { flush: 'post' })
+watch(
+  [() => profileTrack.value?.id, openPointMarkers, isHeatMode, isAllTracksMode],
+  renderCommentMarkers,
+  { flush: 'post' }
+)
 
 // Переименование и смена активного трека геометрию не меняют, поэтому вместо renderTracks
 // (он бы ещё раз приблизил карту) обновляем только подписи
@@ -1832,6 +2122,9 @@ onMounted(async () => {
   // Фото могли загрузиться раньше карты (возврат на страницу из 3D-обзора) —
   // тогда watcher на список уже не сработает, поэтому рисуем маркеры здесь
   renderPhotoMarkers()
+  renderCommentMarkers()
+  loadSummaryForPhotos(mapPhotos.value)
+  if (profileTrack.value?.id) loadSummary(profileTrack.value.id)
 
   // Ссылка на трек могла открыться раньше карты: приближаемся к нему уже на готовой
   if (pendingFitTrack) {
@@ -1891,6 +2184,8 @@ watch(isAllTracksMode, onAllTracksModeChange, { flush: 'post' })
 onBeforeUnmount(() => {
   clearLayers()
   clearPhotoMarkers()
+  clearCommentMarkers()
+  closeLineCommentPopup()
 
   if (searchTimer) {
     clearTimeout(searchTimer)
@@ -2139,8 +2434,10 @@ onBeforeUnmount(() => {
             :key="profileTrack.id"
             :segments="profileTrack.segments"
             :accent="profileAccent"
+            :comment-markers="openPointMarkers"
             @hover="onProfileHover"
             @leave="clearProfileMarker"
+            @comment-click="onProfileCommentClick"
           />
 
           <p v-if="isLoadingList" class="track-map__notice">Загружаем треки с сервера…</p>
@@ -2288,6 +2585,7 @@ onBeforeUnmount(() => {
     <ClientOnly>
       <Track3D
         v-if="is3dOpen && profileTrack"
+        :track-id="profileTrack.id"
         :segments="profileTrack.segments ?? []"
         :name="profileTrack.name"
         :photos="selectedPhotos"
@@ -2316,6 +2614,25 @@ onBeforeUnmount(() => {
         :photo="photoEditorPhoto"
         @close="closePhotoEditor"
         @saved="onPhotoSaved"
+      />
+    </ClientOnly>
+
+    <!-- Панель обсуждения: фото с лентой комментариев или обсуждение точки.
+         Фокус-ловушка и Esc внутри компонента, поэтому в ClientOnly — там есть DOM -->
+    <ClientOnly>
+      <CommentPanel
+        v-if="commentPanel"
+        :key="commentPanelKey"
+        :track-id="commentPanel.trackId"
+        :target-type="commentPanel.targetType"
+        :photo-id="commentPanel.photoId ?? ''"
+        :point-key="commentPanel.pointKey ?? ''"
+        :lat="commentPanel.lat ?? null"
+        :lon="commentPanel.lon ?? null"
+        :distance-m="commentPanel.distanceM ?? null"
+        :photo="commentPanel.photo ?? null"
+        @close="closeCommentPanel"
+        @changed="onCommentsChanged"
       />
     </ClientOnly>
   </div>
@@ -2827,8 +3144,25 @@ onBeforeUnmount(() => {
   display: block;
 }
 
-/* Маркер фото: круглое превью с белой рамкой (см. photoMarkerIcon) */
+/* Маркер фото: круглое превью с белой рамкой (см. photoMarkerIcon).
+   Внешняя обёртка не обрезает содержимое — бейдж комментариев выступает за
+   край круга, а скругление держит внутренний .track-photo-marker__circle */
 .track-map__canvas :deep(.track-photo-marker-wrapper) {
+  overflow: visible;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+.track-map__canvas :deep(.track-photo-marker) {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.track-map__canvas :deep(.track-photo-marker__circle) {
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   border: 2px solid #fff;
   border-radius: 50%;
@@ -2836,15 +3170,119 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
 }
 
-.track-map__canvas :deep(.track-photo-marker) {
-  width: 100%;
-  height: 100%;
-}
-
 .track-map__canvas :deep(.track-photo-marker__image) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* Маленький бейдж с числом комментариев в углу маркера фото */
+.track-map__canvas :deep(.track-photo-marker__badge) {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: var(--coral);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Маркер-«облачко» точки с комментариями: маленький коралловый кружок с
+   хвостиком, не перехватывает клики по линии трека */
+.track-map__canvas :deep(.track-comment-marker-wrapper) {
+  border: none;
+  background: none;
+}
+
+.track-map__canvas :deep(.track-comment-marker) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: var(--shadow-floating);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.track-map__canvas :deep(.track-comment-marker::after) {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--coral);
+  border-right: 2px solid var(--surface);
+  border-bottom: 2px solid var(--surface);
+  content: '';
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.track-map__canvas :deep(.track-comment-marker:hover) {
+  background: var(--lime);
+  transform: scale(1.08);
+}
+
+.track-map__canvas :deep(.track-comment-marker:hover::after) {
+  background: var(--lime);
+}
+
+/* Подсказка на линии «Комментировать это место»: та же стеклянная карточка,
+   что и у остальных попапов карты */
+.track-map__canvas :deep(.track-map__line-comment) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 220px;
+}
+
+.track-map__canvas :deep(.track-map__line-comment-hint) {
+  margin: 0;
+  color: var(--night);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.track-map__canvas :deep(.track-map__line-comment-button) {
+  padding: 5px 10px;
+  border: 1px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.track-map__canvas :deep(.track-map__line-comment-button:hover) {
+  filter: brightness(1.07);
+}
+
+.track-map__canvas :deep(.track-map__line-comment-button:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Метка группы — другого цвета, чем маркеры фото, с числом снимков */
@@ -2905,6 +3343,12 @@ onBeforeUnmount(() => {
   max-height: 180px;
   border-radius: 8px;
   object-fit: cover;
+  cursor: pointer;
+}
+
+.track-map__canvas :deep(.track-photo-popup__image:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .track-map__canvas :deep(.track-photo-popup__caption),
@@ -2944,6 +3388,31 @@ onBeforeUnmount(() => {
 }
 
 .track-map__canvas :deep(.track-photo-popup__edit:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* Кнопка комментариев в попапе фото — в одном стиле с редактором фото */
+.track-map__canvas :deep(.track-photo-popup__comments) {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-map__canvas :deep(.track-photo-popup__comments:hover) {
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.track-map__canvas :deep(.track-photo-popup__comments:focus-visible) {
   outline: var(--focus-ring);
   outline-offset: 3px;
 }

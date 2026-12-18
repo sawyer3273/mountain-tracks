@@ -16,6 +16,13 @@ import {
   bboxFromMaplibreBounds,
   trackLabelText
 } from '#shared/utils/trackView'
+import {
+  COMMENT_POINT_SNAP_M,
+  COMMENT_TARGET_POINT,
+  commentPointKey,
+  nearestCommentPoint,
+  nearestTrackPoint
+} from '#shared/utils/comments'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useAllTracksMode } from '~/composables/useAllTracksMode'
 import { useMapHandoff } from '~/composables/useMapHandoff'
@@ -136,6 +143,18 @@ const isMapReady = ref(false)
 const tracks = ref([])
 const selectedId = ref(null)
 const search = ref('')
+
+// Комментарии к точкам выбранного трека: сводка, маркеры и открытая панель
+const { summaries: commentSummaries, summaryOf, loadSummary } = useTrackComments()
+const commentPanel = ref(null)
+const commentPanelKey = computed(() => {
+  const target = commentPanel.value
+  if (!target) return ''
+
+  return `${target.trackId}:${target.targetType}:${target.pointKey ?? ''}`
+})
+let lineCommentPopup = null
+const pointCommentMarkers = new Map()
 
 // Режим «Все треки»: публичные треки всех пользователей в видимой области 3D-карты.
 // Запросы по bbox с LOD, кэшем и отменой устаревших ответов — общий композабл с 2D
@@ -427,6 +446,8 @@ function selectTrack(id) {
 
   if (selectedId.value === next) return
 
+  closeLineCommentPopup()
+  closeCommentPanel()
   selectedId.value = next
   stopFlightAnim()
   applySelection()
@@ -434,8 +455,11 @@ function selectTrack(id) {
   // В обзоре всех треков адрес не привязываем к чужому треку
   if (!isAllTracksMode.value) syncRoute()
 
-  // Полную геометрию тянем только для выбранного трека — под пролёт
-  if (next) ensureGeometry(next)
+  // Полную геометрию тянем только для выбранного трека — под пролёт и комментарии
+  if (next) {
+    ensureGeometry(next)
+    loadSummary(next)
+  }
 }
 
 // Снятие выделения: клик по пустому месту карты
@@ -762,6 +786,18 @@ function stepLightbox(direction) {
   if (photo) lightboxPhoto.value = photo
 }
 
+// Поле комментария внутри модалки: стрелки в нём двигают курсор, а не листают фото
+function isTypingTarget(target) {
+  if (!target || typeof target !== 'object') return false
+
+  return (
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'INPUT' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
+  )
+}
+
 // Пока модалка открыта, клавиши работают на неё: Escape закрывает, ←/→ листают
 function onLightboxKeydown(event) {
   if (!lightboxPhoto.value) return
@@ -773,6 +809,7 @@ function onLightboxKeydown(event) {
   }
 
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (isTypingTarget(event.target)) return
 
   // Иначе стрелки прокручивают страницу под модалкой
   event.preventDefault()
@@ -976,6 +1013,7 @@ function groupPopupContent(group) {
 }
 
 function openPhotoPopup(photo, lngLat) {
+  closeLineCommentPopup()
   photoPopup?.remove()
   // Кнопка закрытия в превью фото не нужна: карта закрывает его кликом.
   // className — карточка превью: у неё свой стеклянный ободок и padding 5px
@@ -1080,6 +1118,178 @@ watch(mapPhotos, () => updatePhotoMarkers())
 watch(mapGroups, () => updatePhotoMarkers())
 watch(photosVisible, () => updatePhotoMarkers())
 
+// --- Комментарии к точкам трека ---------------------------------------------
+// Точка на линии выбранного трека: второй клик по нему открывает подсказку,
+// а она — боковую панель обсуждения (та же, что на обычной карте)
+function closeCommentPanel() {
+  commentPanel.value = null
+}
+
+async function onCommentsChanged() {
+  const target = commentPanel.value
+  if (target?.trackId) await loadSummary(target.trackId, { force: true })
+}
+
+// Ближайшая точка трека к клику; рядом с существующим обсуждением (30 м)
+// присоединяемся к нему, а не создаём новую ветку
+function commentPointAt(trackId, segments, lat, lon) {
+  const nearest = segments?.length
+    ? nearestTrackPoint(segments, lat, lon)
+    : null
+  const base = nearest ?? { lat, lon, distanceM: 0 }
+  const points = summaryOf(trackId).points ?? []
+  const snapped = nearestCommentPoint(points, base.lat, base.lon, COMMENT_POINT_SNAP_M)
+
+  if (snapped) {
+    return {
+      lat: snapped.lat,
+      lon: snapped.lon,
+      distanceM: snapped.distanceM,
+      pointKey: snapped.pointKey,
+      count: snapped.count
+    }
+  }
+
+  return {
+    lat: base.lat,
+    lon: base.lon,
+    distanceM: base.distanceM,
+    pointKey: commentPointKey(base.lat, base.lon),
+    count: 0
+  }
+}
+
+function openPointComments(trackId, point) {
+  if (!trackId) return
+
+  const lat = Number(point?.lat)
+  const lon = Number(point?.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+
+  const rawDistance = point?.distanceM
+  const distanceM =
+    rawDistance === null || rawDistance === undefined ? null : Number(rawDistance)
+
+  closeLineCommentPopup()
+  photoPopup?.remove()
+  photoPopup = null
+  commentPanel.value = {
+    trackId,
+    targetType: COMMENT_TARGET_POINT,
+    pointKey: point.pointKey || commentPointKey(lat, lon),
+    lat,
+    lon,
+    distanceM: Number.isFinite(distanceM) ? distanceM : null
+  }
+  loadSummary(trackId)
+}
+
+function closeLineCommentPopup() {
+  if (!lineCommentPopup) return
+
+  const popup = lineCommentPopup
+  lineCommentPopup = null
+  popup.remove()
+}
+
+function openLineCommentPrompt(track, lngLat, segments) {
+  if (!map || !maplibregl || !track?.id) return
+
+  stopFlightAnim()
+  clearHover()
+  closeLineCommentPopup()
+  photoPopup?.remove()
+  photoPopup = null
+
+  const point = commentPointAt(track.id, segments, lngLat.lat, lngLat.lng)
+  const root = document.createElement('div')
+
+  root.className = 'all-tracks-3d__line-comment'
+
+  const hint = document.createElement('p')
+
+  hint.className = 'all-tracks-3d__line-comment-hint'
+  hint.textContent = point.count > 0
+    ? `Здесь уже есть обсуждение · ${point.count}`
+    : 'Точка на треке'
+  root.append(hint)
+
+  const button = document.createElement('button')
+
+  button.type = 'button'
+  button.className = 'all-tracks-3d__line-comment-button'
+  button.textContent = 'Комментировать это место'
+  button.addEventListener('click', (event) => {
+    event.stopPropagation()
+    closeLineCommentPopup()
+    openPointComments(track.id, point)
+  })
+  root.append(button)
+
+  const popup = new maplibregl.Popup({
+    closeButton: false,
+    className: 'all-tracks-3d__line-comment-card',
+    offset: 12,
+    maxWidth: '240px'
+  })
+    .setLngLat(lngLat)
+    .setDOMContent(root)
+
+  popup.on('close', () => {
+    if (lineCommentPopup === popup) lineCommentPopup = null
+  })
+  lineCommentPopup = popup
+  popup.addTo(map)
+}
+
+function destroyPointCommentMarkers() {
+  for (const marker of pointCommentMarkers.values()) marker.remove()
+
+  pointCommentMarkers.clear()
+}
+
+function updatePointCommentMarkers() {
+  destroyPointCommentMarkers()
+
+  if (!map || !maplibregl) return
+
+  const track = selectedTrack.value
+  if (!track) return
+
+  for (const point of summaryOf(track.id).points ?? []) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue
+
+    const element = document.createElement('button')
+
+    element.type = 'button'
+    element.className = 'all-tracks-3d__comment-marker'
+    element.textContent = String(point.count)
+    element.title = `Комментарии к точке: ${point.count}`
+    element.setAttribute('aria-label', `Комментарии к точке: ${point.count}`)
+    element.addEventListener('click', (event) => {
+      event.stopPropagation()
+      openPointComments(track.id, point)
+    })
+
+    const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+      .setLngLat([point.lon, point.lat])
+      .addTo(map)
+
+    pointCommentMarkers.set(
+      point.pointKey ?? `${point.lat},${point.lon}`,
+      marker
+    )
+  }
+}
+
+// Маркеры выбранного трека пересобираются при смене выделения, приходе сводки
+// и готовности карты
+watch(
+  [() => selectedId.value, () => commentSummaries.value, isMapReady],
+  () => updatePointCommentMarkers(),
+  { flush: 'post' }
+)
+
 // Трек под точкой экрана: queryRenderedFeatures по двум слоям линий
 function trackAt(point) {
   if (!map) return null
@@ -1106,7 +1316,7 @@ function clearHover() {
 }
 
 function onMapHover(event) {
-  if (!map) return
+  if (!map || lineCommentPopup) return
 
   const track = trackAt(event.point)
 
@@ -1133,12 +1343,29 @@ function onMapHover(event) {
   if (!hoverPopup.isOpen()) hoverPopup.addTo(map)
 }
 
-// Клик по линии выделяет трек и открывает карточку, клик по пустому месту — снимает
-function onMapClick(event) {
+// Клик по линии выделяет трек и открывает карточку, клик по пустому месту — снимает.
+// Повторный клик по уже выбранной линии открывает комментарий к точке на ней
+async function onMapClick(event) {
   const track = trackAt(event.point)
 
-  if (track) selectTrack(track.id)
-  else clearSelection()
+  if (!track) {
+    closeLineCommentPopup()
+    clearSelection()
+
+    return
+  }
+
+  if (selectedId.value === track.id) {
+    const segments = await ensureGeometry(track.id)
+    if (isUnmounted || selectedId.value !== track.id || !segments.length) return
+
+    openLineCommentPrompt(track, event.lngLat, segments)
+
+    return
+  }
+
+  closeLineCommentPopup()
+  selectTrack(track.id)
 }
 
 // Пролёт: точки выбранного трека докачиваем только по нажатию кнопки
@@ -1246,6 +1473,7 @@ function prepareView() {
   applySelection()
   createLabels()
   updatePhotoMarkers(true)
+  updatePointCommentMarkers()
   // Трек из адреса мог выделиться до поднятия карты — ставим камеру на него
   applyRouteTrack({ flyToSelected: true })
   startReliefTimer()
@@ -1356,6 +1584,8 @@ async function loadOverview() {
 // Смена пользователя (блок справа) или повторная загрузка: выделение и докачанные
 // точки прошлого набора треков больше не нужны
 function resetTrackState() {
+  closeLineCommentPopup()
+  closeCommentPanel()
   selectedId.value = null
   search.value = ''
   stopFlightAnim()
@@ -1735,6 +1965,8 @@ watch(viewTracks, (list) => {
   tracks.value = list
 
   if (selectedId.value && !list.some((track) => track.id === selectedId.value)) {
+    closeLineCommentPopup()
+    closeCommentPanel()
     selectedId.value = null
     stopFlightAnim()
   }
@@ -1838,6 +2070,8 @@ onBeforeUnmount(() => {
   clearHover()
   destroyLabels()
   destroyPhotoMarkers()
+  destroyPointCommentMarkers()
+  closeLineCommentPopup()
   window.removeEventListener('keydown', onLightboxKeydown)
   window.removeEventListener('keydown', onFullscreenKeydown)
   // Модалку или полный экран могли закрыть не мы: страница не должна остаться
@@ -2185,7 +2419,8 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Снимок на весь экран: открывается кликом по фото в превью. Стрелки листают
-         ту же ленту (снимки одного трека), что и стрелки в превью на карте -->
+         ту же ленту (снимки одного трека), что и стрелки в превью на карте.
+         Комментарии — прямо в этой модалке, справа от фото; на узком экране снизу -->
     <Teleport to="body">
       <div
         v-if="lightbox.photo"
@@ -2224,23 +2459,6 @@ onBeforeUnmount(() => {
           </svg>
         </button>
 
-        <figure class="all-tracks-3d__lightbox-figure">
-          <img
-            class="all-tracks-3d__lightbox-image"
-            :src="lightbox.photo.photoUrl"
-            :alt="lightbox.photo.caption ? `Фото: ${lightbox.photo.caption}` : 'Фото'"
-          >
-          <figcaption
-            v-if="lightbox.photo.caption || lightbox.total > 1"
-            class="all-tracks-3d__lightbox-caption"
-          >
-            <span v-if="lightbox.photo.caption">{{ lightbox.photo.caption }}</span>
-            <span v-if="lightbox.total > 1" class="all-tracks-3d__lightbox-counter">
-              {{ lightbox.position }} / {{ lightbox.total }}
-            </span>
-          </figcaption>
-        </figure>
-
         <button
           v-if="lightbox.next"
           type="button"
@@ -2259,8 +2477,50 @@ onBeforeUnmount(() => {
             />
           </svg>
         </button>
+
+        <div class="all-tracks-3d__lightbox-body" @click.self="closeLightbox">
+          <div class="all-tracks-3d__lightbox-stage" @click.self="closeLightbox">
+            <figure class="all-tracks-3d__lightbox-figure">
+              <img
+                class="all-tracks-3d__lightbox-image"
+                :src="lightbox.photo.photoUrl"
+                :alt="lightbox.photo.caption ? `Фото: ${lightbox.photo.caption}` : 'Фото'"
+              >
+              <figcaption
+                v-if="lightbox.photo.caption"
+                class="all-tracks-3d__lightbox-caption"
+              >
+                {{ lightbox.photo.caption }}
+              </figcaption>
+            </figure>
+          </div>
+
+          <div v-if="lightbox.photo.trackId" class="all-tracks-3d__lightbox-comments-pane">
+            <CommentPanel
+              embedded
+              :track-id="lightbox.photo.trackId"
+              target-type="photo"
+              :photo-id="lightbox.photo.id"
+              :photo="lightbox.photo"
+            />
+          </div>
+        </div>
       </div>
     </Teleport>
+
+    <!-- Обсуждение точки на выбранном треке: та же панель, что на обычной карте -->
+    <CommentPanel
+      v-if="commentPanel"
+      :key="commentPanelKey"
+      :track-id="commentPanel.trackId"
+      :target-type="commentPanel.targetType"
+      :point-key="commentPanel.pointKey ?? ''"
+      :lat="commentPanel.lat ?? null"
+      :lon="commentPanel.lon ?? null"
+      :distance-m="commentPanel.distanceM ?? null"
+      @close="closeCommentPanel"
+      @changed="onCommentsChanged"
+    />
 
     <!-- Редактор трека: свои точки на Leaflet, полноэкранный слой поверх страницы —
          его кнопка стоит в строке списка, как и на обычной карте. leaflet грузится
@@ -2380,7 +2640,6 @@ onBeforeUnmount(() => {
 
 .all-tracks-3d__action--primary {
   border-color: var(--coral);
-  background: var(--coral);
   color: var(--night);
   transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
@@ -2965,6 +3224,124 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
+/* Маркер точки с комментариями: коралловое облачко с числом, как на обычной карте */
+:global(.all-tracks-3d__comment-marker) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: var(--shadow-floating);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+:global(.all-tracks-3d__comment-marker::after) {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--coral);
+  border-right: 2px solid var(--surface);
+  border-bottom: 2px solid var(--surface);
+  content: '';
+  transform: translateX(-50%) rotate(45deg);
+}
+
+:global(.all-tracks-3d__comment-marker:hover) {
+  background: var(--lime);
+  transform: scale(1.08);
+}
+
+:global(.all-tracks-3d__comment-marker:hover::after) {
+  background: var(--lime);
+}
+
+:global(.all-tracks-3d__comment-marker:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Подсказка на линии «Комментировать это место»: стеклянная карточка */
+:global(.all-tracks-3d__line-comment-card .maplibregl-popup-content) {
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.55);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+  backdrop-filter: blur(8px);
+}
+
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-top .maplibregl-popup-tip),
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-top-left .maplibregl-popup-tip),
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) {
+  border-bottom-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-bottom .maplibregl-popup-tip),
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip),
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip) {
+  border-top-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-left .maplibregl-popup-tip) {
+  border-right-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.all-tracks-3d__line-comment-card.maplibregl-popup-anchor-right .maplibregl-popup-tip) {
+  border-left-color: rgba(248, 250, 252, 0.8);
+}
+
+:global(.all-tracks-3d__line-comment) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 6px;
+  font-family: var(--f);
+}
+
+:global(.all-tracks-3d__line-comment-hint) {
+  margin: 0;
+  color: var(--night);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+:global(.all-tracks-3d__line-comment-button) {
+  padding: 5px 10px;
+  border: 1px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+:global(.all-tracks-3d__line-comment-button:hover) {
+  filter: brightness(1.07);
+}
+
+:global(.all-tracks-3d__line-comment-button:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
 :global(.all-tracks-3d__photo-popup-list) {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -3062,6 +3439,7 @@ onBeforeUnmount(() => {
    Тёмный фон во весь экран, снимок по центру, стрелки по краям, крестик справа
    сверху. Кнопки — то же тёмное стекло, что и стрелки в превью на карте */
 .all-tracks-3d__lightbox {
+  --lightbox-max-h: min(calc(100dvh - 104px), 820px);
   position: fixed;
   inset: 0;
   z-index: 2600;
@@ -3070,36 +3448,71 @@ onBeforeUnmount(() => {
   justify-content: center;
   box-sizing: border-box;
   /* Место под крестик и стрелки: снимок не упирается в них */
-  padding: 64px 80px 48px;
+  padding: 64px 72px 40px;
   background: rgba(2, 6, 23, 0.92);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Снимок со стрелками слева, комментарии справа: одна модалка, без второй.
+   Высоту задаёт фото с подписью, панель комментариев тянется на ту же высоту */
+.all-tracks-3d__lightbox-body {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  width: fit-content;
+  max-width: min(1280px, 100%);
+  max-height: var(--lightbox-max-h);
+  min-height: 0;
+}
+
+.all-tracks-3d__lightbox-stage {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
 }
 
 .all-tracks-3d__lightbox-figure {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 12px;
+  width: fit-content;
   max-width: 100%;
-  max-height: 100%;
+  max-height: var(--lightbox-max-h);
   margin: 0;
+  min-height: 0;
 }
 
 .all-tracks-3d__lightbox-image {
   display: block;
+  flex: 0 1 auto;
+  width: auto;
+  height: auto;
   max-width: 100%;
-  max-height: calc(100vh - 140px);
-  border-radius: 10px;
+  max-height: calc(var(--lightbox-max-h) - 34px);
+  min-height: 0;
+  margin: 0;
+  border-radius: 10px 0 0 10px;
   object-fit: contain;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
 }
 
 .all-tracks-3d__lightbox-caption {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: center;
   gap: 4px 12px;
+  width: 0;
+  min-width: 100%;
   margin: 0;
   color: #e2e8f0;
   font-size: 14px;
@@ -3107,10 +3520,23 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.all-tracks-3d__lightbox-counter {
-  color: #94a3b8;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+.all-tracks-3d__lightbox-comments-pane {
+  position: relative;
+  display: flex;
+  flex: 0 0 min(360px, 34vw);
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 14px 14px 0;
+}
+
+/* Панель внутри абсолютная: она не увеличивает высоту модалки, а ровно
+   заполняет высоту фото с подписью */
+.all-tracks-3d__lightbox-comments-pane :deep(.comment-panel-overlay) {
+  position: absolute;
+  inset: 0;
+  z-index: auto;
 }
 
 .all-tracks-3d__lightbox-nav,
@@ -3138,11 +3564,11 @@ onBeforeUnmount(() => {
 }
 
 .all-tracks-3d__lightbox-nav--prev {
-  left: 16px;
+  left: 12px;
 }
 
 .all-tracks-3d__lightbox-nav--next {
-  right: 16px;
+  right: 12px;
 }
 
 .all-tracks-3d__lightbox-close {
@@ -3171,23 +3597,61 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
-/* На телефоне стрелки меньше и жмутся к краям: место дороже */
-@media (max-width: 640px) {
+/* На узком экране фото сверху, комментарии снизу, стрелки меньше и жмутся к краям */
+@media (max-width: 860px) {
   .all-tracks-3d__lightbox {
-    padding: 64px 8px 40px;
+    align-items: stretch;
+    padding: 56px 8px 12px;
   }
 
+  .all-tracks-3d__lightbox-body {
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    width: 100%;
+    height: calc(100dvh - 68px);
+    max-height: none;
+  }
+
+  .all-tracks-3d__lightbox-stage {
+    flex: 1 1 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .all-tracks-3d__lightbox-figure {
+    height: 100%;
+    max-height: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .all-tracks-3d__lightbox-image {
+    max-height: calc(100% - 26px);
+    border-radius: 10px 10px 0 0;
+  }
+
+  .all-tracks-3d__lightbox-comments-pane {
+    flex: 1 1 0;
+    align-self: stretch;
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+  }
+
+  /* На узком экране стрелки уходят в верхнюю полосу, вне блоков фото и комментариев */
   .all-tracks-3d__lightbox-nav {
+    top: 8px;
     width: 40px;
     height: 40px;
+    transform: none;
   }
 
   .all-tracks-3d__lightbox-nav--prev {
-    left: 8px;
+    left: 12px;
   }
 
   .all-tracks-3d__lightbox-nav--next {
-    right: 8px;
+    right: 64px;
   }
 }
 

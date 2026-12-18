@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import {
+  check,
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn
+} from 'drizzle-orm/sqlite-core'
 
 // Схема базы SQLite (файл из DATABASE_PATH, по умолчанию data/app.db).
 // Даты храним текстом ISO в UTC: строки такого вида можно сравнивать и сортировать
@@ -292,3 +301,136 @@ export const waitlist = sqliteTable(
 )
 
 export type WaitlistEntry = typeof waitlist.$inferSelect
+
+// Комментарии к фото и точкам трека. У цели два вида:
+// photo — комментарий висит на фото (photo_id заполнен), point — на точке трека
+// (заполнены lat, lon и distance_m — расстояние от начала трека в метрах).
+// Ответы только одним уровнем: parent_id ссылается на корневой комментарий.
+// Удаление мягкое (deleted_at): у корня с ответами вместо текста показывается
+// «Комментарий удалён», а сами ответы остаются. Автор при удалении аккаунта
+// обнуляется (set null), комментарий остаётся с подписью «Удалённый пользователь».
+export const comments = sqliteTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    trackId: text('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    targetType: text('target_type').notNull(),
+    photoId: text('photo_id').references(() => photos.id, { onDelete: 'cascade' }),
+    lat: real('lat'),
+    lon: real('lon'),
+    distanceM: real('distance_m'),
+    parentId: text('parent_id').references((): AnySQLiteColumn => comments.id, {
+      onDelete: 'cascade'
+    }),
+    text: text('text').notNull(),
+    createdAt: text('created_at').notNull(),
+    editedAt: text('edited_at'),
+    deletedAt: text('deleted_at')
+  },
+  (table) => [
+    index('comments_track_id_idx').on(table.trackId),
+    index('comments_photo_id_idx').on(table.photoId),
+    index('comments_parent_id_idx').on(table.parentId),
+    check(
+      'comments_photo_target_check',
+      sql`${table.targetType} <> 'photo' OR ${table.photoId} IS NOT NULL`
+    ),
+    check(
+      'comments_point_target_check',
+      sql`${table.targetType} <> 'point' OR (${table.lat} IS NOT NULL AND ${table.lon} IS NOT NULL AND ${table.distanceM} IS NOT NULL)`
+    )
+  ]
+)
+
+export type Comment = typeof comments.$inferSelect
+
+// Закреплённый комментарий: владелец трека закрепляет один корневой комментарий
+// на цель (фото или точку). Цель — строка target_key: `photo:<id>` или
+// `point:<lat>,<lon>`; уникальный индекс не даёт закрепить два на одну цель
+export const commentPins = sqliteTable(
+  'comment_pins',
+  {
+    id: text('id').primaryKey(),
+    trackId: text('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    targetKey: text('target_key').notNull(),
+    commentId: text('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('comment_pins_track_target_unique').on(table.trackId, table.targetKey),
+    index('comment_pins_comment_id_idx').on(table.commentId)
+  ]
+)
+
+export type CommentPin = typeof commentPins.$inferSelect
+
+// Жалобы на комментарии: одна жалоба от пользователя на комментарий. Текст
+// жалобы необязателен; повторная отправка тем же человеком не плодит строки
+export const commentReports = sqliteTable(
+  'comment_reports',
+  {
+    id: text('id').primaryKey(),
+    commentId: text('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    reporterId: text('reporter_id').references(() => users.id, { onDelete: 'set null' }),
+    reason: text('reason'),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('comment_reports_comment_reporter_unique').on(table.commentId, table.reporterId),
+    index('comment_reports_comment_id_idx').on(table.commentId)
+  ]
+)
+
+export type CommentReport = typeof commentReports.$inferSelect
+
+// Уведомления: пока только запись в базе и счётчик в шапке, без писем и push.
+// type — comment (новый комментарий к треку) или reply (ответ на комментарий).
+// Читаются пометкой read_at; при удалении трека/комментария уходят каскадом
+export const notifications = sqliteTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    trackId: text('track_id').references(() => tracks.id, { onDelete: 'cascade' }),
+    commentId: text('comment_id').references(() => comments.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    readAt: text('read_at')
+  },
+  (table) => [
+    index('notifications_user_id_idx').on(table.userId),
+    index('notifications_user_unread_idx').on(table.userId, table.readAt)
+  ]
+)
+
+export type Notification = typeof notifications.$inferSelect
+
+// Заблокированные для комментариев пользователи: запись создаёт админ, а
+// комментарии такому человеку сервер не даёт отправлять. Отдельная таблица —
+// существующую users не меняем
+export const userBlocks = sqliteTable(
+  'user_blocks',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    blockedBy: text('blocked_by').references(() => users.id, { onDelete: 'set null' }),
+    reason: text('reason'),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [index('user_blocks_blocked_by_idx').on(table.blockedBy)]
+)
+
+export type UserBlock = typeof userBlocks.$inferSelect

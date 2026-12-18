@@ -45,7 +45,8 @@ function draftOf(userRow) {
     drafts[userRow.id] = {
       plan: userRow.plan,
       planUntil: planUntilInput(userRow.planUntil),
-      isAdmin: userRow.isAdmin
+      isAdmin: userRow.isAdmin,
+      blocked: userRow.blocked === true
     }
     messages[userRow.id] = ''
   }
@@ -98,7 +99,12 @@ async function saveUser(userRow) {
     // Пустая дата — план без срока; сервер поймёт null как «бессрочно»
     const response = await $fetch(`/api/admin/users/${userRow.id}`, {
       method: 'PATCH',
-      body: { plan: draft.plan, planUntil: draft.planUntil || null, isAdmin: draft.isAdmin }
+      body: {
+        plan: draft.plan,
+        planUntil: draft.planUntil || null,
+        isAdmin: draft.isAdmin,
+        blocked: draft.blocked
+      }
     })
 
     const index = users.value.findIndex((item) => item.id === userRow.id)
@@ -109,6 +115,7 @@ async function saveUser(userRow) {
         plan: response.user.plan,
         planUntil: response.user.planUntil,
         isAdmin: response.user.isAdmin,
+        blocked: response.user.blocked === true,
         // Платный план с прошедшей датой сервер считает истёкшим
         paid: response.user.plan === 'paid' && (!response.user.planUntil || Date.parse(response.user.planUntil) > Date.now())
       }
@@ -166,6 +173,7 @@ onMounted(async () => {
                   <th>План</th>
                   <th>Оплачен до</th>
                   <th>Админ</th>
+                  <th>Блок комментариев</th>
                   <th />
                 </tr>
               </thead>
@@ -186,6 +194,13 @@ onMounted(async () => {
                   </td>
                   <td>
                     <input v-model="draftOf(row).isAdmin" type="checkbox">
+                  </td>
+                  <td>
+                    <input
+                      v-model="draftOf(row).blocked"
+                      type="checkbox"
+                      :aria-label="`Заблокировать комментарии пользователя ${row.username}`"
+                    >
                   </td>
                   <td class="admin-page__cell-actions">
                     <button

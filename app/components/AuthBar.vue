@@ -9,15 +9,63 @@ const isLoggingOut = ref(false)
 // его ждут. Очередь общая с профилем (composables/useJoinRequests.js)
 const { requests: joinRequests, loadJoinRequests, resetJoinRequests } = useJoinRequests()
 
+// Уведомления о комментариях и ответах: пока только запись в базе и счётчик
+// в шапке, без писем и push
+const {
+  items: notifications,
+  unread: unreadNotifications,
+  loadNotifications,
+  markAllRead,
+  resetNotifications
+} = useNotifications()
+const isNotificationsOpen = ref(false)
+const notificationsWrap = ref(null)
+
+function toggleNotifications() {
+  isNotificationsOpen.value = !isNotificationsOpen.value
+
+  if (!isNotificationsOpen.value) return
+
+  loadNotifications({ force: true }).then(() => markAllRead())
+}
+
+function notificationLink(item) {
+  return { path: '/map', query: { track: item.trackId } }
+}
+
+function onDocumentClick(event) {
+  if (!isNotificationsOpen.value) return
+  if (notificationsWrap.value?.contains(event.target)) return
+
+  isNotificationsOpen.value = false
+}
+
+function onDocumentKeydown(event) {
+  if (event.key === 'Escape') isNotificationsOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onDocumentKeydown)
+})
+
 watch(
   user,
   (value) => {
     if (!value) {
       resetJoinRequests()
+      resetNotifications()
+      isNotificationsOpen.value = false
       return
     }
 
     loadJoinRequests(true)
+    loadNotifications()
   },
   { immediate: true }
 )
@@ -74,6 +122,55 @@ async function logout() {
             {{ joinRequests.length }}
           </span>
         </NuxtLink>
+        <div ref="notificationsWrap" class="auth-bar__notifications">
+          <button
+            type="button"
+            class="auth-bar__link auth-bar__notifications-toggle"
+            aria-haspopup="true"
+            :aria-expanded="isNotificationsOpen"
+            @click="toggleNotifications"
+          >
+            Уведомления
+            <span
+              v-if="unreadNotifications"
+              class="auth-bar__badge"
+              :aria-label="`Непрочитанных уведомлений: ${unreadNotifications}`"
+            >
+              {{ unreadNotifications }}
+            </span>
+          </button>
+          <div
+            v-if="isNotificationsOpen"
+            class="auth-bar__notifications-panel"
+            role="region"
+            aria-label="Уведомления"
+          >
+            <p v-if="!notifications.length" class="auth-bar__notifications-empty">
+              Пока нет уведомлений
+            </p>
+            <ul v-else class="auth-bar__notifications-list">
+              <li v-for="item in notifications" :key="item.id">
+                <NuxtLink
+                  class="auth-bar__notification"
+                  :to="notificationLink(item)"
+                  @click="isNotificationsOpen = false"
+                >
+                  <span class="auth-bar__notification-title">
+                    {{
+                      item.type === 'reply'
+                        ? `${item.actorName} ответил на ваш комментарий`
+                        : `${item.actorName} оставил комментарий`
+                    }}
+                  </span>
+                  <span class="auth-bar__notification-track">{{ item.trackName }}</span>
+                  <span v-if="item.commentText" class="auth-bar__notification-text">
+                    {{ item.commentText }}
+                  </span>
+                </NuxtLink>
+              </li>
+            </ul>
+          </div>
+        </div>
         <button type="button" class="auth-bar__button" :disabled="isLoggingOut" @click="logout">
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
@@ -241,5 +338,97 @@ async function logout() {
 
 .auth-bar__link--login:active {
   transform: translateY(0);
+}
+
+/* Уведомления: кнопка в шапке и выпадающий список под ней */
+.auth-bar__notifications {
+  position: relative;
+}
+
+.auth-bar__notifications-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-bar__notifications-toggle:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.auth-bar__notifications-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: min(320px, calc(100vw - 32px));
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-floating);
+}
+
+.auth-bar__notifications-empty {
+  margin: 0;
+  padding: 10px;
+  color: var(--stone);
+  font-size: 13px;
+}
+
+.auth-bar__notifications-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-bar__notification {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: var(--night);
+  text-decoration: none;
+}
+
+.auth-bar__notification:hover {
+  background: var(--surface-soft);
+}
+
+.auth-bar__notification:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.auth-bar__notification-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-bar__notification-track,
+.auth-bar__notification-text {
+  color: var(--stone);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.auth-bar__notification-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

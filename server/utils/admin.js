@@ -13,6 +13,7 @@ import {
   planInfo,
   widgetViewTotals
 } from './widgets'
+import { isUserBlocked, setUserBlocked } from './userBlocks'
 
 export const ADMIN_PLANS = [PLAN_FREE, PLAN_PAID]
 
@@ -38,6 +39,7 @@ export function listAdminUsers() {
       planUntil: plan.planUntil,
       paid: plan.paid,
       isAdmin: isAdminUser(user),
+      blocked: isUserBlocked(user.id),
       tracksCount: Number(tracksCount) || 0,
       widgetsCount: widgetCounts.get(user.id) ?? 0
     }
@@ -60,13 +62,16 @@ export function readPlanUntil(value) {
   return { ok: true, planUntil: new Date(time).toISOString() }
 }
 
-// Правка доступа: тариф, срок и флажок админа. Возвращаем обновлённую строку
-export function updateUserAccess(id, input) {
+// Правка доступа: тариф, срок, флажок админа и блокировка комментариев.
+// Блокировка лежит в отдельной таблице user_blocks — существующую users не
+// меняем, а в ответ и список добавляется флаг blocked
+export function updateUserAccess(id, input, adminId = null) {
   const user = db.select().from(users).where(eq(users.id, String(id ?? ''))).get()
 
   if (!user) return { status: 'not-found' }
 
   const patch = {}
+  const hasBlocked = input?.blocked !== undefined
 
   if (input?.plan !== undefined) {
     if (!ADMIN_PLANS.includes(input.plan)) return { status: 'bad-plan' }
@@ -84,13 +89,21 @@ export function updateUserAccess(id, input) {
 
   if (input?.isAdmin !== undefined) patch.isAdmin = Boolean(input.isAdmin)
 
-  if (!Object.keys(patch).length) return { status: 'empty' }
+  if (!Object.keys(patch).length && !hasBlocked) return { status: 'empty' }
 
-  db.update(users).set(patch).where(eq(users.id, user.id)).run()
+  if (Object.keys(patch).length) {
+    db.update(users).set(patch).where(eq(users.id, user.id)).run()
+  }
+
+  if (hasBlocked) setUserBlocked(user.id, Boolean(input.blocked), adminId)
 
   const updated = { ...user, ...patch }
+  const blocked = hasBlocked ? Boolean(input.blocked) : isUserBlocked(user.id)
 
-  return { status: 'ok', user: { ...updated, isAdmin: isAdminUser(updated) } }
+  return {
+    status: 'ok',
+    user: { ...updated, isAdmin: isAdminUser(updated), blocked }
+  }
 }
 
 // Все виджеты: кто клиент, какие домены, сколько показов всего

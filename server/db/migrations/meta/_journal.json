@@ -57,6 +57,13 @@
       "when": 1797586288570,
       "tag": "0007_fresh_puma",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797611648621,
+      "tag": "0008_white_scorpion",
+      "breakpoints": true
     }
   ]
 }
