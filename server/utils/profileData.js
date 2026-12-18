@@ -11,7 +11,7 @@ import { publicUserProfileFields } from './profilePublic'
 
 export const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000
 export const PROFILE_TRACKS_PAGE_SIZE = 12
-export const PROFILE_PHOTOS_PAGE_SIZE = 12
+export const PROFILE_PHOTOS_PAGE_SIZE = 14
 
 // География пока под флагом: в базе нет справочника регионов. Когда появится
 // справочник или обратный геокодер, здесь включим флаг и группировку координат.

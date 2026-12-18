@@ -356,7 +356,7 @@ watch(
             </div>
 
             <p v-else-if="isEmpty" class="comment-panel__empty">
-              Пока никто не спрашивал. Задайте вопрос об этом месте
+              Коментариев пока нет
             </p>
 
             <template v-else>
@@ -408,7 +408,7 @@ watch(
                   rows="3"
                   :maxlength="COMMENT_MAX_LENGTH"
                   :disabled="isSending"
-                  :placeholder="replyTo ? 'Ваш ответ…' : 'Задайте вопрос об этом месте…'"
+                  :placeholder="replyTo ? 'Ваш ответ…' : 'Оставить коментарий…'"
                   @keydown.ctrl.enter.prevent="submit"
                   @keydown.meta.enter.prevent="submit"
                   @focus="ensureFormVisible"

@@ -84,6 +84,8 @@ const tracksLoading = ref(false)
 const moreTracksLoading = ref(false)
 const photosData = ref({ photos: [], total: 0, nextCursor: null })
 const morePhotosLoading = ref(false)
+// Фото, открытое в модалке на весь экран: null — модалка закрыта
+const lightboxPhoto = ref(null)
 
 function applyPageData(data) {
   statsYear.value = 'all'
@@ -94,6 +96,7 @@ function applyPageData(data) {
   pendingTracks.value = tracksData.value.pendingTracks ?? []
   privateTracks.value = tracksData.value.privateTracks ?? []
   photosData.value = data?.photos ?? { photos: [], total: 0, nextCursor: null }
+  lightboxPhoto.value = null
 }
 
 watch(pageData, applyPageData, { immediate: true })
@@ -182,8 +185,8 @@ function trackLink(track) {
   }
 }
 
-function photoLink(photo) {
-  return { path: '/map', query: { user: username.value, track: photo.trackId, photo: photo.id } }
+function openPhoto(photo) {
+  lightboxPhoto.value = photo
 }
 
 function formatPhotoDate(value) {
@@ -455,12 +458,13 @@ useHead(() => ({
         </div>
         <p v-if="!photosData.photos.length" class="profile-panel__empty">Пока нет фото</p>
         <div v-else class="profile-photos">
-          <NuxtLink
+          <button
             v-for="photo in photosData.photos"
             :key="photo.id"
+            type="button"
             class="profile-photos__item"
-            :to="photoLink(photo)"
-            :aria-label="`Открыть фото${photo.trackName ? ` из трека ${photo.trackName}` : ''} на карте`"
+            :aria-label="`Открыть фото${photo.trackName ? ` из трека ${photo.trackName}` : ''}`"
+            @click="openPhoto(photo)"
           >
             <img
               class="profile-photos__image"
@@ -473,7 +477,7 @@ useHead(() => ({
               <span v-if="photo.takenAt">{{ formatPhotoDate(photo.takenAt) }}</span>
               <span v-if="photo.trackName">{{ photo.trackName }}</span>
             </span>
-          </NuxtLink>
+          </button>
         </div>
         <div v-if="photosData.nextCursor" class="profile-more">
           <button
@@ -567,6 +571,13 @@ useHead(() => ({
           </article>
         </div>
       </section>
+
+      <PhotoLightbox
+        v-if="lightboxPhoto"
+        v-model:photo="lightboxPhoto"
+        :photos="photosData.photos"
+        @close="lightboxPhoto = null"
+      />
 
       <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-achievements-title">
         <h2 id="profile-achievements-title" class="profile-panel__title">Достижения без накрутки</h2>
@@ -932,13 +943,17 @@ useHead(() => ({
 .profile-photos__item {
   position: relative;
   display: block;
+  width: 100%;
   aspect-ratio: 1;
+  padding: 0;
   overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: 14px;
   background: var(--surface-soft);
   color: var(--night);
-  text-decoration: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .profile-photos__image {
