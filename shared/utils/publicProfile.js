@@ -43,10 +43,11 @@ export const PROFILE_VISIBILITY_LABELS = {
   [PROFILE_VISIBILITY_HIDDEN]: 'Скрыт'
 }
 
-export const PROFILE_LINK_KINDS = ['telegram', 'vk', 'website']
+export const PROFILE_LINK_KINDS = ['telegram', 'vk', 'instagram', 'website']
 export const PROFILE_LINK_LABELS = {
   telegram: 'Telegram',
   vk: 'VK',
+  instagram: 'Instagram',
   website: 'Сайт'
 }
 
@@ -114,7 +115,7 @@ export function normalizeDisplayName(value) {
   return String(value ?? '').trim().slice(0, NAME_MAX_LENGTH)
 }
 
-// Ссылка должна быть безопасной для href: только http(s), telegram и vk
+// Ссылка должна быть безопасной для href: только http(s), telegram, vk и instagram
 export function normalizeProfileLink(link) {
   if (!link || typeof link !== 'object') return null
 
@@ -125,6 +126,7 @@ export function normalizeProfileLink(link) {
   if (!/^https?:\/\//i.test(url)) {
     if (kind === 'telegram') url = `https://t.me/${url.replace(/^@/, '')}`
     else if (kind === 'vk') url = `https://vk.com/${url.replace(/^@/, '')}`
+    else if (kind === 'instagram') url = `https://instagram.com/${url.replace(/^@/, '')}`
     else return null
   }
 

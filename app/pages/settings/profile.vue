@@ -599,7 +599,7 @@ onBeforeUnmount(() => {
               Добавить ссылку
             </button>
           </div>
-          <p class="settings-hint">Telegram, VK или сайт — не больше трёх ссылок.</p>
+          <p class="settings-hint">Telegram, VK, Instagram или сайт — не больше трёх ссылок.</p>
           <div v-for="(link, index) in links" :key="index" class="settings-link-row">
             <select
               v-model="link.kind"
@@ -609,6 +609,7 @@ onBeforeUnmount(() => {
             >
               <option value="telegram">Telegram</option>
               <option value="vk">VK</option>
+              <option value="instagram">Instagram</option>
               <option value="website">Сайт</option>
             </select>
             <input

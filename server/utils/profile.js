@@ -176,7 +176,7 @@ export function parseLinksInput(value) {
   const filled = value.filter((item) => String(item?.url ?? '').trim()).length
 
   if (links.length !== filled) {
-    return { ok: false, message: 'Проверьте ссылки: нужны http(s)-адреса, Telegram или VK' }
+    return { ok: false, message: 'Проверьте ссылки: нужны http(s)-адреса, Telegram, VK или Instagram' }
   }
 
   return { ok: true, links }

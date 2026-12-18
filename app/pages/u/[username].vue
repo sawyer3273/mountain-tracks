@@ -207,10 +207,26 @@ function formatPhotoDate(value) {
   return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium' }).format(date)
 }
 
+function linkName(link) {
+  if (link.kind === 'website') {
+    return link.url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+  }
+
+  let path = ''
+  try {
+    path = new URL(link.url).pathname
+  } catch {
+    path = ''
+  }
+  const handle = path.split('/').filter(Boolean)[0] || ''
+  if (!handle) return PROFILE_LINK_LABELS[link.kind] || 'Ссылка'
+
+  return link.kind === 'vk' ? handle : `@${handle}`
+}
+
 function linkLabel(link) {
-  const labels = { telegram: 'Telegram', vk: 'VK', website: 'Сайт' }
-  if (link.kind !== 'website') return labels[link.kind] || 'Ссылка'
-  return link.url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+  if (link.kind === 'website') return linkName(link)
+  return `${PROFILE_LINK_LABELS[link.kind] || 'Ссылка'}: ${linkName(link)}`
 }
 
 const origin = useRequestURL().origin
@@ -333,11 +349,72 @@ useHead(() => ({
               v-for="link in profile.links"
               :key="link.url"
               class="profile-header__link"
+              :class="link.kind !== 'website' ? `profile-header__link--${link.kind}` : ''"
               :href="link.url"
+              :title="linkLabel(link)"
+              :aria-label="linkLabel(link)"
               target="_blank"
               rel="noopener noreferrer nofollow"
             >
-              {{ linkLabel(link) }}
+              <svg
+                v-if="link.kind === 'telegram'"
+                class="profile-header__link-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path
+                  d="M21.9 4.4 2.9 11.7c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 11.3-7.1c.5-.3 1-.1.6.2l-9.2 8.3-.3 4.9c.5 0 .7-.2 1-.5l2.4-2.3 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.5c.3-1.3-.5-1.9-1.4-1.5Z"
+                  fill="currentColor"
+                />
+              </svg>
+              <svg
+                v-else-if="link.kind === 'vk'"
+                class="profile-header__link-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <rect
+                  x="2.5"
+                  y="2.5"
+                  width="19"
+                  height="19"
+                  rx="5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                />
+                <text
+                  x="12"
+                  y="15.6"
+                  text-anchor="middle"
+                  font-family="Arial, sans-serif"
+                  font-size="9"
+                  font-weight="700"
+                  fill="currentColor"
+                >
+                  VK
+                </text>
+              </svg>
+              <svg
+                v-else-if="link.kind === 'instagram'"
+                class="profile-header__link-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <rect
+                  x="3"
+                  y="3"
+                  width="18"
+                  height="18"
+                  rx="5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                />
+                <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2" />
+                <circle cx="17.2" cy="6.8" r="1.2" fill="currentColor" />
+              </svg>
+              <span>{{ linkName(link) }}</span>
             </a>
           </div>
         </div>
@@ -796,11 +873,32 @@ useHead(() => ({
 }
 
 .profile-header__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
   text-decoration: none;
   overflow-wrap: anywhere;
+}
+
+.profile-header__link-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.profile-header__link--telegram {
+  color: #229ed9;
+}
+
+.profile-header__link--vk {
+  color: #0077ff;
+}
+
+.profile-header__link--instagram {
+  color: #e4405f;
 }
 
 .profile-header__link:hover {

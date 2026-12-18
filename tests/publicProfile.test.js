@@ -52,6 +52,10 @@ test('ссылки профиля: только безопасные схемы 
     kind: 'vk',
     url: 'https://vk.com/id1'
   })
+  assert.deepEqual(normalizeProfileLink({ kind: 'instagram', url: '@trek.ru' }), {
+    kind: 'instagram',
+    url: 'https://instagram.com/trek.ru'
+  })
   assert.equal(normalizeProfileLink({ kind: 'website', url: 'example.com' }), null)
   assert.equal(normalizeProfileLink({ kind: 'website', url: 'javascript:alert(1)' }), null)
   assert.equal(normalizeProfileLink({ kind: 'website', url: 'https://user:pass@example.com' }), null)
