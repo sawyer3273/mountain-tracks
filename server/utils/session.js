@@ -1,8 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
+import { eq } from 'drizzle-orm'
 import { profileWeightKg } from '#shared/utils/profile'
+import { normalizeProfileVisibility, normalizeUsername, parseProfileLinks } from '#shared/utils/publicProfile'
 import { isAdminUser } from './admins'
-import { deleteSession, findActiveSession, findUserById, insertSession } from './db'
+import { db, deleteSession, findActiveSession, findUserById, insertSession, usernameHistory } from './db'
+import { avatarUrlFor, displayNameOf } from './profilePublic'
 import { planInfo } from './widgets'
 
 export const SESSION_COOKIE = 'mt_session'
@@ -116,7 +119,17 @@ export async function getSessionUser(event) {
 export function toPublicUser(user) {
   if (!user) return null
 
-  return { id: user.id, username: user.login, createdAt: user.createdAt }
+  const visibility = normalizeProfileVisibility(user.profileVisibility)
+
+  return {
+    id: user.id,
+    username: user.username || user.login,
+    name: displayNameOf(user),
+    avatarUrl: avatarUrlFor(user, 256),
+    // Скрытый профиль не должен превращаться в ссылку в списках и на карте
+    profileHidden: visibility === 'hidden',
+    createdAt: user.createdAt
+  }
 }
 
 // Свои данные: email и вес показываем только владельцу аккаунта, в списках
@@ -138,6 +151,32 @@ export function toOwnUser(user) {
     planUntil: plan.planUntil,
     // Платный план активен: можно создавать виджеты для встраивания
     widgetsAllowed: plan.paid,
-    isAdmin: isAdminUser(user)
+    isAdmin: isAdminUser(user),
+    // Поля публичного профиля для страницы настроек и предпросмотра
+    login: user.login,
+    displayName: user.displayName ?? '',
+    bio: user.bio ?? '',
+    region: user.region ?? '',
+    links: parseProfileLinks(user.links),
+    avatarUrl64: avatarUrlFor(user, 64),
+    avatarUrl512: avatarUrlFor(user, 512),
+    profileVisibility: normalizeProfileVisibility(user.profileVisibility),
+    showCalendar: user.showCalendar !== false,
+    showMap: user.showMap !== false,
+    showRegion: user.showRegion !== false,
+    showStats: user.showStats !== false,
+    // Пользователю со сгенерированным из логина username предложим выбрать свой.
+    // Если он уже менял username (есть запись в истории), напоминание больше не нужно
+    needsUsernameReview: Boolean(
+      user.username &&
+        user.login &&
+        normalizeUsername(user.username) !== normalizeUsername(user.login) &&
+        !db
+          .select({ id: usernameHistory.id })
+          .from(usernameHistory)
+          .where(eq(usernameHistory.userId, user.id))
+          .limit(1)
+          .get()
+    )
   }
 }

@@ -199,16 +199,24 @@ function sharedTracksOf(userId, excludeIds = []) {
 
   const statuses = new Map(parts.map((part) => [part.trackId, part.status]))
   const rows = db
-    .select({ track: tracksTable, ownerName: usersTable.login })
+    .select({
+      track: tracksTable,
+      ownerLogin: usersTable.login,
+      ownerDisplayName: usersTable.displayName,
+      ownerUsername: usersTable.username,
+      ownerVisibility: usersTable.profileVisibility
+    })
     .from(tracksTable)
     .innerJoin(usersTable, eq(usersTable.id, tracksTable.userId))
     .where(inArray(tracksTable.id, [...statuses.keys()]))
     .all()
 
-  return rows.map(({ track, ownerName }) => ({
+  return rows.map(({ track, ownerLogin, ownerDisplayName, ownerUsername, ownerVisibility }) => ({
     ...rowToTrack(track),
     ownerId: track.userId,
-    ownerName,
+    ownerName: ownerDisplayName || ownerLogin,
+    ownerUsername: ownerUsername ?? null,
+    ownerProfileHidden: ownerVisibility === 'hidden',
     participationStatus: statuses.get(track.id) ?? null
   }))
 }
@@ -236,6 +244,9 @@ const SEARCH_COLUMNS = {
   id: tracksTable.id,
   ownerId: tracksTable.userId,
   ownerName: usersTable.login,
+  ownerDisplayName: usersTable.displayName,
+  ownerUsername: usersTable.username,
+  ownerProfileVisibility: usersTable.profileVisibility,
   name: tracksTable.name,
   startedAt: tracksTable.startedAt,
   dateSource: tracksTable.dateSource,
@@ -288,11 +299,17 @@ export function searchTracks(query, { limit = SEARCH_TRACKS_LIMIT } = {}) {
     query: term,
     total,
     limit: capped,
-    tracks: rows.map(({ ownerId, ownerName, ...row }) => ({
-      ...toPublicMeta(rowToTrack(row)),
-      ownerId,
-      ownerName
-    }))
+    tracks: rows.map((row) => {
+      const { ownerId, ownerName, ownerDisplayName, ownerUsername, ownerProfileVisibility, ...rest } = row
+
+      return {
+        ...toPublicMeta(rowToTrack(rest)),
+        ownerId,
+        ownerName: ownerDisplayName || ownerName,
+        ownerUsername: ownerUsername ?? null,
+        ownerProfileHidden: ownerProfileVisibility === 'hidden'
+      }
+    })
   }
 }
 
@@ -356,6 +373,9 @@ export async function tracksInBbox({
       id: tracksTable.id,
       ownerId: tracksTable.userId,
       ownerName: usersTable.login,
+      ownerDisplayName: usersTable.displayName,
+      ownerUsername: usersTable.username,
+      ownerProfileVisibility: usersTable.profileVisibility,
       name: tracksTable.name,
       startedAt: tracksTable.startedAt,
       distanceKm: tracksTable.distanceKm,
@@ -398,7 +418,9 @@ export async function tracksInBbox({
     tracks.push({
       id: row.id,
       ownerId: row.ownerId,
-      ownerName: row.ownerName,
+      ownerName: row.ownerDisplayName || row.ownerName,
+      ownerUsername: row.ownerUsername ?? null,
+      ownerProfileHidden: row.ownerProfileVisibility === 'hidden',
       name: row.name,
       startedAt: trackDateIso(row.startedAt),
       distanceKm: finiteOrNull(row.distanceKm) ?? 0,
@@ -487,6 +509,8 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
     if (track.ownerId !== userId) {
       meta.ownerId = track.ownerId
       meta.ownerName = track.ownerName
+      meta.ownerUsername = track.ownerUsername ?? null
+      meta.ownerProfileHidden = Boolean(track.ownerProfileHidden)
     }
 
     return meta

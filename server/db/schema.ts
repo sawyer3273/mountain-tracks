@@ -37,13 +37,53 @@ export const users = sqliteTable(
     // Админ открывает /admin: пользователи, планы, виджеты и счётчик показов.
     // Bootstrap-админов можно задать и переменной окружения ADMIN_LOGINS
     isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false),
+    // Публичный профиль: username отдельно от логина входа, чтобы старые логины
+    // с точками и длиннее 24 символов продолжали работать. null — ещё не назначен
+    // (для существующих пользователей его заполняет миграция/бэкфилл при старте)
+    username: text('username'),
+    displayName: text('display_name'),
+    bio: text('bio'),
+    region: text('region'),
+    // JSON-массив не больше чем из трёх ссылок: [{ kind, url }]
+    links: text('links').notNull().default('[]'),
+    // Префикс ключей аватара в S3: avatars/<userId>/<uuid>. Варианты -64/-256/-512.webp
+    avatarKey: text('avatar_key'),
+    // public — профиль виден всем, members — только вошедшим, hidden — скрыт
+    profileVisibility: text('profile_visibility').notNull().default('public'),
+    showCalendar: integer('show_calendar', { mode: 'boolean' }).notNull().default(true),
+    showMap: integer('show_map', { mode: 'boolean' }).notNull().default(true),
+    showRegion: integer('show_region', { mode: 'boolean' }).notNull().default(true),
+    showStats: integer('show_stats', { mode: 'boolean' }).notNull().default(true),
     createdAt: text('created_at').notNull()
   },
   (table) => [
     uniqueIndex('users_login_unique').on(sql`lower(${table.login})`),
-    uniqueIndex('users_email_unique').on(table.email)
+    uniqueIndex('users_email_unique').on(table.email),
+    uniqueIndex('users_username_unique').on(sql`lower(${table.username})`)
   ]
 )
+
+// История смены username: старый адрес /u/<username> ещё 30 дней отдаёт 301 на
+// новый, а само имя всё это время нельзя занять другому пользователю
+export const usernameHistory = sqliteTable(
+  'username_history',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    username: text('username').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [
+    index('username_history_username_idx').on(sql`lower(${table.username})`),
+    index('username_history_user_id_idx').on(table.userId),
+    index('username_history_expires_at_idx').on(table.expiresAt)
+  ]
+)
+
+export type UsernameHistoryEntry = typeof usernameHistory.$inferSelect
 
 export const sessions = sqliteTable(
   'sessions',

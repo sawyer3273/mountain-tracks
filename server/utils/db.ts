@@ -2,13 +2,19 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import Database from 'better-sqlite3'
-import { and, eq, lt, ne, sql } from 'drizzle-orm'
+import { and, eq, gt, lt, ne, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+import {
+  isReservedUsername,
+  normalizeUsername,
+  usernameBaseFromLogin
+} from '#shared/utils/publicProfile'
 import {
   passwordResetTokens,
   sessions,
   trackParticipants,
   tracks,
+  usernameHistory,
   users
 } from '../db/schema.ts'
 
@@ -89,6 +95,52 @@ export function findUserByEmail(email: string): UserRecord | null {
   return db.select().from(users).where(eq(users.email, normalized)).get() ?? null
 }
 
+// Свободен ли username: учитываем и живых пользователей, и историю смены имён,
+// которая держит старое имя за владельцем ещё 30 дней. Сравнение без учёта регистра
+export function isUsernameTaken(username: string, excludeUserId: string | null = null): boolean {
+  const normalized = normalizeUsername(username)
+  if (!normalized) return true
+
+  const existing = db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.username}) = ${normalized}`)
+    .get()
+
+  if (existing && existing.id !== excludeUserId) return true
+
+  const history = db
+    .select({ id: usernameHistory.id })
+    .from(usernameHistory)
+    .where(
+      and(
+        sql`lower(${usernameHistory.username}) = ${normalized}`,
+        gt(usernameHistory.expiresAt, new Date().toISOString()),
+        excludeUserId ? ne(usernameHistory.userId, excludeUserId) : undefined
+      )
+    )
+    .get()
+
+  return Boolean(history)
+}
+
+// Уникальный username из заготовки: при конфликте добавляем -2, -3…, не выходя
+// за 24 символа. Так старые логины получают публичный адрес без ручной работы
+export function generateUniqueUsername(baseValue: string, excludeUserId: string | null = null): string {
+  const base = normalizeUsername(baseValue) || 'user'
+  const cleanBase = base.length > 24 ? base.slice(0, 24).replace(/[-_]+$/g, '') : base
+  const safeBase = cleanBase.length >= 3 && !isReservedUsername(cleanBase) ? cleanBase : `user-${cleanBase}`.slice(0, 24)
+
+  for (let attempt = 1; attempt <= 10000; attempt += 1) {
+    const suffix = attempt === 1 ? '' : `-${attempt}`
+    const candidate = `${safeBase.slice(0, 24 - suffix.length)}${suffix}`
+
+    if (!isReservedUsername(candidate) && !isUsernameTaken(candidate, excludeUserId)) return candidate
+  }
+
+  return `user-${randomUUID().slice(0, 8)}`
+}
+
 export type CreateUserInput = {
   login: string
   passwordHash: string
@@ -120,12 +172,27 @@ export function createUser({ login, passwordHash, email }: CreateUserInput): Cre
   // Один email — один аккаунт: иначе непонятно, чей пароль менять по письму
   if (normalizedEmail && findUserByEmail(normalizedEmail)) return { conflict: 'email' }
 
+  const id = randomUUID()
   const user: UserRecord = {
-    id: randomUUID(),
+    id,
     login: trimmedLogin,
     passwordHash,
     email: normalizedEmail,
     weightKg: null,
+    plan: 'free',
+    planUntil: null,
+    isAdmin: false,
+    username: generateUniqueUsername(usernameBaseFromLogin(trimmedLogin, id)),
+    displayName: null,
+    bio: null,
+    region: null,
+    links: '[]',
+    avatarKey: null,
+    profileVisibility: 'public',
+    showCalendar: true,
+    showMap: true,
+    showRegion: true,
+    showStats: true,
     createdAt: new Date().toISOString()
   }
 
