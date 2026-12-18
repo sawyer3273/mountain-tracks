@@ -2021,7 +2021,7 @@ onBeforeUnmount(() => {
             </button>
           </p>
           <p v-if="isAllTracksMode && isViewZoomTooLow" class="all-tracks-3d__hint">
-            Приблизьте карту (масштаб {{ viewMinZoom }} и выше), чтобы увидеть треки всех
+            Приблизьте карту, чтобы увидеть треки всех
             пользователей
           </p>
           <p
