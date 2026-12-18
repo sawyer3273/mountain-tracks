@@ -216,21 +216,20 @@ html {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--coral);
-  color: var(--night);
+  background: transparent;
+  color: #fff;
   font: 700 16px var(--f);
   padding: 15px 28px;
   border-radius: 999px;
   text-decoration: none;
   border: 2px solid var(--coral);
   cursor: pointer;
-  transition: transform 0.2s, filter 0.2s, box-shadow 0.2s;
+  transition: transform 0.2s, background 0.2s;
 }
 
 .landing-page .btn:hover {
+  background: color-mix(in srgb, var(--coral) 14%, transparent);
   transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: 0 10px 28px -10px rgba(255, 104, 88, 0.8);
 }
 
 .landing-page .btn:disabled {

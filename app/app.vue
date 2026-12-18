@@ -23,7 +23,9 @@ useHead({
     { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' },
     // У страницы виджета свой robots noindex — канонический адрес ей не нужен.
     // Публичный профиль ставит canonical сам: username в адресе всегда в нижнем регистре
-    ...(route.path.startsWith('/embed/') || route.path.startsWith('/u/')
+    ...(route.path.startsWith('/embed/') ||
+    route.path.startsWith('/u/') ||
+    route.path.startsWith('/track/')
       ? []
       : [{ rel: 'canonical', href: canonicalUrl.value }])
   ]),

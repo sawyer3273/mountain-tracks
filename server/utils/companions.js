@@ -146,7 +146,7 @@ export function commonTracks(target, companion, viewer = null) {
     .prepare(
       `
       SELECT * FROM (
-        SELECT t.id, t.name, t.started_at, t.created_at, t.distance_km, t.ascent_m,
+        SELECT t.id, t.name, t.slug, t.started_at, t.created_at, t.distance_km, t.ascent_m,
           t.moving_time_min, t.visibility, t.user_id
         FROM tracks t
         WHERE t.user_id = ?
@@ -155,7 +155,7 @@ export function commonTracks(target, companion, viewer = null) {
             WHERE tp.track_id = t.id AND tp.user_id = ? AND tp.status = 'approved'
           )
         UNION
-        SELECT t.id, t.name, t.started_at, t.created_at, t.distance_km, t.ascent_m,
+        SELECT t.id, t.name, t.slug, t.started_at, t.created_at, t.distance_km, t.ascent_m,
           t.moving_time_min, t.visibility, t.user_id
         FROM tracks t
         WHERE t.user_id = ?
@@ -207,6 +207,7 @@ export function commonTracks(target, companion, viewer = null) {
 
       return {
         id: row.id,
+        slug: row.slug ?? null,
         name: row.name,
         startedAt: row.started_at || null,
         createdAt: row.created_at,

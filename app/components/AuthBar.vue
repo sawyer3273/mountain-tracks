@@ -42,6 +42,8 @@ function toggleNotifications() {
 }
 
 function notificationLink(item) {
+  if (item.trackSlug) return `/track/${encodeURIComponent(item.trackSlug)}`
+
   return { path: '/map', query: { track: item.trackId } }
 }
 
@@ -393,24 +395,23 @@ async function logout() {
   vertical-align: middle;
 }
 
-/* Гостю «Войти» — главная кнопка шапки, как коралловые CTA на лендинге */
+/* Гостю «Войти» — главная кнопка шапки: только коралловая рамка, без заливки */
 .auth-bar__link--login {
   padding: 8px 18px;
   border: 2px solid var(--coral);
   border-radius: 999px;
-  background: var(--coral);
+  background: transparent;
   color: var(--night);
   font-size: 14px;
   font-weight: 700;
-  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.2s ease, background 0.2s ease;
 }
 
 .auth-bar__link--login:hover {
   color: var(--night);
   text-decoration: none;
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
   transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: var(--shadow-coral);
 }
 
 .auth-bar__link--login:active {

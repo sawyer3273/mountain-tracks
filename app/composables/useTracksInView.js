@@ -187,6 +187,7 @@ export function normalizeViewPayload(payload) {
 
     // Добавочные поля владельца — только когда сервер их прислал, чтобы не
     // менять форму старых ответов и тестов
+    if (typeof value.slug === 'string' && value.slug) item.slug = value.slug
     if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
       item.ownerUsername = value.ownerUsername
     }

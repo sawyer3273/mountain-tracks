@@ -131,6 +131,8 @@ function selectDay(cell) {
 }
 
 function trackLink(track) {
+  if (track.slug) return `/track/${encodeURIComponent(track.slug)}`
+
   return { path: '/map', query: { user: props.username, track: track.id } }
 }
 </script>

@@ -575,7 +575,7 @@ a.friends-item__name:hover {
   padding: 8px 14px;
   border: 1px solid var(--coral);
   border-radius: 999px;
-  background: var(--coral);
+  background: transparent;
   color: var(--night);
   font: 700 13px/1.2 var(--f);
   text-decoration: none;
@@ -583,7 +583,7 @@ a.friends-item__name:hover {
 }
 
 .friends-button:hover:not(:disabled) {
-  filter: brightness(1.05);
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
 }
 
 .friends-button--ghost {

@@ -39,6 +39,7 @@ const LIST_COLUMNS = {
   id: tracks.id,
   ownerId: tracks.userId,
   name: tracks.name,
+  slug: tracks.slug,
   startedAt: tracks.startedAt,
   createdAt: tracks.createdAt,
   updatedAt: tracks.updatedAt,
@@ -98,6 +99,7 @@ function decorateTrack(row, participation, owner, stats) {
   return {
     id: row.id,
     name: row.name,
+    slug: row.slug ?? null,
     startedAt: row.startedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -193,6 +195,7 @@ export function publicTrackCard(track) {
 
   return {
     id: track.id,
+    slug: track.slug,
     name: track.name,
     startedAt: track.startedAt,
     createdAt: track.createdAt,
@@ -326,7 +329,9 @@ export async function profileMapTracks(target) {
   const tracksList = publicTracksOf(target)
   // Ключ кэша учитывает состав и версии треков: новый трек или смена
   // приватности сразу дают новую карту, а повторный заход не читает БД пачками
-  const fingerprint = tracksList.map((track) => `${track.id}:${track.updatedAt || ''}`).join('|')
+  const fingerprint = tracksList
+    .map((track) => `${track.id}:${track.slug || ''}:${track.name}:${track.updatedAt || ''}`)
+    .join('|')
   const key = `profile:map:${target.id}:${fingerprint}`
   const cachedMap = cacheStore.get(key)
   if (cachedMap && cachedMap.expiresAt > Date.now()) return cachedMap.value
@@ -361,6 +366,7 @@ export async function profileMapTracks(target) {
 
     items.push({
       id: track.id,
+      slug: track.slug,
       name: track.name,
       startedAt: track.startedAt,
       distanceKm: track.distanceKm,
@@ -549,13 +555,23 @@ async function computeProfileStats(target, year, allPublic) {
     years: profileTrackYears(target),
     records: {
       longest: longest
-        ? { trackId: longest.id, name: longest.name, distanceKm: longest.distanceKm }
+        ? { trackId: longest.id, slug: longest.slug, name: longest.name, distanceKm: longest.distanceKm }
         : null,
       highestAscent: highestAscent
-        ? { trackId: highestAscent.id, name: highestAscent.name, ascentM: highestAscent.ascentM }
+        ? {
+            trackId: highestAscent.id,
+            slug: highestAscent.slug,
+            name: highestAscent.name,
+            ascentM: highestAscent.ascentM
+          }
         : null,
       highestPlace: highestTrack && highestPlace
-        ? { trackId: highestTrack.id, name: highestTrack.name, elevationM: highestPlace.elevationM }
+        ? {
+            trackId: highestTrack.id,
+            slug: highestTrack.slug,
+            name: highestTrack.name,
+            elevationM: highestPlace.elevationM
+          }
         : null,
       mostFrequentMonth: frequentMonth
         ? {
@@ -579,6 +595,7 @@ export async function profileStats(target, year) {
     .map((track) =>
       [
         track.id,
+        track.slug || '',
         track.updatedAt || '',
         track.participationStatus || '',
         track.distanceKm,
@@ -633,7 +650,7 @@ export function profileActivity(target, year) {
     }
     entry.count += 1
     entry.distanceKm += Number(track.distanceKm) || 0
-    entry.tracks.push({ id: track.id, name: track.name })
+    entry.tracks.push({ id: track.id, slug: track.slug, name: track.name })
     totalTracks += 1
   }
 

@@ -6,7 +6,7 @@ import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 // в режимах «Треки» и «Heatmap» и та же панель в обзоре всех треков в 3D.
 // Разметку и стили держим в одном месте, чтобы виды выглядели одинаково:
 // те же группы по годам, те же строки с датой, метриками и калориями, тот же
-// маленький карандаш у имени, кнопки скачивания и редактора и «×» удаления.
+// маленький карандаш у имени, кнопки открытия страницы трека и скачивания.
 // Ширину и место в раскладке задаёт родитель классом на этом элементе
 const props = defineProps({
   // Заголовок панели: «Загруженные треки» на карте, «Все треки» в 3D
@@ -17,19 +17,12 @@ const props = defineProps({
   showGroupTitles: { type: Boolean, default: false },
   // id открытого трека: его строка подсвечена
   activeId: { type: String, default: null },
-  // «×» удаления — только у своих треков (чужие не удаляем)
-  removable: { type: Boolean, default: false },
-  // Трек удаляется прямо сейчас: его «×» заблокирована
-  removingId: { type: String, default: null },
-  // «Карандаш» правки названия рядом с именем — тоже только у своих треков
+  // «Карандаш» правки названия рядом с именем — только у своих треков
   renameable: { type: Boolean, default: false },
   // Название сохраняется прямо сейчас: поле и кнопки строки заблокированы
   renamingId: { type: String, default: null },
-  // Кнопка редактора точек: открывает полноэкранный редактор трека. Только у своих
-  // треков — правка геометрии требует сессии, да и чужие треки мы не трогаем
-  editable: { type: Boolean, default: false },
-  // Кнопка «Скачать трек» — прямо перед редактором. Доступна и у чужих строк: их GPX
-  // сервер отдаёт на просмотр без входа (/api/users/:id/tracks/:trackId)
+  // Кнопка «Скачать трек». Доступна и у чужих строк: их GPX сервер отдаёт
+  // на просмотр без входа (/api/users/:id/tracks/:trackId)
   downloadable: { type: Boolean, default: false },
   // Показывать владельца трека: чужие треки встречаются в своём списке (участие),
   // в результатах поиска и обзоре всех треков — по строке видно, чей она
@@ -38,7 +31,7 @@ const props = defineProps({
   emptyText: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select', 'remove', 'rename', 'edit', 'download', 'open-owner'])
+const emit = defineEmits(['select', 'rename', 'download', 'open-owner'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -49,7 +42,7 @@ const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-sessio
 const canWidget = computed(() => props.renameable && sessionData.value?.user?.widgetsAllowed === true)
 
 // Свой список теперь может содержать и чужие треки с участием: строку с ownerId
-// владелец списка не правит и не удаляет, кнопки действий остаются только для чтения
+// владелец списка не переименовывает, действия остаются только для чтения
 const currentUserId = computed(() => sessionData.value?.user?.id ?? '')
 
 function canManageTrack(track) {
@@ -59,9 +52,13 @@ function canManageTrack(track) {
   return Boolean(currentUserId.value) && track.ownerId === currentUserId.value
 }
 
-const hasTrackActionsFor = (track) =>
-  props.downloadable ||
-  (canManageTrack(track) && (props.editable || props.removable))
+// Страница трека живёт по slug; старые строки без slug открываем на карте
+function trackPageLink(track) {
+  const slug = String(track?.slug ?? '').trim()
+  if (slug) return `/track/${encodeURIComponent(slug)}`
+
+  return { path: '/map', query: track?.id ? { track: track.id } : {} }
+}
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -301,13 +298,40 @@ watch(
                   />
                 </svg>
               </NuxtLink> -->
-              <!-- Кнопки действий справа от карточки: столбец, а не ряд, — три кнопки
+              <!-- Кнопки действий справа от карточки: столбец, а не ряд, — две кнопки
                    занимают ширину одной и не отбирают место у названия и метрик.
-                   Одна кнопка (скачивание у чужого трека) растягивается на всю высоту -->
-              <div v-if="hasTrackActionsFor(track)" class="track-map__item-actions">
+                   Если кнопка одна, она растягивается на всю высоту -->
+              <div class="track-map__item-actions">
+                <!-- Страница трека: отдельная публичная страница с картой, профилем
+                     высоты, фото и участниками. Значок — глаз, чтобы не путать
+                     с выбором трека на карте -->
+                <NuxtLink
+                  class="track-map__item-page"
+                  :to="trackPageLink(track)"
+                  :aria-label="`Открыть страницу трека ${track.name}`"
+                  title="Открыть страницу трека"
+                >
+                  <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linejoin="round"
+                    />
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="2.8"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                  </svg>
+                </NuxtLink>
                 <!-- Скачать трек: у своего GPX отдаётся по сессии, у чужого — по открытому
                      адресу владельца; имя файла собирает клиент — по названию трека.
-                     Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
+                     Значок — стрелка вниз в «полку» -->
                 <button
                   v-if="downloadable"
                   type="button"
@@ -340,42 +364,6 @@ watch(
                       stroke-linecap="round"
                     />
                   </svg>
-                </button>
-                <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
-                     Значок — линия с точками, чтобы не путался с карандашом названия -->
-                <button
-                  v-if="editable && canManageTrack(track)"
-                  type="button"
-                  class="track-map__item-edit"
-                  :aria-label="`Редактировать трек ${track.name}`"
-                  title="Редактировать трек"
-                  @click="emit('edit', track)"
-                >
-                  <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    />
-                    <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
-                    <circle cx="9" cy="11" r="1.9" fill="currentColor" />
-                    <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
-                    <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
-                  </svg>
-                </button>
-                <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-                <button
-                  v-if="removable && canManageTrack(track)"
-                  type="button"
-                  class="track-map__item-remove"
-                  :aria-label="`Удалить трек ${track.name}`"
-                  :disabled="removingId === track.id"
-                  @click="emit('remove', track.id)"
-                >
-                  ×
                 </button>
               </div>
             </template>
@@ -465,11 +453,10 @@ watch(
   gap: 6px;
 }
 
-/* Кнопки действий справа от карточки: скачивание, редактор и «×» стоят столбцом.
-   Так они занимают ширину одной кнопки (34 px), а не трёх, и строка не теряет
+/* Кнопки действий справа от карточки: страница трека и скачивание стоят столбцом.
+   Так они занимают ширину одной кнопки (34 px), а не двух, и строка не теряет
    место под название и метрики. Зазор мелкий, чтобы столбец умещался в высоту
-   карточки и строка списка не росла, а сами кнопки делят высоту строки: когда
-   кнопка одна (скачивание у чужого трека), она занимает всю высоту карточки */
+   карточки и строка списка не росла, а сами кнопки делят высоту строки */
 .track-map__item-actions {
   display: flex;
   flex: 0 0 auto;
@@ -478,7 +465,8 @@ watch(
 }
 
 /* flex: 0 0 auto у самих кнопок перебиваем: в столбце они тянутся на высоту строки */
-.track-map__item-actions > button {
+.track-map__item-actions > button,
+.track-map__item-actions > a {
   flex: 1 1 auto;
 }
 
@@ -632,29 +620,6 @@ watch(
   cursor: help;
 }
 
-.track-map__item-remove {
-  flex: 0 0 auto;
-  width: 34px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--danger);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.track-map__item-remove:hover {
-  border-color: var(--danger-soft);
-  background: var(--danger-soft);
-}
-
-.track-map__item-remove:disabled {
-  cursor: progress;
-  opacity: 0.55;
-}
-
 /* Маленький карандаш рядом с именем: тихая кнопка без рамки, клик по ней
    перехватывается у кнопки выбора строки (pointer-events) */
 .track-map__item-rename {
@@ -684,8 +649,9 @@ watch(
   outline-offset: 3px;
 }
 
-/* Кнопка скачивания GPX: та же форма, что у редактора и «×», и стоит прямо перед
-   редактором. Значок — стрелка вниз, цвет такой же спокойный, как у других действий */
+/* Кнопки «Открыть страницу трека» и скачивания GPX: одна форма, стоят столбцом.
+   Значок глаза открывает страницу трека, стрелка вниз — скачивание */
+.track-map__item-page,
 .track-map__item-download {
   display: inline-flex;
   flex: 0 0 auto;
@@ -696,16 +662,19 @@ watch(
   border-radius: 999px;
   background: var(--surface);
   color: var(--stone);
+  text-decoration: none;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
+.track-map__item-page:hover,
 .track-map__item-download:hover {
   border-color: var(--lime);
   background: var(--lime-soft);
   color: var(--night);
 }
 
+.track-map__item-page:focus-visible,
 .track-map__item-download:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
@@ -737,35 +706,8 @@ watch(
   outline-offset: 2px;
 }
 
-/* Кнопка редактора точек: та же форма, что у «×», но спокойного цвета.
-   Значок — линия с точками: это редактор геометрии, а не правка названия */
-.track-map__item-edit {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--stone);
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.track-map__item-edit:hover {
-  border-color: var(--lime);
-  background: var(--lime-soft);
-  color: var(--night);
-}
-
-.track-map__item-edit:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
 /* Значки строки — инлайновые SVG: иконок из библиотек у нас нет, лишних
-   зависимостей не добавляем. Карандаш названия мельче кнопки редактора */
+   зависимостей не добавляем. Карандаш названия мельче кнопок действий */
 .track-map__icon {
   display: block;
   width: 18px;
@@ -778,7 +720,7 @@ watch(
 }
 
 /* Правка названия: строка списка становится формой — поле ввода и две кнопки.
-   Ширину кнопок задаём ту же, что у «×», чтобы строка не «прыгала» */
+   Ширину кнопок задаём ту же, что у кнопок действий, чтобы строка не «прыгала» */
 .track-map__rename {
   display: flex;
   flex: 1 1 auto;
@@ -820,13 +762,13 @@ watch(
 
 .track-map__rename-save {
   border-color: var(--coral);
-  background: var(--coral);
+  background: transparent;
   color: var(--night);
   font-weight: 700;
 }
 
 .track-map__rename-save:hover:enabled {
-  filter: brightness(1.07);
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
 }
 
 .track-map__rename-cancel {

@@ -434,7 +434,11 @@ onBeforeUnmount(() => {
             <li v-for="track in modal.tracks" :key="track.id">
               <NuxtLink
                 class="social-modal__track"
-                :to="{ path: '/map', query: { user: track.ownerUsername, track: track.id } }"
+                :to="
+                  track.slug
+                    ? `/track/${encodeURIComponent(track.slug)}`
+                    : { path: '/map', query: { user: track.ownerUsername, track: track.id } }
+                "
                 @click="closeModal"
               >
                 <strong>{{ track.name || 'Без названия' }}</strong>

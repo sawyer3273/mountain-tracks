@@ -135,6 +135,7 @@ test('ответ bbox нормализуется: линии, владелец, 
       {
         id: 't1',
         name: 'Хребет',
+        slug: 'hrebet',
         ownerId: 7,
         ownerName: 'anna',
         coords: [
@@ -169,6 +170,7 @@ test('ответ bbox нормализуется: линии, владелец, 
   assert.deepEqual(result.tracks[0], {
     id: 't1',
     name: 'Хребет',
+    slug: 'hrebet',
     ownerId: '7',
     ownerName: 'anna',
     startedAt: null,

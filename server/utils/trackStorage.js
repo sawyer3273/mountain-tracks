@@ -11,6 +11,11 @@ import {
 } from '#shared/utils/trackDate'
 import { profileWeightKg } from '#shared/utils/profile'
 import {
+  TRACK_DESCRIPTION_MAX_LENGTH,
+  trackSlugBaseFromName,
+  validateTrackSlug
+} from '#shared/utils/trackSlug'
+import {
   TRACK_HIDDEN,
   TRACK_PUBLIC,
   isTrackVisibility,
@@ -32,7 +37,14 @@ import {
 } from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
 import { clearCompanionsCache } from './companionsCache'
+import { clearProfileCache } from './profileData'
 import { publicUserProfileFields } from './profilePublic'
+import {
+  dropTrackSlugHistory,
+  isTrackSlugTaken,
+  saveTrackSlugHistory,
+  uniqueTrackSlug
+} from './trackSlug'
 import { computeTrackMetrics } from './trackMetrics'
 import {
   buildTrackGeometry,
@@ -89,6 +101,8 @@ function rowToTrack(row) {
   return {
     id: row.id,
     name: row.name,
+    slug: row.slug ?? null,
+    description: row.description ?? null,
     createdAt: row.createdAt,
     // Дата похода: ISO-строка в UTC, источник — gpx, metadata, upload или manual
     startedAt: trackDateIso(row.startedAt),
@@ -129,6 +143,16 @@ function normalizeName(value) {
   if (!name) throw createError({ statusCode: 400, message: 'Укажите название трека' })
 
   return name.length > NAME_MAX_LENGTH ? name.slice(0, NAME_MAX_LENGTH) : name
+}
+
+// Описание для публичной страницы: пустая строка очищает поле, длинный текст
+// обрезаем до лимита, чтобы страница не разрослась
+function normalizeDescription(value) {
+  if (value === null || value === undefined) return null
+
+  const text = String(value).trim()
+
+  return text ? text.slice(0, TRACK_DESCRIPTION_MAX_LENGTH) : null
 }
 
 // Метрики считает сервер (computeTrackMetrics), поэтому здесь только страховка
@@ -269,6 +293,8 @@ const SEARCH_COLUMNS = {
   ownerUsername: usersTable.username,
   ownerProfileVisibility: usersTable.profileVisibility,
   name: tracksTable.name,
+  slug: tracksTable.slug,
+  description: tracksTable.description,
   startedAt: tracksTable.startedAt,
   dateSource: tracksTable.dateSource,
   distanceKm: tracksTable.distanceKm,
@@ -398,6 +424,7 @@ export async function tracksInBbox({
       ownerUsername: usersTable.username,
       ownerProfileVisibility: usersTable.profileVisibility,
       name: tracksTable.name,
+      slug: tracksTable.slug,
       startedAt: tracksTable.startedAt,
       distanceKm: tracksTable.distanceKm,
       ascentM: tracksTable.ascentM,
@@ -443,6 +470,7 @@ export async function tracksInBbox({
       ownerUsername: row.ownerUsername ?? null,
       ownerProfileHidden: row.ownerProfileVisibility === 'hidden',
       name: row.name,
+      slug: row.slug,
       startedAt: trackDateIso(row.startedAt),
       distanceKm: finiteOrNull(row.distanceKm) ?? 0,
       ascentM: finiteOrNull(row.ascentM) ?? 0,
@@ -517,6 +545,7 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
     const meta = {
       id: track.id,
       name: track.name,
+      slug: track.slug,
       startedAt: track.startedAt,
       distanceKm: track.distanceKm,
       ascentM: track.ascentM,
@@ -630,11 +659,14 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
   // Упрощённая линия, LOD-версии и bbox для обзора всех треков: считаем один раз
   // при загрузке, чтобы карта не разбирала GPX заново на каждый запрос
   const geometry = geometryFieldsFromGpx(gpx)
+  const trackName = normalizeName(name)
 
   const track = {
     id,
     userId,
-    name: normalizeName(name),
+    name: trackName,
+    slug: uniqueTrackSlug(trackSlugBaseFromName(trackName)),
+    description: null,
     // Дата похода и её источник; без даты в GPX это дата загрузки
     startedAt,
     dateSource: isTrackDateSource(date?.dateSource) ? date.dateSource : DATE_SOURCE_UPLOAD,
@@ -676,16 +708,90 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
 // остаются прежними. null — если такого трека у пользователя нет
 export async function updateName(userId, trackId, name) {
   const nextName = normalizeName(name)
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) return null
+
+  // Адрес трека следует за названием: старый slug остаётся в истории и отдаёт
+  // 301 на новый, а прежний адрес нельзя занять другому треку
+  const nextSlug = uniqueTrackSlug(trackSlugBaseFromName(nextName), row.id)
+
+  if (row.slug && row.slug !== nextSlug) {
+    dropTrackSlugHistory(row.id, nextSlug)
+    saveTrackSlugHistory(row.id, row.slug)
+  }
 
   const updated = db
     .update(tracksTable)
-    .set({ name: nextName, updatedAt: new Date().toISOString() })
+    .set({ name: nextName, slug: nextSlug, updatedAt: new Date().toISOString() })
+    .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
+    .returning()
+    .get()
+
+  if (updated) {
+    clearProfileCache()
+    clearCompanionsCache()
+  }
+
+  return updated ? toPublicMeta(rowToTrack(updated)) : null
+}
+
+// Свой адрес трека: проверяем формат и занятость, прежний slug уходит в историю
+export async function updateSlug(userId, trackId, slugValue) {
+  const slug = String(slugValue ?? '').trim().toLowerCase()
+  const error = validateTrackSlug(slug)
+
+  if (error) throw createError({ statusCode: 400, message: error })
+
+  const row = db
+    .select()
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) return null
+  if (row.slug === slug) return toPublicMeta(rowToTrack(row))
+  if (isTrackSlugTaken(slug, row.id)) {
+    throw createError({ statusCode: 409, message: 'Такой адрес трека уже занят' })
+  }
+
+  dropTrackSlugHistory(row.id, slug)
+  if (row.slug) saveTrackSlugHistory(row.id, row.slug)
+
+  const updated = db
+    .update(tracksTable)
+    .set({ slug, updatedAt: new Date().toISOString() })
+    .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
+    .returning()
+    .get()
+
+  if (updated) {
+    clearProfileCache()
+    clearCompanionsCache()
+  }
+
+  return updated ? toPublicMeta(rowToTrack(updated)) : null
+}
+
+// Описание трека для публичной страницы: пустая строка очищает текст
+export async function updateDescription(userId, trackId, description) {
+  const nextDescription = normalizeDescription(description)
+  const updated = db
+    .update(tracksTable)
+    .set({ description: nextDescription, updatedAt: new Date().toISOString() })
     .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
     .returning()
     .get()
 
+  if (updated) clearProfileCache()
+
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
+
 // Видимость своего трека: public — можно встраивать в виджеты, private — нельзя,
 // hidden — ещё и не находится поиском у других пользователей.
 // Неизвестное значение не принимаем: иначе в базе окажется что попало
@@ -700,7 +806,10 @@ export async function updateVisibility(userId, trackId, visibility) {
     .where(and(eq(tracksTable.id, String(trackId ?? '')), eq(tracksTable.userId, userId)))
     .returning()
     .get()
-  if (updated) clearCompanionsCache()
+  if (updated) {
+    clearProfileCache()
+    clearCompanionsCache()
+  }
 
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }
@@ -932,6 +1041,7 @@ export async function remove(userId, trackId) {
   db.delete(tracksTable)
     .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
     .run()
+  clearProfileCache()
   clearCompanionsCache()
 
   // Виджеты, собранные под этот трек, остаются: без трека кабинет попросит

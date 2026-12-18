@@ -91,7 +91,6 @@ const {
   legacyTracks,
   isMigrating,
   uploadTracks,
-  removeTrack,
   renameTrack,
   downloadTrack,
   selectTrack,
@@ -224,8 +223,6 @@ const {
   cancelDrafts
 } = useTrackUpload()
 const errorMessage = ref('')
-// id трека, который сейчас удаляется: кнопка «×» на это время недоступна
-const removingId = ref(null)
 // id трека, у которого сейчас сохраняется новое название: его поле ввода заблокировано
 const renamingId = ref(null)
 // Вид карты (треки или тепловая карта) живёт в общем состоянии: переключатель
@@ -519,8 +516,8 @@ watch(track3dId, () => {
   is3dOpen.value = false
 })
 
-// Правки строки (название, редактор точек, удаление) — только у своих треков и вне
-// результатов поиска: в выдаче лежат чужие строки, а с ними ничего делать нельзя
+// Переименование строки — только у своих треков и вне результатов поиска:
+// в выдаче лежат чужие строки, а с ними ничего делать нельзя
 const canEditListTracks = computed(
   () => !isOtherUserActive.value && !isSearchActive.value && !isAllTracksMode.value
 )
@@ -557,13 +554,13 @@ function openOwnerTracks(target) {
 // своих треков без сессии не приходит. Открытый редактор хранится снимком
 // { id, name }: окно полноэкранное, страница под ним недоступна, поэтому
 // подменять трек «на лету» не нужно, а точки редактор грузит сам.
-// Кнопка редактора стоит в строке списка, поэтому трек приходит аргументом
+// Кнопка редактора стоит под картой у открытого трека
 const editorTrack = ref(null)
 
 function openTrackEditor(track = null) {
   if (isOtherUserActive.value) return
 
-  // Кнопка в строке приносит свой трек; запасной вариант — открытый на карте
+  // Кнопка под картой приносит открытый трек; запасной вариант — текущий на карте
   const target = track?.id ? track : selectedTrack.value
 
   if (!target?.id || target.ownerId) return
@@ -571,16 +568,6 @@ function openTrackEditor(track = null) {
   // Редактор полноэкранный, как и 3D-вид: одновременно они не нужны
   is3dOpen.value = false
   editorTrack.value = { id: target.id, name: target.name }
-}
-
-// Кнопка редактора в строке списка: трек сначала открывается на карте — после
-// закрытия редактора видно именно его линию, график и фото, — а затем редактор
-function onListedTrackEdit(track) {
-  if (!canEditListTracks.value) return
-
-  if (track?.id && track.id !== selectedTrack.value?.id) onListedTrackClick(track)
-
-  openTrackEditor(track)
 }
 
 // Ручное создание трека: тот же редактор, только пустой — сохранение в нём создаёт
@@ -2000,19 +1987,6 @@ async function onParticipationChanged() {
   await Promise.all([loadTracks(), loadUsers()])
 }
 
-// Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
-async function onRemoveTrack(id) {
-  removingId.value = id
-
-  try {
-    await removeTrack(id)
-    // Удалили открытый трек — адрес страницы больше на него не ссылается
-    syncRoute()
-  } finally {
-    removingId.value = null
-  }
-}
-
 // Переименование прямо в списке: имя сохраняет сервер (useTracks), в списке меняется
 // только строка — линия, выделение и вид карты остаются прежними, подписи обновит
 // syncLabels по labelSignature
@@ -2440,9 +2414,8 @@ onBeforeUnmount(() => {
                   </svg>
                 </button>
               </span>
-              <!-- Редактор точек открытого трека — тот же, что открывает кнопка в
-                   строке списка (components/TrackList.vue): трек берётся открытый
-                   на карте, а не выбранный в списке -->
+              <!-- Редактор точек открытого трека: кнопка стоит под картой,
+                   трек берётся открытый на карте -->
               <button
                 v-if="canManageOpenTrack && profileTrack.segments?.length"
                 type="button"
@@ -2577,17 +2550,12 @@ onBeforeUnmount(() => {
           :show-group-titles="showListedTrackYears"
           :active-id="activeListId"
           :show-owners="true"
-          :removable="canEditListTracks"
-          :removing-id="removingId"
           :renameable="canEditListTracks"
           :renaming-id="renamingId"
-          :editable="canEditListTracks"
           :downloadable="true"
           :empty-text="listedTracksEmptyText"
           @select="onListedTrackClick"
-          @remove="onRemoveTrack"
           @rename="onRenameTrack"
-          @edit="onListedTrackEdit"
           @download="downloadTrack"
           @open-owner="openOwnerTracks"
         >
@@ -2820,19 +2788,18 @@ onBeforeUnmount(() => {
   padding: 10px 20px;
   border: 2px solid var(--coral);
   border-radius: 999px;
-  background: var(--coral);
+  background: transparent;
   color: var(--night);
   font: inherit;
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.2s ease, background 0.2s ease;
 }
 
 .track-map__button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
   transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: var(--shadow-coral);
 }
 
 .track-map__button:active:not(:disabled) {
@@ -2961,7 +2928,7 @@ onBeforeUnmount(() => {
 }
 
 /* Кнопка редактора точек — рядом с названием и карандашом: светлая, со значком линии
-   и точек, тем же, что у кнопки редактора в строке списка (components/TrackList.vue) */
+   и точек редактора геометрии */
 .track-map__button--edit {
   display: inline-flex;
   flex: 0 0 auto;
@@ -3043,13 +3010,13 @@ onBeforeUnmount(() => {
 
 .track-map__rename-save {
   border-color: var(--coral);
-  background: var(--coral);
+  background: transparent;
   color: var(--night);
   font-weight: 700;
 }
 
 .track-map__rename-save:hover:enabled {
-  filter: brightness(1.07);
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
 }
 
 .track-map__rename-cancel {

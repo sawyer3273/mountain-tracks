@@ -29,7 +29,6 @@ import { useMapHandoff } from '~/composables/useMapHandoff'
 import { useTrackUpload } from '~/composables/useTrackUpload'
 import { useTracksInView } from '~/composables/useTracksInView'
 import {
-  deleteTrack,
   downloadTrackGpx,
   fetchTrackOverview,
   fetchTrackOwner,
@@ -195,8 +194,6 @@ function isNarrowLayout() {
 const isLoadingGeometry = ref(false)
 // Пролёт уже готовится: точки трека докачиваются, повторное нажатие игнорируем
 const isPreparingFlight = ref(false)
-// id трека, который сейчас удаляется: его «×» в списке на это время заблокирована
-const removingId = ref(null)
 // id трека, у которого сейчас сохраняется новое название: его поле ввода заблокировано
 const renamingId = ref(null)
 // Загрузка GPX прямо из 3D-обзора: кнопка та же, что на обычной карте, логика общая
@@ -304,13 +301,13 @@ const visibleTracks = computed(() => {
 })
 
 // Список сбоку от карты: тот же блок, что и на обычной карте (components/TrackList.vue),
-// с той же группировкой по годам и кнопками удаления — в 3D список выглядит так же
+// с той же группировкой по годам — в 3D список выглядит так же
 const trackGroups = computed(() => groupTracksByYear(visibleTracks.value))
 
 // Заголовки годов нужны, только когда групп больше одной: иначе это просто список
 const showGroupTitles = computed(() => trackGroups.value.length > 1)
 
-// «×» удаления и «✎» правки названия есть только у своих треков: чужие не трогаем,
+// «✎» правки названия есть только у своих треков: чужие не трогаем,
 // как и на обычной карте
 const canEditTracks = computed(() => !viewedUser.value && !isAllTracksMode.value)
 
@@ -1705,38 +1702,6 @@ async function onAllTracksModeChange() {
   await applyRouteOwner()
 }
 
-// Удаление своего трека прямо из 3D-обзора: та же кнопка «×», что и на обычной карте.
-// Сервер уже удалил трек, поэтому список правим локально — перезапрашивать весь обзор
-// ради одной строки не нужно, а линии и подписи обновляем сразу
-async function onRemoveTrack(id) {
-  if (removingId.value) return
-
-  removingId.value = id
-  loadError.value = ''
-
-  try {
-    await deleteTrack(id)
-  } catch (error) {
-    loadError.value = toMessage(error, 'Не удалось удалить трек')
-
-    return
-  } finally {
-    removingId.value = null
-  }
-
-  if (isUnmounted) return
-
-  tracks.value = tracks.value.filter((track) => track.id !== id)
-  // Докачанные точки удалённого трека больше не нужны
-  fullGeometry.delete(id)
-
-  // Удалили выбранный трек — выделение снимается, карточка закрывается
-  if (selectedId.value === id) selectTrack(null)
-
-  // Камеру не трогаем: удаление не должно сбрасывать текущий вид на общий план
-  applyTracks({ fit: false })
-}
-
 // Переименование прямо из списка: сервер меняет только название, поэтому список правим
 // локально, а линии и подписи обновляем без сброса камеры
 async function onRenameTrack({ id, name }) {
@@ -1786,33 +1751,9 @@ async function onDownloadTrack(track) {
 
 // Редактор трека — тот же, что на обычной карте (components/TrackEditor.vue):
 // полноэкранный слой со своей Leaflet-картой, поэтому MapLibre под ним не мешает.
-// Править можно только свой трек: у чужого обзора кнопки редактора нет (canEditTracks),
-// да и точки редактор запрашивает по своему адресу — по сессии
+// В 3D-обзоре он открывается только для ручного создания нового трека; чужие
+// и свои существующие треки правим на карте или на странице трека
 const editorTrack = ref(null)
-
-function openTrackEditor(track = null) {
-  if (!canEditTracks.value) return
-
-  // Кнопка в строке приносит свой трек; запасной вариант — открытый на карте
-  const target = track?.id ? track : selectedTrack.value
-
-  if (!target?.id) return
-
-  // Облёт и редактор одновременно не нужны: камера уезжает под модалку
-  stopFlightAnim()
-  editorTrack.value = { id: target.id, name: target.name }
-}
-
-// Кнопка редактора в строке списка: трек сначала открывается на карте — после
-// закрытия редактора видно именно его линию и карточку, — а затем редактор.
-// На узком экране выбор трека сворачивает панель (см. focusTrack)
-function onListedTrackEdit(track) {
-  if (!canEditTracks.value) return
-
-  if (track?.id && track.id !== selectedId.value) focusTrack(track)
-
-  openTrackEditor(track)
-}
 
 function closeTrackEditor() {
   editorTrack.value = null
@@ -1893,7 +1834,7 @@ async function onDraftsSave() {
   applyTracks()
 }
 
-// Ручное создание трека: тот же редактор, что и для правки (components/TrackEditor.vue),
+// Ручное создание трека: тот же полноэкранный редактор (components/TrackEditor.vue),
 // только пустой — сохранение в нём создаёт новый трек. Кнопка стоит рядом с загрузкой
 // GPX: оба пути добавляют трек, не выходя из 3D-обзора
 function openNewTrackEditor() {
@@ -2380,8 +2321,8 @@ onBeforeUnmount(() => {
         </button>
 
         <!-- Тот же блок списка, что и на обычной карте (components/TrackList.vue):
-             группы по годам, поиск, маленький карандаш у имени, кнопки скачивания
-             и редактора точек и «×» — всё как в режимах «Треки» и «Heatmap» -->
+             группы по годам, поиск, маленький карандаш у имени, кнопки страницы
+             трека и скачивания — всё как в режимах «Треки» и «Heatmap» -->
         <TrackList
           class="all-tracks-3d__panel-list"
           :title="panelTitle"
@@ -2389,17 +2330,12 @@ onBeforeUnmount(() => {
           :groups="trackGroups"
           :show-group-titles="showGroupTitles"
           :active-id="selectedId"
-          :removable="canEditTracks"
-          :removing-id="removingId"
           :renameable="canEditTracks"
           :renaming-id="renamingId"
-          :editable="canEditTracks"
           :downloadable="true"
           :empty-text="emptyListText"
           @select="focusTrack"
-          @remove="onRemoveTrack"
           @rename="onRenameTrack"
-          @edit="onListedTrackEdit"
           @download="onDownloadTrack"
           @open-owner="openOwnerTracks"
         >
@@ -2535,7 +2471,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- Редактор трека: свои точки на Leaflet, полноэкранный слой поверх страницы —
-         его кнопка стоит в строке списка, как и на обычной карте. leaflet грузится
+         открывается кнопкой ручного создания. leaflet грузится
          динамически уже внутри компонента, поэтому здесь только клиент -->
     <ClientOnly>
       <TrackEditor
@@ -2653,15 +2589,13 @@ onBeforeUnmount(() => {
 .all-tracks-3d__action--primary {
   border-color: var(--coral);
   color: var(--night);
-  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.2s ease, background 0.2s ease;
 }
 
 .all-tracks-3d__action--primary:hover:not(:disabled) {
   border-color: var(--coral);
-  background: var(--coral);
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
   transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: var(--shadow-coral);
 }
 
 .all-tracks-3d__action--primary:active:not(:disabled) {

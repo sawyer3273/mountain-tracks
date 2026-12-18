@@ -12,10 +12,11 @@ const props = defineProps({
 const kilometersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 
-const link = computed(() => ({
-  path: '/map',
-  query: { user: props.username, track: props.track.id }
-}))
+const link = computed(() =>
+  props.track.slug
+    ? `/track/${encodeURIComponent(props.track.slug)}`
+    : { path: '/map', query: { user: props.username, track: props.track.id } }
+)
 
 const statusLabel = computed(() => {
   if (props.status === 'pending') return 'Ждёт подтверждения'

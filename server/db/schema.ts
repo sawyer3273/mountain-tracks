@@ -131,6 +131,10 @@ export const tracks = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    // Публичный адрес /track/<slug>: латиница, цифры и дефис; уникален
+    slug: text('slug'),
+    // Описание трека для публичной страницы (необязательное)
+    description: text('description'),
     // Дата похода и её источник; у треков прошлой версии даты может не быть
     startedAt: text('started_at'),
     dateSource: text('date_source'),
@@ -175,11 +179,32 @@ export const tracks = sqliteTable(
     updatedAt: text('updated_at').notNull()
   },
   (table) => [
+    uniqueIndex('tracks_slug_unique').on(table.slug),
     index('tracks_user_id_idx').on(table.userId),
     index('tracks_started_at_idx').on(table.startedAt),
     index('tracks_bbox_idx').on(table.minLat, table.maxLat, table.minLon, table.maxLon)
   ]
 )
+
+// История slug трека: старые адреса /track/<slug> навсегда отдают 301 на новый,
+// а прежний slug нельзя занять другому треку
+export const trackSlugHistory = sqliteTable(
+  'track_slug_history',
+  {
+    id: text('id').primaryKey(),
+    trackId: text('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('track_slug_history_slug_unique').on(table.slug),
+    index('track_slug_history_track_id_idx').on(table.trackId)
+  ]
+)
+
+export type TrackSlugHistoryEntry = typeof trackSlugHistory.$inferSelect
 
 // Участники трека: заявка на чужой трек, которую подтверждает владелец.
 // status — pending | approved | rejected (значения в shared/utils/trackParticipants.js).

@@ -141,6 +141,26 @@ export function photosForTracks(trackIds: string[], limit = BBOX_PHOTOS_LIMIT) {
   return rows.map(publicPhoto)
 }
 
+// Фото одного трека для публичной страницы: только снимки владельца трека,
+// чтобы в карточку не попали чужие файлы. Без координат тоже нужны — они
+// показываются в галерее, а на 3D-карте просто не ставятся
+export function listTrackPhotos(trackId: string, ownerId: string, limit = 60) {
+  const id = String(trackId ?? '')
+  const owner = String(ownerId ?? '')
+  if (!id || !owner) return []
+
+  const max = Math.max(1, Math.trunc(Number(limit)) || 60)
+
+  return db
+    .select()
+    .from(photos)
+    .where(and(eq(photos.trackId, id), eq(photos.userId, owner)))
+    .orderBy(desc(photos.takenAt), desc(photos.createdAt), photos.id)
+    .limit(max)
+    .all()
+    .map(publicPhoto)
+}
+
 export function findGroup(userId: string, groupId: string): PhotoGroup | null {
   return (
     db

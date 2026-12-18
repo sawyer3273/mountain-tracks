@@ -51,6 +51,7 @@ export function trackFromMeta(meta) {
   return {
     id: meta.id,
     name: meta.name,
+    slug: typeof meta.slug === 'string' && meta.slug ? meta.slug : null,
     createdAt: meta.createdAt,
     startedAt: typeof meta.startedAt === 'string' ? meta.startedAt : null,
     dateSource: isTrackDateSource(meta.dateSource) ? meta.dateSource : null,
@@ -204,6 +205,7 @@ function overviewFromServer(value, ownerId = '') {
     bbox: normalizeBbox(value.bbox, lines)
   }
 
+  if (typeof value.slug === 'string' && value.slug) result.slug = value.slug
   if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
     result.ownerUsername = value.ownerUsername
   }
