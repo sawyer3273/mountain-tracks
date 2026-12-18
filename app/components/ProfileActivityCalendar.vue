@@ -80,6 +80,7 @@ const months = computed(() => {
           placeholder,
           inRange,
           count: data?.count ?? 0,
+          distanceKm: data?.distanceKm ?? 0,
           tracks: data?.tracks ?? [],
           label: dayFormat.format(date)
         })
@@ -101,18 +102,27 @@ const months = computed(() => {
 const selectedDay = ref('')
 const selected = computed(() => (selectedDay.value ? dayMap.value.get(selectedDay.value) ?? null : null))
 
-function levelFor(count) {
-  if (count <= 0) return 0
-  if (count === 1) return 1
-  if (count === 2) return 2
-  if (count === 3) return 3
+const distanceFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+function distanceText(value) {
+  return `${distanceFormat.format(Number(value) || 0)} км`
+}
+
+// Цвет клетки — по километрам за день: одна длинная покатушка заметнее
+// нескольких коротких, поэтому пороги фиксированные
+function levelForDistance(distanceKm) {
+  const km = Number(distanceKm) || 0
+  if (km <= 0) return 0
+  if (km <= 5) return 1
+  if (km <= 10) return 2
+  if (km <= 20) return 3
   return 4
 }
 
 const summaryText = computed(() => {
   const total = Number(props.activity?.totalTracks) || 0
   const active = Number(props.activity?.activeDays) || 0
-  return `Календарь активности за год: походов — ${total}, дней с походами — ${active}`
+  return ''//`Календарь активности за год: походов — ${total}, дней с походами — ${active}`
 })
 
 function selectDay(cell) {
@@ -151,12 +161,12 @@ function trackLink(track) {
                   :type="cell.tracks.length ? 'button' : undefined"
                   class="profile-calendar__cell"
                   :class="[
-                    `profile-calendar__cell--level-${levelFor(cell.count)}`,
+                    `profile-calendar__cell--level-${levelForDistance(cell.distanceKm)}`,
                     { 'profile-calendar__cell--outside': !cell.inRange, 'profile-calendar__cell--selected': selectedDay === cell.key }
                   ]"
-                  :aria-label="cell.tracks.length ? `${cell.label}: ${cell.count} походов` : undefined"
+                  :aria-label="cell.tracks.length ? `${cell.label}: ${distanceText(cell.distanceKm)}, ${cell.count} походов` : undefined"
                   :aria-pressed="cell.tracks.length ? selectedDay === cell.key : undefined"
-                  :title="cell.tracks.length ? `${cell.label}: ${cell.count}` : cell.label"
+                  :title="cell.tracks.length ? `${cell.label}: ${distanceText(cell.distanceKm)}` : cell.label"
                   @click="selectDay(cell)"
                 />
               </template>
@@ -179,7 +189,7 @@ function trackLink(track) {
     <div v-if="selected" class="profile-calendar__selected" role="status">
       <p class="profile-calendar__selected-date">
         {{ new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' }).format(new Date(selected.date)) }}:
-        {{ selected.count }} походов
+        {{ selected.count }} походов · {{ distanceText(selected.distanceKm) }}
       </p>
       <ul class="profile-calendar__tracks">
         <li v-for="track in selected.tracks" :key="track.id">
