@@ -147,6 +147,7 @@ async function saveWeight() {
   <AuthCard
     title="Профиль"
     :subtitle="user ? `Аккаунт: ${user.username}` : ''"
+    with-header
     :with-aside="Boolean(user)"
   >
     <p v-if="!user" class="auth-form__error" role="alert">

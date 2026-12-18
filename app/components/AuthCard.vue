@@ -5,27 +5,54 @@
 defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
+  // Страница в общей шапке сайта: заголовок и «К карте» выносятся в хедер,
+  // а карточки остаются под ним (профиль)
+  withHeader: { type: Boolean, default: false },
   // Дополнительный блок auth__card справа от основного (например, заявки в профиле)
   withAside: { type: Boolean, default: false }
 })
 </script>
 
 <template>
-  <main class="auth">
-    <div class="auth__layout" :class="{ 'auth__layout--wide': withAside }">
-      <section class="auth__card">
-        <h1 class="auth__title">{{ title }}</h1>
-        <p v-if="subtitle" class="auth__subtitle">{{ subtitle }}</p>
+  <main class="auth" :class="{ 'auth--page': withHeader }">
+    <div v-if="withHeader" class="auth__page">
+      <AuthBar />
 
-        <slot />
-
+      <header class="auth__page-header">
+        <div>
+          <h1 class="auth__page-title">{{ title }}</h1>
+          <p v-if="subtitle" class="auth__page-subtitle">{{ subtitle }}</p>
+        </div>
         <NuxtLink class="auth__back" to="/map">← К карте</NuxtLink>
-      </section>
+      </header>
 
-      <section v-if="withAside" class="auth__card auth__card--aside">
-        <slot name="aside" />
-      </section>
+      <div class="auth__layout" :class="{ 'auth__layout--wide': withAside }">
+        <section class="auth__card">
+          <slot />
+        </section>
+
+        <section v-if="withAside" class="auth__card auth__card--aside">
+          <slot name="aside" />
+        </section>
+      </div>
     </div>
+
+    <template v-else>
+      <div class="auth__layout" :class="{ 'auth__layout--wide': withAside }">
+        <section class="auth__card">
+          <h1 class="auth__title">{{ title }}</h1>
+          <p v-if="subtitle" class="auth__subtitle">{{ subtitle }}</p>
+
+          <slot />
+
+          <NuxtLink class="auth__back" to="/map">← К карте</NuxtLink>
+        </section>
+
+        <section v-if="withAside" class="auth__card auth__card--aside">
+          <slot name="aside" />
+        </section>
+      </div>
+    </template>
   </main>
 </template>
 
@@ -40,6 +67,46 @@ defineProps({
   background: #f7fafc;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: #1a202c;
+}
+
+/* Страница с общей шапкой сайта: контент сверху, карточки под хедером */
+.auth--page {
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12px 16px 40px;
+}
+
+.auth__page {
+  width: 100%;
+  max-width: 780px;
+}
+
+.auth__page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.auth__page-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.auth__page-subtitle {
+  max-width: 620px;
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: #4a5568;
+}
+
+.auth__page-header .auth__back {
+  margin-top: 0;
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .auth__layout {
