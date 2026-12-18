@@ -67,27 +67,6 @@ function setMode(value) {
   syncModeRoute()
 }
 
-// «Открыть трек» из 3D: возвращаемся на карту, трек открывается по адресу
-// (/map?track=<id>) — так же, как по ссылке на трек. Чужой трек открывается ссылкой
-// с id владельца (/map?user=<id>&track=<id>): в 3D видно ровно то, что и на карте
-function openTrack(payload) {
-  const { id, ownerId } = payload ?? {}
-
-  if (!id) return
-
-  const query = { ...route.query, track: id }
-
-  if (ownerId) query.user = ownerId
-  else delete query.user
-
-  // Трек открывается на обычной карте — режим из адреса убираем
-  delete query[MODE_QUERY_KEY]
-
-  mode.value = MODE_MAP
-  persistMode()
-  router.replace({ query })
-}
-
 // Возврат на карту из 3D-обзора. Переключатель мог попросить конкретный вид
 // (линии треков или Heatmap) — тогда карта откроется сразу в нём
 function showMap(mapView) {
@@ -135,7 +114,6 @@ watch(
         <AllTracks3D
           v-if="is3dMode()"
           class="page__map"
-          @open-track="openTrack"
           @show-map="showMap"
         />
         <TrackMap v-else class="page__map" @open-3d="setMode(MODE_3D_TRACKS)" />

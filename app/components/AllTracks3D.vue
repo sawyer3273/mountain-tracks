@@ -44,22 +44,7 @@ import {
 import { VIEW_3D_TRACKS } from '~/utils/mapViews'
 import { photoNeighbours, photoSequence } from '~/utils/photoSequence'
 
-const emit = defineEmits(['open-track', 'show-map'])
-
-// «Открыть трек» на обычной карте: чужой трек открывается по ссылке с id владельца
-function openTrack(track) {
-  // Владелец строки — у чужого трека в обзоре всех треков и у трека участия;
-  // у своих треков ownerId нет, а в чужом обзоре владелец — viewedUserId
-  const ownerId =
-    track.ownerId && track.ownerId !== currentUserId.value
-      ? track.ownerId
-      : viewedUserId.value
-
-  // Обзор всех треков уступает обычной карте: там откроется выбранный трек
-  if (isAllTracksMode.value) setAllTracksMode(false)
-
-  emit('open-track', { id: track.id, ownerId })
-}
+const emit = defineEmits(['show-map'])
 
 // Убираем из адреса открытый трек и владельца, оставляя режим 3D (?mode=3d)
 function clearTrackQuery() {
@@ -2070,6 +2055,14 @@ onBeforeUnmount(() => {
           :aria-label="`Трек ${selectedTrack.name}`"
         >
           <h2 class="all-tracks-3d__card-title">{{ selectedTrack.name }}</h2>
+          <button
+            type="button"
+            class="all-tracks-3d__button all-tracks-3d__button--compact all-tracks-3d__button--close all-tracks-3d__card-close"
+            aria-label="Снять выделение"
+            @click="clearSelection"
+          >
+            ×
+          </button>
           <p v-if="isAllTracksMode && selectedTrack.ownerName" class="all-tracks-3d__card-owner">
             Автор:
             <button
@@ -2108,32 +2101,19 @@ onBeforeUnmount(() => {
             :track="selectedTrack"
             @changed="onParticipationChanged"
             @open-owner="openOwnerTracks"
-          />
-          <div class="all-tracks-3d__card-actions" style="margin-top: 6px">
-            <button
-              type="button"
-              class="all-tracks-3d__button all-tracks-3d__button--primary"
-              @click="openTrack(selectedTrack)"
-            >
-              Открыть трек
-            </button>
-            <button
-              type="button"
-              class="all-tracks-3d__button"
-              :disabled="isPreparingFlight"
-              @click="toggleFlight"
-            >
-              {{ isFlying ? 'Стоп' : 'Пролёт' }}
-            </button>
-            <button
-              type="button"
-              class="all-tracks-3d__button all-tracks-3d__button--ghost"
-              aria-label="Снять выделение"
-              @click="clearSelection"
-            >
-              ×
-            </button>
-          </div>
+          >
+            <!-- «Пролёт» в одном ряду с кнопками участия -->
+            <template #actions>
+              <button
+                type="button"
+                class="all-tracks-3d__button all-tracks-3d__button--compact"
+                :disabled="isPreparingFlight"
+                @click="toggleFlight"
+              >
+                {{ isFlying ? 'Стоп' : 'Пролёт' }}
+              </button>
+            </template>
+          </TrackParticipants>
         </section>
       </div>
 
@@ -2432,28 +2412,46 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
-.all-tracks-3d__button--primary {
-  border-color: var(--coral);
-  background: var(--coral);
-  color: var(--night);
-  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
-}
-
-.all-tracks-3d__button--primary:hover:not(:disabled) {
-  border-color: var(--coral);
-  background: var(--coral);
-  transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: var(--shadow-coral);
-}
-
-/* Кнопка «снять выделение» — компактная, в одну букву */
-.all-tracks-3d__button--ghost {
-  padding: 4px 12px 8px;
-  border-color: var(--line-soft);
-  font-size: 20px;
-  line-height: 1;
+/* Кнопки карточки — компактные чипы, как «Участники» в TrackParticipants:
+   та же рамка, скругление и кегль */
+.all-tracks-3d__button--compact {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.all-tracks-3d__button--compact:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--night) 30%, transparent);
+  background: var(--surface-soft);
+}
+
+/* «Снять выделение» — квадратный крестик размером с компактную кнопку */
+.all-tracks-3d__button--close {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  color: var(--stone);
+}
+
+.all-tracks-3d__button--close:hover:not(:disabled) {
+  color: var(--night);
+}
+
+/* Крестик закрытия карточки — в правом верхнем углу, название не наезжает на него */
+.all-tracks-3d__card-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
 }
 
 /* Чьи треки на карте: та же подпись, что и в блоке справа на обычной карте */
@@ -2651,7 +2649,7 @@ onBeforeUnmount(() => {
   left: 12px;
   z-index: 3;
   box-sizing: border-box;
-  width: min(340px, calc(100% - 24px));
+  width: min(400px, calc(100% - 24px));
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -2662,6 +2660,7 @@ onBeforeUnmount(() => {
 
 .all-tracks-3d__card-title {
   margin: 0 0 10px;
+  padding-right: 34px;
   overflow: hidden;
   color: var(--night);
   font-size: 16px;
@@ -2690,12 +2689,6 @@ onBeforeUnmount(() => {
   color: var(--night);
   font-size: 13px;
   font-weight: 700;
-}
-
-.all-tracks-3d__card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 /* Список треков: сбоку на широком экране. Сам блок — общий с обычной картой
@@ -3057,6 +3050,11 @@ onBeforeUnmount(() => {
 
   .all-tracks-3d__hint {
     border-radius: 12px;
+  }
+
+  /* На узком экране все кнопки карточки в одну строку не помещаются — переносим */
+  .all-tracks-3d__card :deep(.participants__row) {
+    flex-wrap: wrap;
   }
 }
 

@@ -344,6 +344,9 @@ onBeforeUnmount(() => {
           {{ pending.length }}
         </span>
       </button>
+
+      <!-- Дополнительные действия карточки в том же ряду (например, «Пролёт» в 3D) -->
+      <slot name="actions" />
     </div>
 
     <p v-if="actionError" class="participants__error" role="alert">{{ actionError }}</p>
