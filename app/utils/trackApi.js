@@ -164,8 +164,9 @@ function normalizeBbox(value, lines) {
 }
 
 // Один трек обзора: сервер отдаёт упрощённую линию (coords) и bbox.
-// Треки без линии (файл потерялся) на карту не попадают
-function overviewFromServer(value) {
+// Треки без линии (файл потерялся) на карту не попадают.
+// ownerId — владелец строки: по нему скачивание чужого трека берёт открытый адрес
+function overviewFromServer(value, ownerId = '') {
   if (value === null || typeof value !== 'object') return null
   if (typeof value.id !== 'string' || typeof value.name !== 'string') return null
 
@@ -178,6 +179,7 @@ function overviewFromServer(value) {
   return {
     id: value.id,
     name: value.name,
+    ownerId: ownerId || null,
     startedAt: typeof value.startedAt === 'string' ? value.startedAt : null,
     distanceKm: numberOrNull(value.distanceKm) ?? 0,
     ascentM: numberOrNull(value.ascentM) ?? 0,
@@ -195,7 +197,9 @@ export async function fetchTrackOverview(userId = null) {
     : '/api/tracks/overview'
   const { tracks } = await $fetch(url)
 
-  return (Array.isArray(tracks) ? tracks : []).map(overviewFromServer).filter(Boolean)
+  return (Array.isArray(tracks) ? tracks : [])
+    .map((value) => overviewFromServer(value, userId ?? ''))
+    .filter(Boolean)
 }
 
 // Владелец трека по его id: ссылка на трек владельца не несёт, поэтому гостю и
@@ -254,13 +258,18 @@ function gpxFileName(name) {
   return `${safe || 'трек'}.gpx`
 }
 
-// Скачивание своего трека: `GET /api/tracks/:id` отдаёт текущую версию GPX целиком
-// (с правками редактора, если они были). Файл забираем блобом и сохраняем из браузера —
-// так имя файла задаём сами, а не берём id из заголовка сервера. Работает только в браузере
+// Скачивание трека: свой идёт по сессии через `GET /api/tracks/:id`, чужой — открытым
+// `GET /api/users/:id/tracks/:trackId` (владельца строка несёт в ownerId). Оба отдают
+// текущую версию GPX целиком, с правками редактора, если они были. Файл забираем блобом
+// и сохраняем из браузера — так имя файла задаём сами, а не берём id из заголовка
+// сервера. Работает только в браузере
 export async function downloadTrackGpx(track) {
-  const blob = await $fetch(`/api/tracks/${encodeURIComponent(track?.id)}`, {
-    responseType: 'blob'
-  })
+  const id = encodeURIComponent(track?.id)
+  const ownerId = typeof track?.ownerId === 'string' ? track.ownerId : ''
+  const apiUrl = ownerId
+    ? `/api/users/${encodeURIComponent(ownerId)}/tracks/${id}`
+    : `/api/tracks/${id}`
+  const blob = await $fetch(apiUrl, { responseType: 'blob' })
 
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

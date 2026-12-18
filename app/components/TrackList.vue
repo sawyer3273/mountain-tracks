@@ -28,8 +28,8 @@ const props = defineProps({
   // Кнопка редактора точек: открывает полноэкранный редактор трека. Только у своих
   // треков — правка геометрии требует сессии, да и чужие треки мы не трогаем
   editable: { type: Boolean, default: false },
-  // Кнопка «Скачать трек» — прямо перед редактором. GPX сервер отдаёт только владельцу
-  // трека, поэтому кнопка тоже есть только у своих строк
+  // Кнопка «Скачать трек» — прямо перед редактором. Доступна и у чужих строк: их GPX
+  // сервер отдаёт на просмотр без входа (/api/users/:id/tracks/:trackId)
   downloadable: { type: Boolean, default: false },
   // Показывать владельца трека: нужно в результатах поиска по всем пользователям —
   // в одном списке лежат чужие треки, и по строке видно, чей она
@@ -47,6 +47,12 @@ const { formatKcal } = useTrackKcal()
 // кнопка не показывается вовсе
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const canWidget = computed(() => props.renameable && sessionData.value?.user?.widgetsAllowed === true)
+
+// Кнопки действий справа от карточки: скачивание, редактор точек и «×».
+// Все три стоят столбцом, поэтому строка занимает ширину одной кнопки, а не трёх,
+// а высоту строки делят между собой: у чужого трека одна кнопка скачивания
+// занимает всю высоту карточки. Если кнопок нет вовсе, столбец не создаётся
+const hasActions = computed(() => props.downloadable || props.editable || props.removable)
 
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const kilometersFormat = new Intl.NumberFormat('ru-RU', {
@@ -256,78 +262,83 @@ watch(
                   />
                 </svg>
               </NuxtLink> -->
-              <!-- Скачать трек: сервер отдаёт GPX текущей версии (с правками редактора)
-                   файлом, а имя файла собирает клиент — по названию трека.
-                   Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
-              <button
-                v-if="downloadable"
-                type="button"
-                class="track-map__item-download"
-                :aria-label="`Скачать трек ${track.name}`"
-                title="Скачать трек (GPX)"
-                @click="emit('download', track)"
-              >
-                <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="M12 4v10"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                  />
-                  <path
-                    d="M7.5 10.5 12 15l4.5-4.5"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                  <path
-                    d="M5 19h14"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                  />
-                </svg>
-              </button>
-              <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
-                   Значок — линия с точками, чтобы не путался с карандашом названия -->
-              <button
-                v-if="editable"
-                type="button"
-                class="track-map__item-edit"
-                :aria-label="`Редактировать трек ${track.name}`"
-                title="Редактировать трек"
-                @click="emit('edit', track)"
-              >
-                <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                  <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
-                  <circle cx="9" cy="11" r="1.9" fill="currentColor" />
-                  <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
-                  <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
-                </svg>
-              </button>
-              <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
-              <button
-                v-if="removable"
-                type="button"
-                class="track-map__item-remove"
-                :aria-label="`Удалить трек ${track.name}`"
-                :disabled="removingId === track.id"
-                @click="emit('remove', track.id)"
-              >
-                ×
-              </button>
+              <!-- Кнопки действий справа от карточки: столбец, а не ряд, — три кнопки
+                   занимают ширину одной и не отбирают место у названия и метрик.
+                   Одна кнопка (скачивание у чужого трека) растягивается на всю высоту -->
+              <div v-if="hasActions" class="track-map__item-actions">
+                <!-- Скачать трек: у своего GPX отдаётся по сессии, у чужого — по открытому
+                     адресу владельца; имя файла собирает клиент — по названию трека.
+                     Значок — стрелка вниз в «полку», чтобы не путался с редактором -->
+                <button
+                  v-if="downloadable"
+                  type="button"
+                  class="track-map__item-download"
+                  :aria-label="`Скачать трек ${track.name}`"
+                  title="Скачать трек (GPX)"
+                  @click="emit('download', track)"
+                >
+                  <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M12 4v10"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                    <path
+                      d="M7.5 10.5 12 15l4.5-4.5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M5 19h14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+                <!-- Редактор точек: своя строка открывает полноэкранный редактор трека.
+                     Значок — линия с точками, чтобы не путался с карандашом названия -->
+                <button
+                  v-if="editable"
+                  type="button"
+                  class="track-map__item-edit"
+                  :aria-label="`Редактировать трек ${track.name}`"
+                  title="Редактировать трек"
+                  @click="emit('edit', track)"
+                >
+                  <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
+                    <circle cx="9" cy="11" r="1.9" fill="currentColor" />
+                    <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
+                    <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
+                  </svg>
+                </button>
+                <!-- Чужие треки не удаляем: кнопка «×» есть только у своих -->
+                <button
+                  v-if="removable"
+                  type="button"
+                  class="track-map__item-remove"
+                  :aria-label="`Удалить трек ${track.name}`"
+                  :disabled="removingId === track.id"
+                  @click="emit('remove', track.id)"
+                >
+                  ×
+                </button>
+              </div>
             </template>
           </li>
         </ul>
@@ -411,7 +422,25 @@ watch(
 
 .track-map__item {
   display: flex;
+  align-items: stretch;
   gap: 6px;
+}
+
+/* Кнопки действий справа от карточки: скачивание, редактор и «×» стоят столбцом.
+   Так они занимают ширину одной кнопки (34 px), а не трёх, и строка не теряет
+   место под название и метрики. Зазор мелкий, чтобы столбец умещался в высоту
+   карточки и строка списка не росла, а сами кнопки делят высоту строки: когда
+   кнопка одна (скачивание у чужого трека), она занимает всю высоту карточки */
+.track-map__item-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* flex: 0 0 auto у самих кнопок перебиваем: в столбце они тянутся на высоту строки */
+.track-map__item-actions > button {
+  flex: 1 1 auto;
 }
 
 /* Строка списка — карточка: рамка и фон здесь, а сама кнопка выбора трека лежит

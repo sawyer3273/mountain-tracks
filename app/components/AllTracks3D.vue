@@ -1549,11 +1549,11 @@ async function onRenameTrack({ id, name }) {
   applyTracks({ fit: false })
 }
 
-// Скачивание трека прямо из списка 3D-обзора: сервер отдаёт GPX текущей версии,
-// файл сохраняет браузер. Чужой трек сервер не отдаст, поэтому кнопка есть только
-// у своих строк (canEditTracks) и проверка повторяется здесь же
+// Скачивание трека прямо из списка 3D-обзора: у своего GPX отдаётся по сессии,
+// у чужого — по открытому адресу владельца (выбирает downloadTrackGpx), файл
+// сохраняет браузер. Кнопка есть у всех строк списка
 async function onDownloadTrack(track) {
-  if (!canEditTracks.value || !track?.id) return
+  if (!track?.id) return
 
   loadError.value = ''
 
@@ -1858,24 +1858,6 @@ onBeforeUnmount(() => {
         >
           Создать трек
         </button>
-        <button
-         v-if="false"
-          type="button"
-          class="all-tracks-3d__button"
-          :disabled="!isMapReady || !tracks.length"
-          @click="fitAll(700)"
-        >
-          Показать все
-        </button>
-        <button
-          v-if="selectedTrack"
-          type="button"
-          class="all-tracks-3d__button"
-          :disabled="isPreparingFlight"
-          @click="toggleFlight"
-        >
-          {{ isFlying ? 'Стоп' : isLoadingGeometry ? 'Загружаем…' : 'Пролёт' }}
-        </button>
       </div>
 
       <!-- Чьи треки на карте: на обычной карте это видно в блоке справа, здесь — строкой.
@@ -2121,7 +2103,7 @@ onBeforeUnmount(() => {
           :renameable="canEditTracks"
           :renaming-id="renamingId"
           :editable="canEditTracks"
-          :downloadable="canEditTracks"
+          :downloadable="true"
           :empty-text="emptyListText"
           @select="focusTrack"
           @remove="onRemoveTrack"

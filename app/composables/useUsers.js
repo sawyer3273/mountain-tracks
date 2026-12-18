@@ -72,7 +72,9 @@ export function useUsers() {
       // Пока грузили, выбор мог смениться — устаревший ответ на карту не пускаем
       if (activeUserId.value !== userId) return false
 
-      activeTracks.value = list
+      // Владелец каждой строки — выбранный человек: по нему скачивание чужого трека
+      // берёт открытый адрес /api/users/:id/tracks/:trackId
+      activeTracks.value = list.map((track) => ({ ...track, ownerId: userId }))
 
       return true
     } catch (error) {

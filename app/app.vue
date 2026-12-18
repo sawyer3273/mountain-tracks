@@ -65,4 +65,35 @@ html,
 body {
   margin: 0;
 }
+
+/* Тонкий серый скроллбар в палитре сайта: полоса прозрачная, ползунок —
+   приглушённый --stone, чтобы читался и на светлых панелях, и на ночных блоках.
+   Chromium/Safari берут правила из псевдоэлементов, а стандартные
+   scrollbar-width/color в Chromium 121+ отключают их, поэтому стандартные
+   свойства отдаём только браузерам без WebKit-псевдоэлементов (Firefox) */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stone) 55%, transparent);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--stone) 80%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--stone) 55%, transparent) transparent;
+  }
+}
 </style>
