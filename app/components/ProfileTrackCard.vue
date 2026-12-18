@@ -83,6 +83,7 @@ const statusLabel = computed(() => {
 .profile-track-card {
   display: flex;
   flex-direction: column;
+  height: 100%;
   overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: 18px;
@@ -92,7 +93,7 @@ const statusLabel = computed(() => {
 
 .profile-track-card__preview {
   display: block;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 1 / 1;
   overflow: hidden;
   background: var(--surface-soft);
   color: var(--topo);
@@ -130,6 +131,7 @@ const statusLabel = computed(() => {
 }
 
 .profile-track-card__name {
+  min-height: 2.5em;
   color: var(--night);
   font-size: 16px;
   font-weight: 700;

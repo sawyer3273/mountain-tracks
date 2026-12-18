@@ -579,7 +579,7 @@ useHead(() => ({
           </li>
         </ul>
       </section>
-
+<!--
       <section v-if="profile.blocks?.region" class="profile-panel" aria-labelledby="profile-geography-title">
         <h2 id="profile-geography-title" class="profile-panel__title">География</h2>
         <p v-if="profile.region" class="profile-panel__hint">Регион из профиля: {{ profile.region }}</p>
@@ -592,7 +592,7 @@ useHead(() => ({
           Список посещённых регионов появится позже. Регионы будут определяться по координатам
           треков через справочник или обратный геокодер — сейчас этот пункт оставлен под флагом.
         </p>
-      </section>
+      </section>-->
     </template>
   </main>
 </template>
@@ -908,7 +908,8 @@ useHead(() => ({
 
 .profile-track-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1152,6 +1153,7 @@ useHead(() => ({
   .profile-track-grid--compact,
   .profile-records,
   .profile-achievements {
+    grid-auto-rows: auto;
     grid-template-columns: minmax(0, 1fr);
   }
 
