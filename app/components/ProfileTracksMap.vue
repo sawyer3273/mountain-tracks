@@ -61,6 +61,8 @@ onMounted(async () => {
       zoomControl: true,
       attributionControl: true
     }).setView([43.3499, 42.4453], 5)
+    // Как на главной карте: без флага Leaflet рядом с © OpenStreetMap contributors
+    map.attributionControl.setPrefix(false)
 
     leaflet.tileLayer(OSM_URL, { attribution: OSM_ATTRIBUTION }).addTo(map)
 

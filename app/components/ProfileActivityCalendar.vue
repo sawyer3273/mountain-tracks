@@ -177,6 +177,7 @@ function trackLink(track) {
     </div>
 
     <div class="profile-calendar__legend" aria-hidden="true">
+      <span class="profile-calendar__legend-note">Км за день:</span>
       <span>Меньше</span>
       <span class="profile-calendar__legend-cell profile-calendar__cell--level-0" />
       <span class="profile-calendar__legend-cell profile-calendar__cell--level-1" />
@@ -333,11 +334,17 @@ button.profile-calendar__cell:focus-visible {
 
 .profile-calendar__legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-top: 10px;
   color: var(--stone);
   font-size: 11px;
+}
+
+.profile-calendar__legend-note {
+  color: var(--night);
+  font-weight: 600;
 }
 
 .profile-calendar__legend-cell {

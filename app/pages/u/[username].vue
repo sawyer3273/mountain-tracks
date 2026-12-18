@@ -355,10 +355,6 @@ useHead(() => ({
           <span class="profile-summary__value">{{ summary.photoCount }}</span>
           <span class="profile-summary__label">Фото</span>
         </div>
-        <div class="profile-summary__item">
-          <span class="profile-summary__value">{{ summary.regionsCount ?? '—' }}</span>
-          <span class="profile-summary__label">Регионов</span>
-        </div>
       </section>
 
       <ClientOnly v-if="profile.blocks?.map">
@@ -801,7 +797,7 @@ useHead(() => ({
 
 .profile-summary {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
