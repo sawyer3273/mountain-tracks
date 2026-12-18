@@ -34,7 +34,6 @@ const isDeleted = computed(() => props.comment.deleted === true)
 const authorName = computed(
   () => props.comment.author?.username || DELETED_USER_NAME
 )
-const initial = computed(() => authorName.value.trim().charAt(0).toUpperCase() || '?')
 const timeLabel = computed(() => commentTimeAgo(props.comment.createdAt, props.now))
 const editLength = computed(() => editText.value.length)
 const rootId = computed(() => props.comment.parentId ?? props.comment.id)
@@ -153,7 +152,14 @@ function onReply() {
     :class="{ 'comment-item--reply': isReply, 'comment-item--deleted': isDeleted }"
     :id="`comment-${comment.id}`"
   >
-    <div class="comment-item__avatar" aria-hidden="true">{{ initial }}</div>
+    <div class="comment-item__avatar">
+      <UserAvatar
+        :name="authorName"
+        :username="comment.author?.username || ''"
+        :avatar-url="comment.author?.avatarUrl || ''"
+        :size="isReply ? 26 : 32"
+      />
+    </div>
 
     <div class="comment-item__main">
       <header class="comment-item__head">
@@ -301,24 +307,7 @@ function onReply() {
 }
 
 .comment-item__avatar {
-  display: grid;
   flex: 0 0 auto;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  background: var(--lime-soft);
-  color: var(--night);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.comment-item--reply .comment-item__avatar {
-  width: 26px;
-  height: 26px;
-  background: var(--surface-soft);
-  border: 1px solid var(--line-soft);
-  font-size: 11px;
 }
 
 .comment-item__main {

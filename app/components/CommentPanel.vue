@@ -312,16 +312,7 @@ watch(
         :aria-modal="embedded ? undefined : 'true'"
         :aria-label="titleText"
       >
-        <figure v-if="isPhoto && photo && !embedded" class="comment-panel__photo">
-          <img
-            class="comment-panel__photo-image"
-            :src="photo.photoUrl || photo.thumbUrl"
-            :alt="photo.caption ? `Фото: ${photo.caption}` : 'Фото'"
-          >
-          <figcaption v-if="photo.caption" class="comment-panel__photo-caption">
-            {{ photo.caption }}
-          </figcaption>
-        </figure>
+        
 
         <div class="comment-panel__side">
           <header class="comment-panel__head">

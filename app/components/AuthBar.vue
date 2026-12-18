@@ -106,7 +106,16 @@ async function logout() {
 
     <nav class="auth-bar__nav">
       <template v-if="user">
-        <span class="auth-bar__user">Вы вошли как <strong>{{ user.username }}</strong></span>
+        <span class="auth-bar__user">
+          <UserAvatar
+            aria-hidden="true"
+            :name="user.name || user.username"
+            :username="user.username"
+            :avatar-url="user.avatarUrl || ''"
+            :size="24"
+          />
+          <span><strong>{{ user.username }}</strong></span>
+        </span>
         <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
         <!-- Кабинет виджетов открыт всем вошедшим: без платного плана он объяснит,
              как его включить -->
@@ -125,16 +134,39 @@ async function logout() {
         <div ref="notificationsWrap" class="auth-bar__notifications">
           <button
             type="button"
-            class="auth-bar__link auth-bar__notifications-toggle"
+            class="auth-bar__notifications-toggle"
             aria-haspopup="true"
             :aria-expanded="isNotificationsOpen"
+            :aria-label="
+              unreadNotifications
+                ? `Уведомления, непрочитанных: ${unreadNotifications}`
+                : 'Уведомления'
+            "
+            title="Уведомления"
             @click="toggleNotifications"
           >
-            Уведомления
+            <svg class="auth-bar__notifications-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M18 9a6 6 0 0 0-12 0c0 4.5-1.8 6-2.5 6.8-.3.4 0 .7.5.7h16c.5 0 .8-.3.5-.7C19.8 15 18 13.5 18 9Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M10 20a2.2 2.2 0 0 0 4 0"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
             <span
               v-if="unreadNotifications"
-              class="auth-bar__badge"
-              :aria-label="`Непрочитанных уведомлений: ${unreadNotifications}`"
+              class="auth-bar__badge auth-bar__notifications-badge"
+              aria-hidden="true"
             >
               {{ unreadNotifications }}
             </span>
@@ -243,6 +275,9 @@ async function logout() {
 }
 
 .auth-bar__user {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--stone);
   font-size: 13px;
 }
@@ -346,22 +381,42 @@ async function logout() {
 }
 
 .auth-bar__notifications-toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
+  color: var(--stone);
   cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.auth-bar__notifications-toggle:hover {
+  color: var(--night);
 }
 
 .auth-bar__notifications-toggle:focus-visible {
   border-radius: 999px;
   outline: var(--focus-ring);
   outline-offset: 3px;
+}
+
+.auth-bar__notifications-icon {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.auth-bar__notifications-badge {
+  position: absolute;
+  top: -2px;
+  right: -6px;
+  margin-left: 0;
+  pointer-events: none;
 }
 
 .auth-bar__notifications-panel {

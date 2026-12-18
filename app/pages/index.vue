@@ -13,6 +13,14 @@ if (route.query.track || route.query.user || route.query.mode) {
   await navigateTo({ path: '/map', query: route.query }, { replace: true })
 }
 
+// Залогиненному пользователю лендинг не нужен: его рабочая страница — карта.
+// Проверка сессии та же, что в AuthBar и на странице входа (общий ключ кэша)
+const { data: session } = await useFetch('/api/auth/me', { key: 'auth-session' })
+
+if (session.value?.user) {
+  await navigateTo('/map', { replace: true })
+}
+
 const origin = useRequestURL().origin
 const ogImageUrl = `${origin}/og-image.png`
 

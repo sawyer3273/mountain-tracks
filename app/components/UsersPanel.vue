@@ -134,8 +134,10 @@ function selectAllTracks() {
         :aria-pressed="isAllTracksMode"
         @click="selectAllTracks"
       >
-        <span class="users-panel__name">Все треки</span>
-        <span class="users-panel__meta">В видимой области</span>
+        <span class="users-panel__text">
+          <span class="users-panel__name">Все треки</span>
+          <span class="users-panel__meta">В видимой области</span>
+        </span>
       </button>
 
       <p v-if="usersError" class="users-panel__error" role="alert">{{ usersError }}</p>
@@ -153,11 +155,20 @@ function selectAllTracks() {
             :disabled="isLoadingTracks && user.id === activeUserId"
             @click="selectUser(user)"
           >
-            <span class="users-panel__name">
-              {{ user.username }}
-              <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
+            <UserAvatar
+              aria-hidden="true"
+              :name="user.name || user.username"
+              :username="user.username"
+              :avatar-url="user.avatarUrl || ''"
+              :size="28"
+            />
+            <span class="users-panel__text">
+              <span class="users-panel__name">
+                {{ user.username }}
+                <span v-if="user.id === currentUserId" class="users-panel__self">(вы)</span>
+              </span>
+              <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
             </span>
-            <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
           </button>
           <!-- Глазик открывает страницу пользователя /u/:username. Скрытый профиль
                ссылкой не делаем (как в списке треков), свой — доступен владельцу -->
@@ -375,8 +386,8 @@ function selectAllTracks() {
 .users-panel__user {
   display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   max-height: 55px;
   width: 100%;
@@ -389,6 +400,14 @@ function selectAllTracks() {
   text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.users-panel__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .users-panel__user:hover:not(:disabled) {

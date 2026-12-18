@@ -31,6 +31,7 @@ import {
   tracks as tracksTable,
   users as usersTable
 } from './db'
+import { avatarUrlFor } from './profilePublic'
 import { hitLimit } from './rateLimit'
 import { findTrackById } from './trackStorage'
 import { isUserBlocked } from './userBlocks'
@@ -114,7 +115,12 @@ function loadPins(trackId) {
 
 function commentRowSelect() {
   return db
-    .select({ comment: commentsTable, authorLogin: usersTable.login })
+    .select({
+      comment: commentsTable,
+      authorLogin: usersTable.login,
+      authorUsername: usersTable.username,
+      authorAvatarKey: usersTable.avatarKey
+    })
     .from(commentsTable)
     .leftJoin(usersTable, eq(usersTable.id, commentsTable.authorId))
 }
@@ -133,8 +139,19 @@ export function publicComment(row, { viewer = null, trackOwner = null, pinned = 
     author: deleted
       ? null
       : comment.authorId && authorLogin
-        ? { id: comment.authorId, username: authorLogin }
-        : { id: null, username: DELETED_USER_NAME },
+        ? {
+            id: comment.authorId,
+            username: authorLogin,
+            avatarUrl: avatarUrlFor(
+              {
+                id: comment.authorId,
+                username: row.authorUsername ?? authorLogin,
+                avatarKey: row.authorAvatarKey ?? null
+              },
+              64
+            )
+          }
+        : { id: null, username: DELETED_USER_NAME, avatarUrl: null },
     trackId: comment.trackId,
     targetType: comment.targetType,
     photoId: comment.photoId ?? null,
@@ -662,7 +679,12 @@ export function createComment(viewer, trackId, body) {
 
   return {
     comment: publicComment(
-      { comment: row, authorLogin: viewer.login ?? null },
+      {
+        comment: row,
+        authorLogin: viewer.login ?? null,
+        authorUsername: viewer.username ?? null,
+        authorAvatarKey: viewer.avatarKey ?? null
+      },
       { viewer, trackOwner: track.ownerId }
     )
   }
@@ -706,7 +728,12 @@ export function updateComment(viewer, id, body) {
 
   return {
     comment: publicComment(
-      { comment: { ...row, text: validated.text, editedAt }, authorLogin: viewer.login ?? null },
+      {
+        comment: { ...row, text: validated.text, editedAt },
+        authorLogin: viewer.login ?? null,
+        authorUsername: viewer.username ?? null,
+        authorAvatarKey: viewer.avatarKey ?? null
+      },
       { viewer, trackOwner: track.ownerId }
     )
   }

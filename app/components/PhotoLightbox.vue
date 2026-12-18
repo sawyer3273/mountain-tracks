@@ -11,6 +11,8 @@ const emit = defineEmits(['update:photo', 'close'])
 
 // Крестик модалки: на него переводим фокус при открытии
 const closeEl = ref(null)
+// На мобильном комментарии открываются отдельной модалкой из кнопки внизу
+const commentsOpen = ref(false)
 let previousOverflow = ''
 let previousFocus = null
 
@@ -37,6 +39,24 @@ function close() {
   emit('close')
 }
 
+function openComments() {
+  if (!props.photo?.trackId) return
+
+  commentsOpen.value = true
+}
+
+function closeComments() {
+  commentsOpen.value = false
+}
+
+// Сменили снимок — отдельная модалка комментариев к прошлому фото закрывается
+watch(
+  () => props.photo?.id,
+  () => {
+    commentsOpen.value = false
+  }
+)
+
 // Поле комментария внутри модалки: стрелки в нём двигают курсор, а не листают фото
 function isTypingTarget(target) {
   if (!target || typeof target !== 'object') return false
@@ -50,6 +70,9 @@ function isTypingTarget(target) {
 }
 
 function onKeydown(event) {
+  // Открыта отдельная модалка комментариев: клавиши принадлежат ей
+  if (commentsOpen.value) return
+
   if (event.key === 'Escape') {
     close()
 
@@ -86,6 +109,7 @@ onBeforeUnmount(() => {
     <div
       v-if="photo"
       class="photo-lightbox"
+      :class="{ 'photo-lightbox--comments': photo.trackId }"
       role="dialog"
       aria-modal="true"
       aria-label="Фото на весь экран"
@@ -163,7 +187,28 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
+
+      <!-- На мобильном встроенная панель скрыта: комментарии открываются
+           отдельной модалкой по кнопке внизу, чтобы фото занимало больше места -->
+      <button
+        v-if="photo.trackId"
+        type="button"
+        class="photo-lightbox__comments-button"
+        aria-haspopup="dialog"
+        @click="openComments"
+      >
+        Комментарии
+      </button>
     </div>
+
+    <CommentPanel
+      v-if="commentsOpen && photo?.trackId"
+      :track-id="photo.trackId"
+      target-type="photo"
+      :photo-id="photo.id"
+      :photo="photo"
+      @close="closeComments"
+    />
   </Teleport>
 </template>
 
@@ -316,6 +361,11 @@ onBeforeUnmount(() => {
   height: 24px;
 }
 
+/* Кнопка комментариев нужна только на мобильном: на десктопе панель встроена */
+.photo-lightbox__comments-button {
+  display: none;
+}
+
 .photo-lightbox__nav:hover,
 .photo-lightbox__close:hover {
   background: rgba(15, 23, 42, 0.9);
@@ -327,7 +377,8 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
-/* На узком экране фото сверху, комментарии снизу, стрелки меньше и жмутся к краям */
+/* На узком экране фото занимает всю высоту, комментарии открываются отдельной
+   модалкой по кнопке внизу, стрелки меньше и жмутся к краям */
 @media (max-width: 860px) {
   .photo-lightbox {
     align-items: stretch;
@@ -344,9 +395,15 @@ onBeforeUnmount(() => {
   }
 
   .photo-lightbox__stage {
+    box-sizing: border-box;
     flex: 1 1 0;
     width: 100%;
     max-width: 100%;
+  }
+
+  /* Полоса под кнопку комментариев: снимок её не перекрывает */
+  .photo-lightbox--comments .photo-lightbox__stage {
+    padding-bottom: 68px;
   }
 
   .photo-lightbox__figure {
@@ -362,13 +419,39 @@ onBeforeUnmount(() => {
   }
 
   .photo-lightbox__comments-pane {
-    flex: 1 1 0;
-    align-self: stretch;
-    width: 100%;
-    border-radius: 14px 14px 0 0;
+    display: none;
   }
 
-  /* На узком экране стрелки уходят в верхнюю полосу, вне блоков фото и комментариев */
+  .photo-lightbox__comments-button {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 22px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #f8fafc;
+    font: 600 14px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+    cursor: pointer;
+    transform: translateX(-50%);
+    backdrop-filter: blur(4px);
+    transition: background 0.15s ease;
+  }
+
+  .photo-lightbox__comments-button:hover {
+    background: rgba(15, 23, 42, 0.95);
+  }
+
+  .photo-lightbox__comments-button:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
+
+  /* На узком экране стрелки уходят в верхнюю полосу, вне блока фото */
   .photo-lightbox__nav {
     top: 8px;
     width: 40px;
