@@ -307,7 +307,7 @@ const displayedTracksTitle = computed(() => {
   if (isAllTracksMode.value) return 'Все треки в видимой области'
   if (!isOtherUserActive.value) return 'Загруженные треки'
 
-  const name = activeUser.value?.username
+  const name = activeUser.value?.name || activeUser.value?.username
 
   return name ? `Треки пользователя ${name}` : 'Треки другого пользователя'
 })
@@ -2392,7 +2392,7 @@ onBeforeUnmount(() => {
                   {{ profileTrack.name }}
                 </span>
                 <NuxtLink
-                  v-if="isAllTracksMode && profileTrack.ownerName && profileTrack.ownerUsername && !profileTrack.ownerProfileHidden"
+                  v-if="(isAllTracksMode || isOtherUserActive) && profileTrack.ownerName && profileTrack.ownerUsername && !profileTrack.ownerProfileHidden"
                   class="track-map__all-owner"
                   :to="`/u/${encodeURIComponent(profileTrack.ownerUsername)}`"
                   :title="`Открыть профиль ${profileTrack.ownerName}`"
@@ -2401,7 +2401,7 @@ onBeforeUnmount(() => {
                   {{ profileTrack.ownerName }}
                 </NuxtLink>
                 <button
-                  v-else-if="isAllTracksMode && profileTrack.ownerName && !profileTrack.ownerProfileHidden"
+                  v-else-if="(isAllTracksMode || isOtherUserActive) && profileTrack.ownerName && !profileTrack.ownerProfileHidden"
                   type="button"
                   class="track-map__all-owner"
                   :title="`Открыть треки пользователя ${profileTrack.ownerName}`"
@@ -2411,7 +2411,7 @@ onBeforeUnmount(() => {
                   {{ profileTrack.ownerName }}
                 </button>
                 <span
-                  v-else-if="isAllTracksMode && profileTrack.ownerName"
+                  v-else-if="(isAllTracksMode || isOtherUserActive) && profileTrack.ownerName"
                   class="track-map__all-owner"
                 >
                   {{ profileTrack.ownerName }}
@@ -2537,7 +2537,7 @@ onBeforeUnmount(() => {
                   {{ formatKcal(selectedTrack) }}
                 </dd>
                 <dd v-else>
-                  <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+                  <NuxtLink class="track-map__link" to="/settings/profile">Укажите вес в профиле</NuxtLink>
                 </dd>
               </div>
             </dl>
@@ -2624,7 +2624,7 @@ onBeforeUnmount(() => {
               class="track-map__kcal-hint"
             >
               Калории не считаются —
-              <NuxtLink class="track-map__link" to="/profile">Укажите вес в профиле</NuxtLink>
+              <NuxtLink class="track-map__link" to="/settings/profile">Укажите вес в профиле</NuxtLink>
             </p>
           </template>
         </TrackList>

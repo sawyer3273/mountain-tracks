@@ -4,7 +4,7 @@ import { findUserById } from '../../../../utils/db'
 import { listProfileTracks, parseYearFilter } from '../../../../utils/profileData'
 import { resolveProfileContext } from '../../../../utils/profileRequest'
 import { toPublicUser } from '../../../../utils/session'
-import { list as listTracks } from '../../../../utils/trackStorage'
+import { list as listTracks, withTrackOwner } from '../../../../utils/trackStorage'
 
 // Треки пользователя. Два режима:
 // 1) Публичный профиль (/api/users/:username/tracks?profile=1&year=&sort=&cursor=) —
@@ -48,5 +48,5 @@ export default defineEventHandler(async (event) => {
           track.participationStatus !== 'pending'
       )
 
-  return { user: toPublicUser(target), tracks }
+  return { user: toPublicUser(target), tracks: withTrackOwner(tracks, target) }
 })

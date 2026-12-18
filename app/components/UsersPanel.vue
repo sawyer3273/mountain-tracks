@@ -159,6 +159,33 @@ function selectAllTracks() {
             </span>
             <span class="users-panel__meta">{{ tracksCountLabel(user.tracksCount) }}</span>
           </button>
+          <!-- Глазик открывает страницу пользователя /u/:username. Скрытый профиль
+               ссылкой не делаем (как в списке треков), свой — доступен владельцу -->
+          <NuxtLink
+            v-if="user.username && (!user.profileHidden || user.id === currentUserId)"
+            class="users-panel__profile"
+            :to="`/u/${encodeURIComponent(user.username)}`"
+            :title="`Открыть профиль ${user.name || user.username}`"
+            :aria-label="`Открыть профиль ${user.name || user.username}`"
+          >
+            <svg class="users-panel__profile-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="3"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              />
+            </svg>
+          </NuxtLink>
         </li>
       </ul>
 
@@ -166,7 +193,7 @@ function selectAllTracks() {
         <p class="users-panel__active-text">
           <template v-if="isLoadingTracks">Загружаем треки…</template>
           <template v-else>
-            На карте: {{ activeUser?.username }} —
+            На карте: {{ activeUser?.name || activeUser?.username }} —
             {{ tracksCountLabel(activeUser?.tracksCount ?? activeTracks.length) }}
           </template>
         </p>
@@ -337,10 +364,21 @@ function selectAllTracks() {
   flex: 0 0 auto;
 }
 
+/* Строка списка: кнопка выбора треков и рядом глазик на страницу пользователя.
+   Выравниваем по высоте, чтобы глазик был ровно в высоту блока пользователя */
+.users-panel__item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
 .users-panel__user {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  max-height: 55px;
   width: 100%;
   padding: 9px 12px;
   border: 1px solid var(--line-soft);
@@ -376,6 +414,38 @@ function selectAllTracks() {
 .users-panel__user:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 3px;
+}
+
+/* Кнопка-глазик: открывает страницу пользователя /u/:username.
+   Тянется по высоте строки — ровно как блок пользователя рядом */
+.users-panel__profile {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 32px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--stone);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.users-panel__profile:hover {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--night);
+}
+
+.users-panel__profile:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.users-panel__profile-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .users-panel__name {

@@ -20,6 +20,14 @@ export const PROFILE_LINKS_MAX = 3
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024
 export const AVATAR_SIZES = [64, 256, 512]
 
+// Размер варианта аватара: ближайший поддерживаемый не меньше запрошенного,
+// чтобы клиент не просил несуществующий файл (например, 96 → 256)
+export function avatarVariantSize(value) {
+  const requested = Number(value) || 0
+
+  return AVATAR_SIZES.find((size) => size >= requested) ?? AVATAR_SIZES[AVATAR_SIZES.length - 1]
+}
+
 export const PROFILE_VISIBILITY_PUBLIC = 'public'
 export const PROFILE_VISIBILITY_MEMBERS = 'members'
 export const PROFILE_VISIBILITY_HIDDEN = 'hidden'

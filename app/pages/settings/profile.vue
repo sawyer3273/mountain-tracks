@@ -1,4 +1,5 @@
 <script setup>
+import { WEIGHT_INVALID_MESSAGE, parseWeightKg } from '#shared/utils/profile'
 import {
   AVATAR_MAX_BYTES,
   BIO_MAX_LENGTH,
@@ -7,10 +8,11 @@ import {
   normalizeUsername,
   validateUsername
 } from '#shared/utils/publicProfile'
+import { normalizeEmail, validateEmail } from '~/utils/authRules'
 
 usePageSeo({
   title: 'Настройки профиля — Трекаем.ру',
-  description: 'Редактирование публичного профиля Трекаем.ру: имя, username, аватар, ссылки и приватность.'
+  description: 'Редактирование профиля Трекаем.ру: имя, username, аватар, ссылки, приватность, email и вес.'
 })
 
 const { data: sessionData, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
@@ -243,6 +245,136 @@ async function removeAvatar() {
   }
 }
 
+// Входящие заявки на участие в моих треках: та же очередь, что и счётчик в шапке
+const {
+  requests: joinRequests,
+  isLoading: isJoinLoading,
+  errorMessage: joinError,
+  loadJoinRequests,
+  decideJoinRequest
+} = useJoinRequests()
+const joinBusyKey = ref('')
+const joinActionError = ref('')
+
+watch(
+  user,
+  (value) => {
+    joinActionError.value = ''
+
+    if (value) loadJoinRequests(true)
+  },
+  { immediate: true }
+)
+
+async function decideJoin(request, decision) {
+  joinBusyKey.value = `${decision}:${request.trackId}:${request.userId}`
+  joinActionError.value = ''
+
+  try {
+    await decideJoinRequest(request.trackId, request.userId, decision)
+  } catch (error) {
+    joinActionError.value =
+      error?.data?.message || 'Не удалось обработать заявку, попробуйте ещё раз'
+  } finally {
+    joinBusyKey.value = ''
+  }
+}
+
+// Email необязателен, но без него не работает сброс пароля
+const email = ref(user.value?.email ?? '')
+const emailSaveError = ref('')
+const emailMessage = ref('')
+const isSavingEmail = ref(false)
+
+const emailInputError = computed(() => (email.value.trim() ? validateEmail(email.value) : ''))
+
+async function saveEmail() {
+  if (isSavingEmail.value) return
+
+  emailSaveError.value = ''
+  emailMessage.value = ''
+
+  if (!email.value.trim()) {
+    emailSaveError.value = 'Укажите email'
+    return
+  }
+
+  if (emailInputError.value) {
+    emailSaveError.value = emailInputError.value
+    return
+  }
+
+  isSavingEmail.value = true
+
+  try {
+    const response = await $fetch('/api/profile/email', {
+      method: 'PUT',
+      body: { email: normalizeEmail(email.value) }
+    })
+
+    await refresh()
+    // Показываем адрес так, как он сохранён на сервере (в нижнем регистре)
+    email.value = response?.user?.email ?? normalizeEmail(email.value)
+    emailMessage.value = 'Email сохранён — теперь пароль можно восстановить по почте'
+  } catch (error) {
+    emailSaveError.value = error?.data?.message || 'Не удалось сохранить email, попробуйте ещё раз'
+  } finally {
+    isSavingEmail.value = false
+  }
+}
+
+// Вес нужен только для оценки калорий: пустое поле — «вес не указан»
+function weightText(value) {
+  return Number.isFinite(value) ? String(value) : ''
+}
+
+const weight = ref(weightText(user.value?.weightKg))
+const weightError = ref('')
+const weightSaveError = ref('')
+const weightMessage = ref('')
+const isSavingWeight = ref(false)
+
+const weightInputError = computed(() => {
+  if (weightError.value) return weightError.value
+
+  return Number.isNaN(parseWeightKg(weight.value)) ? WEIGHT_INVALID_MESSAGE : ''
+})
+
+async function saveWeight() {
+  if (isSavingWeight.value) return
+
+  weightSaveError.value = ''
+  weightMessage.value = ''
+
+  const value = parseWeightKg(weight.value)
+
+  if (Number.isNaN(value)) {
+    weightError.value = WEIGHT_INVALID_MESSAGE
+    return
+  }
+
+  weightError.value = ''
+  isSavingWeight.value = true
+
+  try {
+    const response = await $fetch('/api/profile/weight', {
+      method: 'PUT',
+      body: { weightKg: value }
+    })
+
+    await refresh()
+    weight.value = weightText(response?.user?.weightKg)
+    weightMessage.value =
+      value === null
+        ? 'Вес убран — калории в карточках треков больше не показываются'
+        : 'Вес сохранён — калории в карточках треков считаются по нему'
+  } catch (error) {
+    weightSaveError.value = error?.data?.message || 'Не удалось сохранить вес, попробуйте ещё раз'
+  } finally {
+    isSavingWeight.value = false
+  }
+}
+
 const publicProfileLink = computed(() =>
   user.value?.username ? `/u/${encodeURIComponent(user.value.username)}` : '/u'
 )
@@ -266,17 +398,60 @@ onBeforeUnmount(() => {
       <header class="settings-head">
         <div>
           <h1 class="settings-title">Настройки профиля</h1>
-          <p class="settings-hint">Публичная страница, аватар и видимость блоков.</p>
+          <p class="settings-hint">Публичная страница, аватар, email, вес и видимость блоков.</p>
         </div>
         <div class="settings-head__links">
           <NuxtLink class="settings-link" :to="publicProfileLink">Открыть профиль →</NuxtLink>
-          <NuxtLink class="settings-link" to="/profile">Email и вес →</NuxtLink>
         </div>
       </header>
 
       <p v-if="user.needsUsernameReview" class="settings-notice" role="status">
         Мы создали вам username <strong>@{{ user.username }}</strong> из логина — его можно изменить ниже.
       </p>
+
+      <section class="settings-card" aria-labelledby="settings-requests-title">
+        <h2 id="settings-requests-title" class="settings-card__title">
+          Заявки на участие
+          <template v-if="joinRequests.length"> ({{ joinRequests.length }})</template>
+        </h2>
+
+        <p v-if="isJoinLoading && !joinRequests.length" class="settings-hint">Загружаем заявки…</p>
+        <p v-else-if="joinError" class="settings-error" role="alert">{{ joinError }}</p>
+        <p v-else-if="!joinRequests.length" class="settings-hint">Новых заявок нет.</p>
+
+        <ul v-else class="settings-requests">
+          <li
+            v-for="request in joinRequests"
+            :key="`${request.trackId}:${request.userId}`"
+            class="settings-requests__item"
+          >
+            <p class="settings-requests__text">
+              <strong>{{ request.username }}</strong> хочет присоединиться к треку
+              «{{ request.trackName }}»
+            </p>
+            <div class="settings-actions">
+              <button
+                type="button"
+                class="settings-button settings-button--approve"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'approve')"
+              >
+                Принять
+              </button>
+              <button
+                type="button"
+                class="settings-button settings-button--ghost"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'reject')"
+              >
+                Отклонить
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <p v-if="joinActionError" class="settings-error" role="alert">{{ joinActionError }}</p>
+      </section>
 
       <section class="settings-card" aria-labelledby="settings-avatar-title">
         <h2 id="settings-avatar-title" class="settings-card__title">Аватар</h2>
@@ -482,6 +657,89 @@ onBeforeUnmount(() => {
           <NuxtLink class="settings-button settings-button--ghost" :to="publicProfileLink">Отмена</NuxtLink>
         </div>
       </form>
+
+      <form class="settings-form" novalidate @submit.prevent="saveEmail">
+        <section class="settings-card" aria-labelledby="settings-email-title">
+          <h2 id="settings-email-title" class="settings-card__title">Email</h2>
+          <p class="settings-hint">
+            Email нужен только для восстановления пароля: на него придёт ссылка для сброса.
+            Адрес хранится в нижнем регистре и не виден другим пользователям.
+          </p>
+          <label class="settings-field">
+            <span class="settings-label">Email</span>
+            <input
+              v-model="email"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': emailInputError }"
+              type="email"
+              name="email"
+              autocomplete="email"
+              inputmode="email"
+              maxlength="254"
+              spellcheck="false"
+              :aria-invalid="Boolean(emailInputError)"
+              :aria-describedby="emailInputError ? 'settings-email-error' : null"
+              :disabled="isSavingEmail"
+            />
+            <span v-if="emailInputError" id="settings-email-error" class="settings-error" role="alert">
+              {{ emailInputError }}
+            </span>
+          </label>
+
+          <p v-if="emailSaveError" class="settings-error" role="alert">{{ emailSaveError }}</p>
+          <p v-if="emailMessage" class="settings-success" role="status">{{ emailMessage }}</p>
+
+          <div class="settings-actions">
+            <button type="submit" class="settings-button" :disabled="isSavingEmail">
+              {{ isSavingEmail ? 'Сохраняем…' : 'Сохранить email' }}
+            </button>
+          </div>
+        </section>
+      </form>
+
+      <form class="settings-form" novalidate @submit.prevent="saveWeight">
+        <section class="settings-card" aria-labelledby="settings-weight-title">
+          <h2 id="settings-weight-title" class="settings-card__title">Вес</h2>
+          <p class="settings-hint">
+            Вес нужен только для оценки сожжённых калорий в карточке трека (формула ACSM).
+            Другим пользователям он не виден. Без веса вместо калорий будет ссылка на эту страницу.
+          </p>
+          <label class="settings-field">
+            <span class="settings-label">Вес, кг</span>
+            <input
+              v-model="weight"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': weightInputError }"
+              type="number"
+              name="weight"
+              inputmode="decimal"
+              min="30"
+              max="250"
+              step="1"
+              placeholder="не указан"
+              :aria-invalid="Boolean(weightInputError)"
+              :aria-describedby="weightInputError ? 'settings-weight-error' : 'settings-weight-rule'"
+              :disabled="isSavingWeight"
+            />
+            <span v-if="weightInputError" id="settings-weight-error" class="settings-error" role="alert">
+              {{ weightInputError }}
+            </span>
+            <span v-else id="settings-weight-rule" class="settings-rule">
+              Необязательно: от 30 до 250 кг
+            </span>
+          </label>
+
+          <p v-if="weightSaveError" class="settings-error" role="alert">{{ weightSaveError }}</p>
+          <p v-if="weightMessage" class="settings-success" role="status">{{ weightMessage }}</p>
+
+          <div class="settings-actions">
+            <button type="submit" class="settings-button" :disabled="isSavingWeight">
+              {{ isSavingWeight ? 'Сохраняем…' : 'Сохранить вес' }}
+            </button>
+          </div>
+        </section>
+      </form>
+
     </template>
   </main>
 </template>
@@ -812,6 +1070,38 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.settings-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-requests__item {
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.settings-requests__text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.settings-button--approve {
+  border-color: var(--lime);
+  background: var(--lime);
+}
+
+.settings-button--approve:hover {
+  background: var(--lime);
+  filter: brightness(0.96);
 }
 
 @media (max-width: 600px) {

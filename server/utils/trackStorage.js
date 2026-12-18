@@ -31,6 +31,7 @@ import {
   users as usersTable
 } from './db'
 import { formatGpxFromTrackSegments } from './gpxPoints'
+import { publicUserProfileFields } from './profilePublic'
 import { computeTrackMetrics } from './trackMetrics'
 import {
   buildTrackGeometry,
@@ -219,6 +220,25 @@ function sharedTracksOf(userId, excludeIds = []) {
     ownerProfileHidden: ownerVisibility === 'hidden',
     participationStatus: statuses.get(track.id) ?? null
   }))
+}
+
+// Владелец для строк выбранного пользователя: у своих треков его в ответе нет,
+// а интерфейсу карты и 3D он нужен так же, как в обзоре всех треков
+export function withTrackOwner(tracks, owner) {
+  const info = publicUserProfileFields(owner)
+  if (!info) return tracks
+
+  return tracks.map((track) => {
+    if (track.ownerName) return track
+
+    return {
+      ...track,
+      ownerId: track.ownerId || owner.id,
+      ownerName: info.name,
+      ownerUsername: info.username,
+      ownerProfileHidden: info.profileHidden
+    }
+  })
 }
 
 // Список метаданных пользователя, новые треки — первыми: по дате похода, а у треков

@@ -2,7 +2,7 @@ import { defineEventHandler, getQuery } from 'h3'
 import { fail } from '../../utils/apiResponse'
 import { attachPhotosToTrack } from '../../utils/photoLinking'
 import { getSessionUser, toPublicUser } from '../../utils/session'
-import { overview as listOverview } from '../../utils/trackStorage'
+import { overview as listOverview, withTrackOwner } from '../../utils/trackStorage'
 import { findUserById } from '../../utils/db'
 
 // Обзор треков для режима «все треки в 3D»: метаданные плюс упрощённая линия и bbox.
@@ -29,6 +29,8 @@ export default defineEventHandler(async (event) => {
   const owner = await findUserById(typeof userParam === 'string' ? userParam : '')
   if (!owner) return fail(event, 404, 'Пользователь не найден')
 
-  return { user: toPublicUser(owner), tracks: await listOverview(owner.id) }
+  const tracks = await listOverview(owner.id)
+
+  return { user: toPublicUser(owner), tracks: withTrackOwner(tracks, owner) }
 })
 

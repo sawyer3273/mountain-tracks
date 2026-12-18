@@ -1,4 +1,5 @@
 <script setup>
+import { avatarVariantSize } from '#shared/utils/publicProfile'
 import { authorColor } from '#shared/utils/trackView'
 
 // Аватар пользователя: загруженный WebP нужного размера или сгенерированный
@@ -33,7 +34,7 @@ const color = computed(() => authorColor(props.username || props.name || 'user')
 const src = computed(() => {
   if (!props.avatarUrl || failed.value) return ''
 
-  return props.avatarUrl.replace(/\/avatar\/\d+$/, `/avatar/${props.size}`)
+  return props.avatarUrl.replace(/\/avatar\/\d+$/, `/avatar/${avatarVariantSize(props.size)}`)
 })
 </script>
 

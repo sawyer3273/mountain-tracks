@@ -1,4 +1,4 @@
-import { AVATAR_SIZES, normalizeProfileVisibility, parseProfileLinks } from '#shared/utils/publicProfile'
+import { avatarVariantSize, normalizeProfileVisibility, parseProfileLinks } from '#shared/utils/publicProfile'
 
 // Общие преобразования пользователя в публичные поля. Без импорта базы, чтобы
 // этим могли пользоваться и session.js, и profile.js без циклических зависимостей.
@@ -9,7 +9,7 @@ export function displayNameOf(user) {
 export function avatarUrlFor(user, size = 256) {
   if (!user?.avatarKey) return null
 
-  const value = AVATAR_SIZES.includes(Number(size)) ? Number(size) : 256
+  const value = avatarVariantSize(size)
   const slug = user.username || user.id
 
   return `/api/users/${encodeURIComponent(slug)}/avatar/${value}`

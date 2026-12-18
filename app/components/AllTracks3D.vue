@@ -318,7 +318,7 @@ const canEditTracks = computed(() => !viewedUser.value && !isAllTracksMode.value
 const panelTitle = computed(() => {
   if (isAllTracksMode.value) return 'Все треки в видимой области'
 
-  const name = viewedUser.value?.username
+  const name = viewedUser.value?.name || viewedUser.value?.username
 
   return name ? `Треки пользователя ${name}` : 'Загруженные треки'
 })
@@ -2130,7 +2130,7 @@ onBeforeUnmount(() => {
       <!-- Чьи треки на карте: на обычной карте это видно в блоке справа, здесь — строкой.
            Гостю «Мои треки» нечего вернуть, поэтому кнопка просто сбрасывает выбор -->
       <p v-if="viewedUser" class="all-tracks-3d__owner">
-        Треки: {{ viewedUser.username }}
+        Треки: {{ viewedUser.name || viewedUser.username }}
         <button type="button" class="all-tracks-3d__owner-reset" @click="showOwnTracks">
           {{ currentUserId ? 'Мои треки' : 'Сбросить' }}
         </button>
@@ -2271,7 +2271,7 @@ onBeforeUnmount(() => {
         >
           <p class="all-tracks-3d__empty-text">
             <template v-if="viewedUser">
-              У пользователя {{ viewedUser.username }} пока нет треков.
+              У пользователя {{ viewedUser.name || viewedUser.username }} пока нет треков.
             </template>
             <template v-else>
               Треков пока нет. Загрузите GPX на карте — здесь они появятся все сразу в 3D.
@@ -2297,7 +2297,10 @@ onBeforeUnmount(() => {
           >
             ×
           </button>
-          <p v-if="isAllTracksMode && selectedTrack.ownerName" class="all-tracks-3d__card-owner">
+          <p
+            v-if="(isAllTracksMode || viewedUser) && selectedTrack.ownerName"
+            class="all-tracks-3d__card-owner"
+          >
             Автор:
             <NuxtLink
               v-if="selectedTrack.ownerUsername && !selectedTrack.ownerProfileHidden"
@@ -2418,7 +2421,7 @@ onBeforeUnmount(() => {
             <TrackStats :tracks="visibleTracks" />
             <p v-if="!weightKg" class="all-tracks-3d__kcal-hint">
               Калории не считаются —
-              <NuxtLink class="all-tracks-3d__link" to="/profile">
+              <NuxtLink class="all-tracks-3d__link" to="/settings/profile">
                 Укажите вес в профиле
               </NuxtLink>
             </p>

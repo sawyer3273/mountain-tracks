@@ -112,7 +112,7 @@ async function logout() {
              как его включить -->
         <!--<NuxtLink class="auth-bar__link" to="/widgets">Виджеты</NuxtLink>-->
         <NuxtLink v-if="user.isAdmin" class="auth-bar__link" to="/admin">Админка</NuxtLink>
-        <NuxtLink class="auth-bar__link" to="/profile">
+        <NuxtLink class="auth-bar__link" to="/settings/profile">
           Профиль
           <span
             v-if="joinRequests.length"

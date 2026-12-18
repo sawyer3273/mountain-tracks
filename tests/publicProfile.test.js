@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  AVATAR_SIZES,
   BIO_MAX_LENGTH,
   PROFILE_LINKS_MAX,
+  avatarVariantSize,
   isProfileVisibility,
   normalizeBio,
   normalizeDisplayName,
@@ -67,6 +69,16 @@ test('ссылки профиля: только безопасные схемы 
   assert.equal(links.length, PROFILE_LINKS_MAX)
   assert.equal(new Set(links.map((link) => link.url)).size, PROFILE_LINKS_MAX)
   assert.deepEqual(parseProfileLinks('не json'), [])
+})
+
+test('размер варианта аватара округляется до поддерживаемого', () => {
+  assert.equal(avatarVariantSize(96), 256)
+  assert.equal(avatarVariantSize(64), 64)
+  assert.equal(avatarVariantSize(256), 256)
+  assert.equal(avatarVariantSize(512), 512)
+  assert.equal(avatarVariantSize(1024), 512)
+  assert.equal(avatarVariantSize('bad'), 64)
+  assert.equal(AVATAR_SIZES.includes(avatarVariantSize(96)), true)
 })
 
 test('приватность профиля: значения и блоки', () => {
