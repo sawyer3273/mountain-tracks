@@ -1,0 +1,835 @@
+<script setup>
+import {
+  AVATAR_MAX_BYTES,
+  BIO_MAX_LENGTH,
+  PROFILE_VISIBILITIES,
+  PROFILE_VISIBILITY_LABELS,
+  normalizeUsername,
+  validateUsername
+} from '#shared/utils/publicProfile'
+
+usePageSeo({
+  title: 'Настройки профиля — Трекаем.ру',
+  description: 'Редактирование публичного профиля Трекаем.ру: имя, username, аватар, ссылки и приватность.'
+})
+
+const { data: sessionData, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
+const user = computed(() => sessionData.value?.user ?? null)
+
+const form = reactive({
+  name: '',
+  username: '',
+  bio: '',
+  region: '',
+  visibility: 'public',
+  showCalendar: true,
+  showMap: true,
+  showRegion: true,
+  showStats: true
+})
+const links = ref([])
+
+function fillForm(source) {
+  if (!source) return
+  form.name = source.displayName || source.name || ''
+  form.username = source.username || ''
+  form.bio = source.bio || ''
+  form.region = source.region || ''
+  form.visibility = source.profileVisibility || 'public'
+  form.showCalendar = source.showCalendar !== false
+  form.showMap = source.showMap !== false
+  form.showRegion = source.showRegion !== false
+  form.showStats = source.showStats !== false
+  links.value = (Array.isArray(source.links) ? source.links : []).map((link) => ({
+    kind: link.kind || 'website',
+    url: link.url || ''
+  }))
+}
+
+let formInitialized = false
+watch(
+  user,
+  (value) => {
+    if (value && !formInitialized) {
+      fillForm(value)
+      formInitialized = true
+    }
+  },
+  { immediate: true }
+)
+
+const usernameStatus = ref('idle')
+const usernameMessage = ref('')
+let usernameTimer = null
+let usernameCheckId = 0
+
+function currentOwnUsername() {
+  return normalizeUsername(user.value?.username || '')
+}
+
+function scheduleUsernameCheck() {
+  if (usernameTimer) clearTimeout(usernameTimer)
+  usernameMessage.value = ''
+  const value = normalizeUsername(form.username)
+  const own = currentOwnUsername()
+
+  if (!value || value === own) {
+    usernameStatus.value = 'idle'
+    usernameMessage.value = value === own ? 'Это ваш текущий username' : ''
+    return
+  }
+
+  const formatError = validateUsername(value)
+  if (formatError) {
+    usernameStatus.value = 'invalid'
+    usernameMessage.value = formatError
+    return
+  }
+
+  usernameStatus.value = 'checking'
+  const checkId = ++usernameCheckId
+  usernameTimer = setTimeout(async () => {
+    try {
+      const result = await $fetch('/api/username-available', { query: { name: value } })
+      if (checkId !== usernameCheckId) return
+      usernameStatus.value = result.available ? 'available' : 'taken'
+      usernameMessage.value = result.message || (result.available ? 'Username свободен' : 'Этот username уже занят')
+    } catch {
+      if (checkId !== usernameCheckId) return
+      usernameStatus.value = 'idle'
+      usernameMessage.value = ''
+    }
+  }, 350)
+}
+
+watch(() => form.username, scheduleUsernameCheck)
+
+function addLink() {
+  if (links.value.length >= 3) return
+  links.value.push({ kind: 'website', url: '' })
+}
+
+function removeLink(index) {
+  links.value.splice(index, 1)
+}
+
+const nameError = computed(() => (form.name.trim().length > 80 ? 'Имя: не больше 80 символов' : ''))
+const bioError = computed(() => (form.bio.trim().length > BIO_MAX_LENGTH ? `О себе: не больше ${BIO_MAX_LENGTH} символов` : ''))
+const regionError = computed(() => (form.region.trim().length > 120 ? 'Регион: не больше 120 символов' : ''))
+const isSaving = ref(false)
+const saveError = ref('')
+const saveMessage = ref('')
+
+async function save() {
+  if (isSaving.value) return
+  saveError.value = ''
+  saveMessage.value = ''
+
+  scheduleUsernameCheck()
+  if (usernameStatus.value === 'invalid' || usernameStatus.value === 'taken') {
+    saveError.value = usernameMessage.value || 'Проверьте username'
+    return
+  }
+  if (usernameStatus.value === 'checking') {
+    saveError.value = 'Проверяем username, попробуйте ещё раз через секунду'
+    return
+  }
+  if (nameError.value || bioError.value || regionError.value) {
+    saveError.value = nameError.value || bioError.value || regionError.value
+    return
+  }
+
+  const filledLinks = links.value.filter((link) => String(link.url || '').trim())
+  if (filledLinks.length > 3) {
+    saveError.value = 'Можно указать не больше трёх ссылок'
+    return
+  }
+
+  isSaving.value = true
+
+  try {
+    await $fetch('/api/me/profile', {
+      method: 'PATCH',
+      body: {
+        name: form.name.trim(),
+        username: normalizeUsername(form.username),
+        bio: form.bio.trim(),
+        region: form.region.trim(),
+        links: filledLinks,
+        visibility: form.visibility,
+        showCalendar: form.showCalendar,
+        showMap: form.showMap,
+        showRegion: form.showRegion,
+        showStats: form.showStats
+      }
+    })
+    await refresh()
+    saveMessage.value = 'Профиль сохранён'
+  } catch (error) {
+    saveError.value = error?.data?.message || 'Не удалось сохранить профиль, попробуйте ещё раз'
+  } finally {
+    isSaving.value = false
+  }
+}
+
+const fileInputEl = ref(null)
+const pendingAvatarFile = ref(null)
+const avatarError = ref('')
+const avatarMessage = ref('')
+const avatarBusy = ref(false)
+
+function chooseAvatar() {
+  if (avatarBusy.value) return
+  fileInputEl.value?.click()
+}
+
+function onAvatarSelected(event) {
+  const file = event.target.files?.[0] ?? null
+  event.target.value = ''
+  avatarError.value = ''
+  avatarMessage.value = ''
+
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    avatarError.value = 'Поддерживаются только JPEG, PNG и WebP'
+    return
+  }
+  if (file.size > AVATAR_MAX_BYTES) {
+    avatarError.value = 'Файл больше 5 МБ'
+    return
+  }
+
+  pendingAvatarFile.value = file
+}
+
+async function uploadAvatar(blob) {
+  pendingAvatarFile.value = null
+  if (!blob) {
+    avatarError.value = 'Не удалось обрезать изображение'
+    return
+  }
+
+  avatarBusy.value = true
+  avatarError.value = ''
+  avatarMessage.value = ''
+
+  try {
+    const body = new FormData()
+    body.append('avatar', blob, 'avatar.jpg')
+    await $fetch('/api/me/avatar', { method: 'POST', body })
+    await refresh()
+    avatarMessage.value = 'Аватар обновлён'
+  } catch (error) {
+    avatarError.value = error?.data?.message || 'Не удалось загрузить аватар'
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+async function removeAvatar() {
+  if (avatarBusy.value) return
+  avatarBusy.value = true
+  avatarError.value = ''
+  avatarMessage.value = ''
+
+  try {
+    await $fetch('/api/me/avatar', { method: 'DELETE' })
+    await refresh()
+    avatarMessage.value = 'Аватар удалён — показываем инициалы'
+  } catch (error) {
+    avatarError.value = error?.data?.message || 'Не удалось удалить аватар'
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+const publicProfileLink = computed(() =>
+  user.value?.username ? `/u/${encodeURIComponent(user.value.username)}` : '/u'
+)
+
+onBeforeUnmount(() => {
+  if (usernameTimer) clearTimeout(usernameTimer)
+})
+</script>
+
+<template>
+  <main class="settings-page">
+    <AuthBar />
+
+    <section v-if="!user" class="settings-card settings-card--narrow">
+      <h1 class="settings-title">Настройки профиля</h1>
+      <p class="settings-hint">Нужно войти, чтобы редактировать профиль.</p>
+      <NuxtLink class="settings-button" to="/login">Войти</NuxtLink>
+    </section>
+
+    <template v-else>
+      <header class="settings-head">
+        <div>
+          <h1 class="settings-title">Настройки профиля</h1>
+          <p class="settings-hint">Публичная страница, аватар и видимость блоков.</p>
+        </div>
+        <div class="settings-head__links">
+          <NuxtLink class="settings-link" :to="publicProfileLink">Открыть профиль →</NuxtLink>
+          <NuxtLink class="settings-link" to="/profile">Email и вес →</NuxtLink>
+        </div>
+      </header>
+
+      <p v-if="user.needsUsernameReview" class="settings-notice" role="status">
+        Мы создали вам username <strong>@{{ user.username }}</strong> из логина — его можно изменить ниже.
+      </p>
+
+      <section class="settings-card" aria-labelledby="settings-avatar-title">
+        <h2 id="settings-avatar-title" class="settings-card__title">Аватар</h2>
+        <div v-if="!pendingAvatarFile" class="settings-avatar">
+          <UserAvatar :name="user.name || user.username" :username="user.username" :avatar-url="user.avatarUrl" :size="96" />
+          <div class="settings-avatar__actions">
+            <button type="button" class="settings-button" :disabled="avatarBusy" @click="chooseAvatar">
+              {{ avatarBusy ? 'Загружаем…' : 'Загрузить аватар' }}
+            </button>
+            <button
+              v-if="user.avatarUrl"
+              type="button"
+              class="settings-button settings-button--ghost"
+              :disabled="avatarBusy"
+              @click="removeAvatar"
+            >
+              Удалить
+            </button>
+            <p class="settings-hint">JPEG, PNG или WebP до 5 МБ. Квадрат обрежете сами в предпросмотре.</p>
+            <input
+              ref="fileInputEl"
+              class="settings-file"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              @change="onAvatarSelected"
+            />
+          </div>
+        </div>
+        <AvatarCropper
+          v-else
+          :file="pendingAvatarFile"
+          @save="uploadAvatar"
+          @cancel="pendingAvatarFile = null"
+        />
+        <p v-if="avatarError" class="settings-error" role="alert">{{ avatarError }}</p>
+        <p v-if="avatarMessage" class="settings-success" role="status">{{ avatarMessage }}</p>
+      </section>
+
+      <form class="settings-form" novalidate @submit.prevent="save">
+        <section class="settings-card" aria-labelledby="settings-main-title">
+          <h2 id="settings-main-title" class="settings-card__title">Публичные данные</h2>
+
+          <label class="settings-field">
+            <span class="settings-label">Имя</span>
+            <input
+              v-model="form.name"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': nameError }"
+              type="text"
+              name="name"
+              maxlength="80"
+              placeholder="Как вас называть"
+              :disabled="isSaving"
+            />
+            <span v-if="nameError" class="settings-error" role="alert">{{ nameError }}</span>
+          </label>
+
+          <label class="settings-field">
+            <span class="settings-label">Username</span>
+            <div class="settings-username">
+              <span class="settings-username__prefix">/u/</span>
+              <input
+                v-model="form.username"
+                class="settings-input settings-username__input"
+                :class="{ 'settings-input--invalid': usernameStatus === 'invalid' || usernameStatus === 'taken' }"
+                type="text"
+                name="username"
+                maxlength="24"
+                autocomplete="username"
+                spellcheck="false"
+                autocapitalize="none"
+                :disabled="isSaving"
+                aria-describedby="settings-username-status"
+              />
+            </div>
+            <span
+              id="settings-username-status"
+              class="settings-username__status"
+              :class="`settings-username__status--${usernameStatus}`"
+              role="status"
+            >
+              {{ usernameMessage }}
+            </span>
+            <span class="settings-rule">3–24 символа: латиница, цифры, дефис и подчёркивание. Старый адрес будет перенаправлять 30 дней.</span>
+          </label>
+
+          <label class="settings-field">
+            <span class="settings-label">О себе</span>
+            <textarea
+              v-model="form.bio"
+              class="settings-input settings-textarea"
+              :class="{ 'settings-input--invalid': bioError }"
+              name="bio"
+              :maxlength="BIO_MAX_LENGTH"
+              rows="4"
+              placeholder="Пара слов о походах и планах"
+              :disabled="isSaving"
+            />
+            <span class="settings-rule">{{ form.bio.trim().length }} / {{ BIO_MAX_LENGTH }}</span>
+          </label>
+
+          <label class="settings-field">
+            <span class="settings-label">Регион</span>
+            <input
+              v-model="form.region"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': regionError }"
+              type="text"
+              name="region"
+              maxlength="120"
+              placeholder="Например, Кавказ или Алтай"
+              :disabled="isSaving"
+            />
+          </label>
+        </section>
+
+        <section class="settings-card" aria-labelledby="settings-links-title">
+          <div class="settings-card__head">
+            <h2 id="settings-links-title" class="settings-card__title">Ссылки</h2>
+            <button
+              type="button"
+              class="settings-button settings-button--ghost"
+              :disabled="links.length >= 3 || isSaving"
+              @click="addLink"
+            >
+              Добавить ссылку
+            </button>
+          </div>
+          <p class="settings-hint">Telegram, VK или сайт — не больше трёх ссылок.</p>
+          <div v-for="(link, index) in links" :key="index" class="settings-link-row">
+            <select
+              v-model="link.kind"
+              class="settings-input settings-link-row__kind"
+              :disabled="isSaving"
+              aria-label="Тип ссылки"
+            >
+              <option value="telegram">Telegram</option>
+              <option value="vk">VK</option>
+              <option value="website">Сайт</option>
+            </select>
+            <input
+              v-model="link.url"
+              class="settings-input"
+              type="text"
+              :name="`link-${index}`"
+              :placeholder="link.kind === 'website' ? 'https://example.com' : '@username'"
+              maxlength="300"
+              :disabled="isSaving"
+              :aria-label="`Ссылка ${index + 1}`"
+            />
+            <button
+              type="button"
+              class="settings-button settings-button--ghost"
+              :disabled="isSaving"
+              :aria-label="`Удалить ссылку ${index + 1}`"
+              @click="removeLink(index)"
+            >
+              ✕
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-card" aria-labelledby="settings-privacy-title">
+          <h2 id="settings-privacy-title" class="settings-card__title">Приватность</h2>
+
+          <label class="settings-field">
+            <span class="settings-label">Кто видит профиль</span>
+            <select v-model="form.visibility" class="settings-input" :disabled="isSaving">
+              <option v-for="value in PROFILE_VISIBILITIES" :key="value" :value="value">
+                {{ PROFILE_VISIBILITY_LABELS[value] }}
+              </option>
+            </select>
+            <span class="settings-rule">Скрытие работает на сервере: закрытые блоки не отдаются по API.</span>
+          </label>
+
+          <div class="settings-toggles">
+            <label class="settings-toggle">
+              <input v-model="form.showCalendar" type="checkbox" :disabled="isSaving" />
+              <span>Показывать календарь активности</span>
+            </label>
+            <label class="settings-toggle">
+              <input v-model="form.showMap" type="checkbox" :disabled="isSaving" />
+              <span>Показывать карту всех походов</span>
+            </label>
+            <label class="settings-toggle">
+              <input v-model="form.showRegion" type="checkbox" :disabled="isSaving" />
+              <span>Показывать регион и географию</span>
+            </label>
+            <label class="settings-toggle">
+              <input v-model="form.showStats" type="checkbox" :disabled="isSaving" />
+              <span>Показывать сводку, рекорды и достижения</span>
+            </label>
+          </div>
+        </section>
+
+        <p v-if="saveError" class="settings-error" role="alert">{{ saveError }}</p>
+        <p v-if="saveMessage" class="settings-success" role="status">{{ saveMessage }}</p>
+
+        <div class="settings-actions">
+          <button type="submit" class="settings-button" :disabled="isSaving">
+            {{ isSaving ? 'Сохраняем…' : 'Сохранить профиль' }}
+          </button>
+          <NuxtLink class="settings-button settings-button--ghost" :to="publicProfileLink">Отмена</NuxtLink>
+        </div>
+      </form>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.settings-page {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 40px;
+  background: var(--paper);
+  color: var(--night);
+  font-family: var(--f);
+  -webkit-font-smoothing: antialiased;
+}
+
+.settings-page > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 860px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.settings-page :deep(.auth-bar) {
+  width: 100%;
+}
+
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 4px;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.settings-hint {
+  margin: 4px 0 0;
+  color: var(--stone);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.settings-head__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.settings-link {
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.settings-link:hover {
+  text-decoration: underline;
+}
+
+.settings-notice {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--lime);
+  border-radius: 14px;
+  background: var(--lime-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.settings-card {
+  padding: 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.settings-card--narrow {
+  max-width: 520px;
+  margin-top: 24px;
+}
+
+.settings-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-card__title {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.settings-card__head .settings-card__title {
+  margin-bottom: 0;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-avatar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.settings-avatar__actions {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.settings-avatar__actions .settings-hint {
+  margin: 0;
+}
+
+.settings-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+
+.settings-field:last-child {
+  margin-bottom: 0;
+}
+
+.settings-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.settings-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--night);
+  font: 400 14px/1.4 var(--f);
+}
+
+.settings-input:focus-visible,
+.settings-button:focus-visible,
+.settings-link:focus-visible,
+.settings-toggle input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-input:disabled {
+  opacity: 0.6;
+}
+
+.settings-input--invalid {
+  border-color: var(--danger);
+}
+
+.settings-textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.settings-rule {
+  color: var(--stone);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.settings-username {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.settings-username:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-username__prefix {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-right: 1px solid var(--line-soft);
+  background: var(--surface-soft);
+  color: var(--stone);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-username__input {
+  border: none;
+  border-radius: 0;
+  outline: none;
+}
+
+.settings-username__status {
+  min-height: 15px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.settings-username__status--available {
+  color: color-mix(in srgb, var(--night) 70%, var(--lime));
+}
+
+.settings-username__status--taken,
+.settings-username__status--invalid {
+  color: var(--danger);
+}
+
+.settings-username__status--checking {
+  color: var(--stone);
+}
+
+.settings-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.settings-link-row .settings-input {
+  flex: 1 1 180px;
+}
+
+.settings-link-row__kind {
+  flex: 0 0 120px;
+}
+
+.settings-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.settings-toggle input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--coral);
+}
+
+.settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 16px;
+  border: 1px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: 700 13px/1.2 var(--f);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.settings-button:hover {
+  background: var(--coral-soft);
+}
+
+.settings-button--ghost {
+  border-color: var(--line);
+}
+
+.settings-button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.settings-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.settings-success {
+  margin: 6px 0 0;
+  color: color-mix(in srgb, var(--night) 70%, var(--lime));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .settings-page {
+    padding: 8px 8px 28px;
+  }
+
+  .settings-card {
+    padding: 12px;
+  }
+
+  .settings-title {
+    font-size: 21px;
+  }
+
+  .settings-link-row__kind {
+    flex: 1 1 100px;
+  }
+}
+</style>
+
