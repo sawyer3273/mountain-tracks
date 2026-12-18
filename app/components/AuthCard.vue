@@ -4,20 +4,28 @@
 // в каждой странице — внутри карточки они достаются через :deep()
 defineProps({
   title: { type: String, required: true },
-  subtitle: { type: String, default: '' }
+  subtitle: { type: String, default: '' },
+  // Дополнительный блок auth__card справа от основного (например, заявки в профиле)
+  withAside: { type: Boolean, default: false }
 })
 </script>
 
 <template>
   <main class="auth">
-    <section class="auth__card">
-      <h1 class="auth__title">{{ title }}</h1>
-      <p v-if="subtitle" class="auth__subtitle">{{ subtitle }}</p>
+    <div class="auth__layout" :class="{ 'auth__layout--wide': withAside }">
+      <section class="auth__card">
+        <h1 class="auth__title">{{ title }}</h1>
+        <p v-if="subtitle" class="auth__subtitle">{{ subtitle }}</p>
 
-      <slot />
+        <slot />
 
-      <NuxtLink class="auth__back" to="/map">← К карте</NuxtLink>
-    </section>
+        <NuxtLink class="auth__back" to="/map">← К карте</NuxtLink>
+      </section>
+
+      <section v-if="withAside" class="auth__card auth__card--aside">
+        <slot name="aside" />
+      </section>
+    </div>
   </main>
 </template>
 
@@ -32,6 +40,21 @@ defineProps({
   background: #f7fafc;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: #1a202c;
+}
+
+.auth__layout {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+}
+
+/* Два блока рядом: на узком экране второй переносится под первый */
+.auth__layout--wide .auth__card {
+  flex: 1 1 320px;
 }
 
 .auth__card {

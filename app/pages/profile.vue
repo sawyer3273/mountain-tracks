@@ -144,7 +144,11 @@ async function saveWeight() {
 </script>
 
 <template>
-  <AuthCard title="Профиль" :subtitle="user ? `Аккаунт: ${user.username}` : ''">
+  <AuthCard
+    title="Профиль"
+    :subtitle="user ? `Аккаунт: ${user.username}` : ''"
+    :with-aside="Boolean(user)"
+  >
     <p v-if="!user" class="auth-form__error" role="alert">
       Нужно войти, чтобы указать email.
     </p>
@@ -224,8 +228,10 @@ async function saveWeight() {
         Вес нужен только для оценки сожжённых калорий в карточке трека (формула ACSM).
         Другим пользователям он не виден. Без веса вместо калорий будет ссылка на эту страницу.
       </p>
+    </template>
 
-      <section class="profile-requests" aria-labelledby="profile-requests-title">
+    <template #aside>
+      <section v-if="user" class="profile-requests" aria-labelledby="profile-requests-title">
         <h2 id="profile-requests-title" class="profile-requests__title">
           Заявки на участие
           <template v-if="joinRequests.length"> ({{ joinRequests.length }})</template>
@@ -286,19 +292,24 @@ async function saveWeight() {
   border-top: 1px solid #e2e8f0;
 }
 
-/* Входящие заявки на участие в треках */
+/* Входящие заявки на участие в треках: отдельная карточка auth__card справа */
 .profile-requests {
-  margin-top: 18px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line-soft);
   font-family: var(--f);
   color: var(--night);
 }
 
 .profile-requests__title {
-  margin: 0 0 8px;
-  font-size: 15px;
-  font-weight: 800;
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* Ошибка в отдельной карточке не попадает под :deep() из AuthCard */
+.profile-requests :deep(.auth-form__error) {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c53030;
 }
 
 .profile-requests__hint {
