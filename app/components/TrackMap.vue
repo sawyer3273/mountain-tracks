@@ -2245,7 +2245,7 @@ onBeforeUnmount(() => {
     <div class="track-map__toolbar">
       <button
         type="button"
-        class="track-map__action track-map__action--primary"
+        class="track-map__action"
         :disabled="isParsing || isUploading || authRequired"
         :title="authRequired ? 'Войдите, чтобы загружать треки' : undefined"
         @click="openFileDialog(fileInputEl)"
@@ -2849,8 +2849,7 @@ onBeforeUnmount(() => {
   opacity: 0.55;
 }
 
-/* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта.
-   Загрузка — коралловая (главное действие), создание — прозрачная с рамкой */
+/* Кнопки «Выбрать GPX-файлы» и «Создать трек»: округлые, как ссылки в шапке сайта */
 .track-map__action {
   padding: 9px 18px;
   border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
@@ -2877,25 +2876,6 @@ onBeforeUnmount(() => {
 .track-map__action:disabled {
   cursor: progress;
   opacity: 0.55;
-}
-
-.track-map__action--primary {
-  border-color: var(--coral);
-  background: var(--coral);
-  color: var(--night);
-  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
-}
-
-.track-map__action--primary:hover:not(:disabled) {
-  border-color: var(--coral);
-  background: var(--coral);
-  transform: translateY(-2px);
-  filter: brightness(1.07);
-  box-shadow: var(--shadow-coral);
-}
-
-.track-map__action--primary:active:not(:disabled) {
-  transform: translateY(0);
 }
 
 /* Поле выбора GPX скрытое: его открывает кнопка загрузки */

@@ -15,6 +15,7 @@ const state = ref('loading')
 const errorMessage = ref('')
 let map = null
 let leaflet = null
+let tracksBounds = null
 
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
@@ -27,7 +28,7 @@ function lineBounds(lines) {
   let maxLon = -Infinity
 
   for (const line of lines) {
-    for (const [lon, lat] of line) {
+    for (const [lat, lon] of line) {
       if (lat < minLat) minLat = lat
       if (lat > maxLat) maxLat = lat
       if (lon < minLon) minLon = lon
@@ -36,6 +37,13 @@ function lineBounds(lines) {
   }
 
   return Number.isFinite(minLat) ? [[minLat, minLon], [maxLat, maxLon]] : null
+}
+
+function fitTracks() {
+  if (!map || !tracksBounds) return
+
+  map.invalidateSize()
+  map.fitBounds(tracksBounds, { padding: [24, 24], animate: false })
 }
 
 onMounted(async () => {
@@ -79,7 +87,11 @@ onMounted(async () => {
     }
 
     const bounds = lineBounds(lines)
-    if (bounds) map.fitBounds(bounds, { padding: [24, 24] })
+    if (bounds) {
+      tracksBounds = leaflet.latLngBounds(bounds)
+      fitTracks()
+      map.on('resize', fitTracks)
+    }
 
     state.value = tracks.length ? 'ready' : 'empty'
     emit('ready', tracks.length)
@@ -90,9 +102,11 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  map?.off('resize', fitTracks)
   map?.remove()
   map = null
   leaflet = null
+  tracksBounds = null
 })
 </script>
 
