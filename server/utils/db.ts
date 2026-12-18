@@ -4,7 +4,13 @@ import { dirname, resolve } from 'node:path'
 import Database from 'better-sqlite3'
 import { and, eq, lt, ne, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { passwordResetTokens, sessions, tracks, users } from '../db/schema.ts'
+import {
+  passwordResetTokens,
+  sessions,
+  trackParticipants,
+  tracks,
+  users
+} from '../db/schema.ts'
 
 // Единственное место, где открывается база: остальные серверные модули и эндпоинты
 // работают через этот helper. Путь к файлу — переменная окружения DATABASE_PATH
@@ -189,10 +195,12 @@ export function updateUserPassword(userId: string, passwordHash: string): UserRe
   return { ...user, passwordHash }
 }
 
-// Пользователи вместе с числом своих треков для блока справа от карты: считает
-// база, поэтому GPX-файлы и индексы читать не нужно
-export function listUsersWithTrackCounts() {
-  return db
+// Пользователи вместе с числом треков для блока справа от карты: считает
+// база, поэтому GPX-файлы и индексы читать не нужно. includeShared добавляет
+// чужие треки, куда человека добавили участником: в своём списке он их видит,
+// поэтому и счётчик в списке пользователей должен совпадать с загрузкой по клику
+export function listUsersWithTrackCounts({ includeShared = false } = {}) {
+  const rows = db
     .select({
       user: users,
       tracksCount: sql<number>`count(${tracks.id})`
@@ -201,6 +209,34 @@ export function listUsersWithTrackCounts() {
     .leftJoin(tracks, eq(tracks.userId, users.id))
     .groupBy(users.id)
     .all()
+
+  if (!includeShared) return rows
+
+  // Треки участия считаем отдельно и только чужие: свой трек не должен
+  // посчитаться дважды. Отклонённая заявка трек для человека закрывает
+  const sharedRows = db
+    .select({
+      userId: trackParticipants.userId,
+      tracksCount: sql<number>`count(${tracks.id})`
+    })
+    .from(trackParticipants)
+    .innerJoin(tracks, eq(tracks.id, trackParticipants.trackId))
+    .where(
+      and(
+        ne(trackParticipants.status, 'rejected'),
+        ne(tracks.userId, trackParticipants.userId)
+      )
+    )
+    .groupBy(trackParticipants.userId)
+    .all()
+  const sharedCounts = new Map(
+    sharedRows.map((row) => [row.userId, Number(row.tracksCount) || 0])
+  )
+
+  return rows.map(({ user, tracksCount }) => ({
+    user,
+    tracksCount: (Number(tracksCount) || 0) + (sharedCounts.get(user.id) ?? 0)
+  }))
 }
 
 // Сессии: серверная запись со сроком жизни, в cookie — подписанная ссылка на неё

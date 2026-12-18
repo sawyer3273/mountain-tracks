@@ -66,15 +66,23 @@ export function useUsers() {
     try {
       const list = await fetchTracks(
         `/api/users/${userId}/tracks`,
-        (meta) => `/api/users/${userId}/tracks/${meta.id}/points`
+        (meta) =>
+          meta.ownerId
+            ? `/api/users/${encodeURIComponent(meta.ownerId)}/tracks/${encodeURIComponent(meta.id)}/points`
+            : `/api/users/${encodeURIComponent(userId)}/tracks/${encodeURIComponent(meta.id)}/points`
       )
 
       // Пока грузили, выбор мог смениться — устаревший ответ на карту не пускаем
       if (activeUserId.value !== userId) return false
 
-      // Владелец каждой строки — выбранный человек: по нему скачивание чужого трека
-      // берёт открытый адрес /api/users/:id/tracks/:trackId
-      activeTracks.value = list.map((track) => ({ ...track, ownerId: userId }))
+      // У своих строк выбранного человека владелец — он сам: по нему скачивание
+      // чужого трека берёт открытый адрес /api/users/:id/tracks/:trackId.
+      // У треков участия владельца уже принёс сервер — его не подменяем, иначе
+      // автор в списке и точки трека указывали бы не на того человека
+      activeTracks.value = list.map((track) => ({
+        ...track,
+        ownerId: track.ownerId || userId
+      }))
 
       return true
     } catch (error) {

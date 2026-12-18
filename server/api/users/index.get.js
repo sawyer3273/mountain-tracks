@@ -4,10 +4,12 @@ import { toPublicUser } from '../../utils/session'
 
 // Список пользователей для блока справа от карты: имя и число треков.
 // Число треков считает база (join + count), GPX-файлы читать не нужно.
+// Участие тоже считается: по клику на имя загрузятся и чужие треки, куда
+// человека добавили участником, поэтому счётчик должен совпадать со списком.
 // Список открыт и без входа: гостю он нужен, чтобы выбрать, чьи треки смотреть.
 // Хеш пароля и email наружу не отдаём — только безопасные поля
 export default defineEventHandler(() => {
-  const rows = listUsersWithTrackCounts()
+  const rows = listUsersWithTrackCounts({ includeShared: true })
 
   const list = rows.map(({ user, tracksCount }) => ({
     ...toPublicUser(user),

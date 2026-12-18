@@ -146,7 +146,6 @@ async function saveWeight() {
 <template>
   <AuthCard
     title="Профиль"
-    :subtitle="user ? `Аккаунт: ${user.username}` : ''"
     with-header
     :with-aside="Boolean(user)"
   >

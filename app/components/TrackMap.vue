@@ -99,6 +99,7 @@ const {
   activeUserId,
   isOtherUserActive,
   currentUserId,
+  loadUsers,
   showUserTracks,
   clearActiveUser,
   suspendActiveUser,
@@ -1668,9 +1669,10 @@ function openListedTrack(track) {
 }
 
 // Заявка, подтверждение или выход из участников: свой список треков мог
-// измениться (появилась заявка или трек пропал), поэтому перечитываем его
+// измениться (появилась заявка или трек пропал), поэтому перечитываем его.
+// Число треков в списке пользователей тоже могло измениться — обновляем и его
 async function onParticipationChanged() {
-  await loadTracks()
+  await Promise.all([loadTracks(), loadUsers()])
 }
 
 // Удаление идёт на сервер, поэтому кнопку «×» блокируем до ответа
@@ -2227,7 +2229,7 @@ onBeforeUnmount(() => {
           :groups="listedTrackGroups"
           :show-group-titles="showListedTrackYears"
           :active-id="activeListId"
-          :show-owners="isSearchActive || isAllTracksMode"
+          :show-owners="true"
           :removable="canEditListTracks"
           :removing-id="removingId"
           :renameable="canEditListTracks"

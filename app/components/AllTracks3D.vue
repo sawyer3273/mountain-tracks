@@ -225,6 +225,7 @@ const {
   suspendActiveUser,
   takeRememberedUserId,
   currentUserId,
+  loadUsers,
   showUserTracks
 } = useUsers()
 const viewedUserId = computed(() => (isOtherUserActive.value ? activeUserId.value : null))
@@ -1732,8 +1733,11 @@ function openOwnerTracks(target) {
 }
 
 // Участие в треке из карточки: в своём обзоре список меняется (заявка или
-// выход из участников), в обзоре всех треков строки чужих треков не трогаем
+// выход из участников), в обзоре всех треков строки чужих треков не трогаем.
+// Счётчик треков в блоке пользователей обновляем в обоих режимах
 async function onParticipationChanged() {
+  await loadUsers()
+
   if (isAllTracksMode.value) return
 
   await reloadOverview()
@@ -2080,11 +2084,6 @@ onBeforeUnmount(() => {
             </button>
             <template v-else>{{ selectedTrack.ownerName }}</template>
           </p>
-          <TrackParticipants
-            :track="selectedTrack"
-            @changed="onParticipationChanged"
-            @open-owner="openOwnerTracks"
-          />
           <dl class="all-tracks-3d__stats">
             <div v-if="formatDate(selectedTrack)" class="all-tracks-3d__stat">
               <dt>Дата</dt>
@@ -2104,7 +2103,13 @@ onBeforeUnmount(() => {
               <dd :title="KCAL_HINT">{{ selectedKcal }}</dd>
             </div>
           </dl>
-          <div class="all-tracks-3d__card-actions">
+
+          <TrackParticipants
+            :track="selectedTrack"
+            @changed="onParticipationChanged"
+            @open-owner="openOwnerTracks"
+          />
+          <div class="all-tracks-3d__card-actions" style="margin-top: 6px">
             <button
               type="button"
               class="all-tracks-3d__button all-tracks-3d__button--primary"
@@ -2154,7 +2159,7 @@ onBeforeUnmount(() => {
         <TrackList
           class="all-tracks-3d__panel-list"
           :title="panelTitle"
-          :show-owners="isAllTracksMode"
+          :show-owners="true"
           :groups="trackGroups"
           :show-group-titles="showGroupTitles"
           :active-id="selectedId"
@@ -2670,7 +2675,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 12px;
-  margin: 0 0 12px;
+  margin: 6px 0 12px;
 }
 
 .all-tracks-3d__stat dt {
