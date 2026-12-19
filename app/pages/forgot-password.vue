@@ -2,8 +2,8 @@
 import { normalizeEmail, validateEmail } from '~/utils/authRules'
 
 usePageSeo({
-  title: 'Сброс пароля — Трекаем.ру',
-  description: 'Восстановление пароля Трекаем.ру: письмо со ссылкой на сброс придёт на email аккаунта.'
+  title: 'Сброс пароля — Трекаем',
+  description: 'Восстановление пароля Трекаем: письмо со ссылкой на сброс придёт на email аккаунта.'
 })
 
 const email = ref('')

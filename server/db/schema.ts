@@ -357,7 +357,7 @@ export const widgetViews = sqliteTable(
 export type Widget = typeof widgets.$inferSelect
 export type WidgetView = typeof widgetViews.$inferSelect
 
-// Ранняя запись с лендинга Трекаем.ру: одна строка — один адрес почты.
+// Ранняя запись с лендинга Трекаем: одна строка — один адрес почты.
 // Email хранится в нижнем регистре (его нормализует server/api/waitlist.post.ts),
 // createdAt — ISO UTC, как и у остальных таблиц. Уникальный индекс не даёт
 // записать один адрес дважды: повторная отправка формы просто ничего не меняет

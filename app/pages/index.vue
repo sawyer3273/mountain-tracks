@@ -1,9 +1,9 @@
 <script setup>
-// Главная страница — лендинг Трекаем.ру. Карта приложения осталась прежней
+// Главная страница — лендинг Трекаем. Карта приложения осталась прежней
 // и открывается по адресу /map (app/pages/map.vue)
-const TITLE = 'Трекаем.ру: поход целиком на одной карте'
+const TITLE = 'Трекаем: поход целиком на одной карте'
 const DESCRIPTION =
-  'Трекаем.ру — социальная сеть для походников. Трек, фото и рассказ собираются в один поход на общей карте.'
+  'Трекаем — социальная сеть для походников. Трек, фото и рассказ собираются в один поход на общей карте.'
 
 const route = useRoute()
 
@@ -32,13 +32,13 @@ useHead({
 useSeoMeta({
   description: DESCRIPTION,
   ogType: 'website',
-  ogSiteName: 'Трекаем.ру',
+  ogSiteName: 'Трекаем',
   ogLocale: 'ru_RU',
   ogTitle: TITLE,
   ogDescription: DESCRIPTION,
   ogUrl: `${origin}${route.path}`,
   ogImage: ogImageUrl,
-  ogImageAlt: 'Трекаем.ру — походы на карте',
+  ogImageAlt: 'Трекаем — походы на карте',
   twitterCard: 'summary_large_image',
   twitterTitle: TITLE,
   twitterDescription: DESCRIPTION,

@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
   <section class="app">
     <div class="wrap app-grid">
       <div class="app-text">
-        <p class="eyebrow dark rv">Приложение Трекаем.ру</p>
+        <p class="eyebrow dark rv">Приложение Трекаем</p>
         <h2 class="rv">Маршруты всегда с тобой</h2>
         <p class="lead2 rv">
           Ищи походы на карте, сохраняй интересные маршруты, следи за обновлениями и делись своими.

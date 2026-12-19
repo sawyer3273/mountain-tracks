@@ -108,11 +108,11 @@ async function logout() {
 <template>
   <header class="auth-bar">
     <!-- Логотип слева — ссылка на главную, как в шапке обычного сайта -->
-    <NuxtLink class="auth-bar__logo" to="/" aria-label="Трекаем.ру — на главную">
+    <NuxtLink class="auth-bar__logo" to="/" aria-label="Трекаем — на главную">
       <img
         class="auth-bar__logo-image"
         src="/brand/icon-dark.svg"
-        alt="Трекаем.ру"
+        alt="Трекаем"
         width="169"
         height="40"
       />

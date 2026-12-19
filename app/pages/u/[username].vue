@@ -236,19 +236,19 @@ const canonicalUrl = computed(() => `${origin}/u/${encodeURIComponent(profile.va
 const isPublicIndexable = computed(() => Boolean(profile.value && profile.value.visibility === 'public'))
 const seoTitle = computed(() =>
   profile.value
-    ? `${profile.value.name} (@${profile.value.username}) на Трекаем.ру`
+    ? `${profile.value.name} (@${profile.value.username}) на Трекаем`
     : failure.value?.hidden
-      ? 'Профиль скрыт — Трекаем.ру'
-      : 'Пользователь не найден — Трекаем.ру'
+      ? 'Профиль скрыт — Трекаем'
+      : 'Пользователь не найден — Трекаем'
 )
 const seoDescription = computed(() => {
   if (profile.value?.bio) return profile.value.bio.slice(0, 160)
   if (summary.value) {
-    return `${summary.value.count} походов, ${formatKm(summary.value.distanceKm)}, набор ${formatMeters(summary.value.ascentM)} — профиль @${profile.value.username} на Трекаем.ру`
+    return `${summary.value.count} походов, ${formatKm(summary.value.distanceKm)}, набор ${formatMeters(summary.value.ascentM)} — профиль @${profile.value.username} на Трекаем`
   }
   return profile.value
-    ? `Публичный профиль @${profile.value.username} на Трекаем.ру`
-    : 'Публичный профиль пользователя на Трекаем.ру'
+    ? `Публичный профиль @${profile.value.username} на Трекаем`
+    : 'Публичный профиль пользователя на Трекаем'
 })
 const ogImage = computed(() => {
   if (profile.value?.avatarUrl) {
@@ -266,7 +266,7 @@ useSeoMeta({
   ogType: 'profile',
   ogUrl: () => canonicalUrl.value,
   ogImage: () => ogImage.value,
-  ogImageAlt: () => (profile.value ? `Аватар ${profile.value.name}` : 'Трекаем.ру'),
+  ogImageAlt: () => (profile.value ? `Аватар ${profile.value.name}` : 'Трекаем'),
   twitterCard: 'summary_large_image',
   twitterTitle: () => seoTitle.value,
   twitterDescription: () => seoDescription.value,

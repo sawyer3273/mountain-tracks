@@ -2,7 +2,7 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
-  // Общие цветовые токены (палитра Трекаем.ру) и шрифт Inter с осью opsz.
+  // Общие цветовые токены (палитра Трекаем) и шрифт Inter с осью opsz.
   // Google Fonts отдаёт кириллицу отдельным блоком @font-face с unicode-range,
   // поэтому русский текст набирается тем же Inter, что и латиница
   css: ['~/assets/css/tokens.css'],

@@ -1,7 +1,7 @@
 <template>
   <footer class="footer">
     <div class="wrap foot-row">
-      <span class="foot-logo" aria-label="Трекаем.ру">
+      <span class="foot-logo" aria-label="Трекаем">
         <img src="/brand/icon.svg" alt="" class="lg-i" loading="lazy" />
       </span>
       <p style="margin-top: 8px;">

@@ -29,7 +29,7 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="nav" :class="{ stuck }">
-    <a href="#top" class="nav-logo" aria-label="Трекаем.ру">
+    <a href="#top" class="nav-logo" aria-label="Трекаем">
       <img src="/brand/icon.svg" alt="" class="lg-i" />
     </a>
     <nav class="nav-links">
@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
       <p class="eyebrow">Социальная сеть для походников</p>
       <h1>Исследуй. Снимай.<br /><span class="accent">Сохраняй на карте.</span></h1>
       <p class="lead">
-        Загрузи трек и фото, а Трекаем.ру соберёт из них один поход: линию на карте, кадры в местах
+        Загрузи трек и фото, а Трекаем соберёт из них один поход: линию на карте, кадры в местах
         съёмки и твой рассказ.
       </p>
       <div class="cta-row">

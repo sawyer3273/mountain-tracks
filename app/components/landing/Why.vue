@@ -1,7 +1,7 @@
 <template>
   <section id="routes" class="why">
     <div class="wrap">
-      <p class="eyebrow dark">Что даёт Трекаем.ру</p>
+      <p class="eyebrow dark">Что даёт Трекаем</p>
       <h2 class="big">Маршруты, люди и реальный опыт <span class="accent">в одном месте.</span></h2>
       <div class="cards">
         <article class="card rv">

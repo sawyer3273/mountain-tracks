@@ -261,10 +261,10 @@ const canonicalUrl = computed(() => {
 })
 const seoTitle = computed(() =>
   track.value
-    ? `${track.value.name} — трек на Трекаем.ру`
+    ? `${track.value.name} — трек на Трекаем`
     : failure.value
-      ? 'Трек не найден — Трекаем.ру'
-      : 'Трек — Трекаем.ру'
+      ? 'Трек не найден — Трекаем'
+      : 'Трек — Трекаем'
 )
 const summaryText = computed(() => {
   const current = track.value
@@ -277,14 +277,14 @@ const summaryText = computed(() => {
   return parts.join(', ')
 })
 const seoDescription = computed(() => {
-  if (!track.value) return failure.value?.message || 'Трек не найден на Трекаем.ру'
+  if (!track.value) return failure.value?.message || 'Трек не найден на Трекаем'
 
   const text = String(track.value.description ?? '').replace(/\s+/g, ' ').trim()
   if (text) return text.slice(0, 160)
 
   return summaryText.value
-    ? `${track.value.name}: ${summaryText.value}. Трек на Трекаем.ру`
-    : `Трек «${track.value.name}» на Трекаем.ру`
+    ? `${track.value.name}: ${summaryText.value}. Трек на Трекаем`
+    : `Трек «${track.value.name}» на Трекаем`
 })
 const ogImage = computed(() => {
   const photo = photos.value[0]
@@ -297,7 +297,7 @@ const ogImage = computed(() => {
   return `${origin}/og-image.png`
 })
 const ogImageAlt = computed(
-  () => photos.value[0]?.caption || track.value?.name || 'Трекаем.ру'
+  () => photos.value[0]?.caption || track.value?.name || 'Трекаем'
 )
 
 useSeoMeta({

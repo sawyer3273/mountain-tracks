@@ -15,8 +15,8 @@ import {
 } from '#shared/utils/friends'
 
 usePageSeo({
-  title: 'Настройки профиля — Трекаем.ру',
-  description: 'Редактирование профиля Трекаем.ру: имя, username, аватар, ссылки, приватность, email и вес.'
+  title: 'Настройки профиля — Трекаем',
+  description: 'Редактирование профиля Трекаем: имя, username, аватар, ссылки, приватность, email и вес.'
 })
 
 const { data: sessionData, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })

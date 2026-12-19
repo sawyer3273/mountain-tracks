@@ -7,8 +7,8 @@
 import { allowsAnyDomain } from '#shared/utils/widgetDomains'
 
 usePageSeo({
-  title: 'Админка — Трекаем.ру',
-  description: 'Админка Трекаем.ру: пользователи, тарифы, виджеты клиентов и показы по дням.'
+  title: 'Админка — Трекаем',
+  description: 'Админка Трекаем: пользователи, тарифы, виджеты клиентов и показы по дням.'
 })
 
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })

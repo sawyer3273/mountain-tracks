@@ -11,8 +11,8 @@ import {
 } from '~/utils/authRules'
 
 usePageSeo({
-  title: 'Вход — Трекаем.ру',
-  description: 'Вход и регистрация в Трекаем.ру: загружайте GPX-треки, отмечайте походы на карте и привязывайте фото.'
+  title: 'Вход — Трекаем',
+  description: 'Вход и регистрация в Трекаем: загружайте GPX-треки, отмечайте походы на карте и привязывайте фото.'
 })
 
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
@@ -118,7 +118,7 @@ async function submit() {
     <section class="login__card">
       <h1 class="login__title">
         <img class="login__logo" src="/brand/mark-dark.svg" alt="" width="34" height="28" />
-        Трекаем.ру
+        Трекаем
       </h1>
       <p class="login__subtitle">
         {{ mode === 'register' ? 'Создайте аккаунт' : 'Вход в аккаунт' }}
