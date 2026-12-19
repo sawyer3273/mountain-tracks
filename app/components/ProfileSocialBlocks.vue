@@ -312,6 +312,7 @@ onBeforeUnmount(() => {
             :name="item.name"
             :username="item.username || ''"
             :avatar-url="item.avatarUrl || ''"
+            :rank-key="item.rankKey || ''"
             :size="40"
           />
           <div class="profile-social__info">
@@ -367,6 +368,7 @@ onBeforeUnmount(() => {
             :name="item.name"
             :username="item.username || ''"
             :avatar-url="item.avatarUrl || ''"
+            :rank-key="item.rankKey || ''"
             :size="40"
           />
           <div class="profile-social__info">
@@ -419,6 +421,7 @@ onBeforeUnmount(() => {
               :name="modal.companion.name"
               :username="modal.companion.username || ''"
               :avatar-url="modal.companion.avatarUrl || ''"
+              :rank-key="modal.companion.rankKey || ''"
               :size="32"
             />
             <strong>{{ modal.companion.name }}</strong>
@@ -478,6 +481,7 @@ onBeforeUnmount(() => {
                 :name="item.name"
                 :username="item.username || ''"
                 :avatar-url="item.avatarUrl || ''"
+                :rank-key="item.rankKey || ''"
                 :size="36"
               />
               <div class="social-modal__info">

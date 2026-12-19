@@ -16,6 +16,7 @@
     "db:import": "node scripts/import-json-to-db.ts",
     "db:backfill-geometry": "node scripts/backfill-track-geometry.ts",
     "difficulty:backfill": "node scripts/backfill-track-difficulty.ts",
+    "badge:backfill": "node scripts/backfill-track-badges.ts",
     "test": "node --test"
   },
   "dependencies": {

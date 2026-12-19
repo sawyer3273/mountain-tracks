@@ -55,6 +55,13 @@ import { computeTrackMetrics } from './trackMetrics'
 import { explainDifficulty } from './trackDifficulty'
 import { difficultyColumnsFromGpx } from './trackDifficultyStore'
 import {
+  badgeAudienceUserIds,
+  badgeMetaColumnsFromGpx,
+  refreshBadgesForTrack,
+  refreshBadgesForUsers,
+  safeRecalculateUserBadges
+} from './badgeEngine'
+import {
   buildTrackGeometry,
   geometryColumns,
   isValidBbox,
@@ -740,6 +747,7 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     kcal: normalizeKcal(metrics?.kcal),
     kcalActive: normalizeKcal(metrics?.kcalActive),
     timeEstimated: metrics?.timeEstimated === true,
+    ...badgeMetaColumnsFromGpx(gpx),
     ...geometry,
     ...difficulty,
     gpxPath: gpxRelativePath(userId, id),
@@ -761,6 +769,8 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
 
     throw error
   }
+
+  safeRecalculateUserBadges(userId, { trackId: id })
 
   // Наружу — те же поля, что и в списке треков: служебные coords/bbox/gpxPath
   // клиенту не нужны, а путь к файлу в ответе API — лишнее
@@ -980,7 +990,8 @@ function metricsFields(gpx, weightKg) {
     kcalActive: normalizeKcal(metrics.kcalActive),
     timeEstimated: metrics.timeEstimated === true,
     ...geometryFieldsFromGpx(gpx),
-    ...difficultyColumnsFromGpx(gpx)
+    ...difficultyColumnsFromGpx(gpx),
+    ...badgeMetaColumnsFromGpx(gpx)
   }
 }
 
@@ -1105,6 +1116,7 @@ export async function updatePoints(userId, trackId, segments) {
 
     // Точки заменили целиком — прежний обратный путь и его копия больше не нужны
     await removeReverseBackupFile(row)
+    refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
 
     return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {
@@ -1176,6 +1188,7 @@ export async function restoreOriginalPoints(userId, trackId) {
 
     // Трек вернулся к оригиналу — обратный путь и его копия больше не нужны
     await removeReverseBackupFile(row)
+    refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
 
     return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {
@@ -1242,6 +1255,7 @@ export async function appendReversePath(trackId, adminUserId = null) {
 
     clearProfileCache()
     clearCompanionsCache()
+    refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
 
     return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId, gpx }
   } catch (error) {
@@ -1306,6 +1320,7 @@ export async function removeReversePath(trackId) {
     await rm(backupFile, { force: true }).catch(() => {})
     clearProfileCache()
     clearCompanionsCache()
+    refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
 
     return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId, gpx }
   } catch (error) {
@@ -1326,11 +1341,13 @@ export async function remove(userId, trackId) {
 
   if (!row) return false
 
+  const badgeAudience = badgeAudienceUserIds(row.id, userId)
   db.delete(tracksTable)
     .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
     .run()
   clearProfileCache()
   clearCompanionsCache()
+  refreshBadgesForUsers(badgeAudience)
 
   // Виджеты, собранные под этот трек, остаются: без трека кабинет попросит
   // выбрать другой, а ключ и домены клиента при этом не теряются

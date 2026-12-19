@@ -173,6 +173,7 @@ function selectAllTracks() {
               :name="user.name || user.username"
               :username="user.username"
               :avatar-url="user.avatarUrl || ''"
+              :rank-key="user.rankKey || ''"
               :size="28"
             />
             <span class="users-panel__text">

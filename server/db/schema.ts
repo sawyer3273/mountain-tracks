@@ -196,6 +196,14 @@ export const tracks = sqliteTable(
     reverseAppendedBy: text('reverse_appended_by'),
     reverseBackupGpxPath: text('reverse_backup_gpx_path'),
     showReverseNote: integer('show_reverse_note', { mode: 'boolean' }).notNull().default(true),
+    // Признаки для значков: был ли на треке рассвет (03–06) или ночь (22–05)
+    // по Москве и максимальная высота точки. badgeMetaVersion = null — старый
+    // трек, который ещё не сканировали; после сканирования версия = 1, даже если
+    // времени/высоты в GPX нет
+    hasDawn: integer('has_dawn', { mode: 'boolean' }).notNull().default(false),
+    hasNight: integer('has_night', { mode: 'boolean' }).notNull().default(false),
+    badgeMaxElevationM: real('badge_max_elevation_m'),
+    badgeMetaVersion: integer('badge_meta_version'),
     uploadedAt: text('uploaded_at'),
     // Можно ли встраивать трек в виджеты туроператоров: public — да,
     // private и hidden — никогда. На показ треков на нашем сайте не влияет:
@@ -607,3 +615,65 @@ export const friendships = sqliteTable(
 )
 
 export type Friendship = typeof friendships.$inferSelect
+
+// Полученные ступени значков. Уникальность (user_id, badge_code, tier_code) не
+// даёт начислить одну и ту же ступень дважды; track_id — трек, на котором
+// ступень впервые получена (при удалении трека становится null)
+export const userBadges = sqliteTable(
+  'user_badges',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    badgeCode: text('badge_code').notNull(),
+    tierCode: text('tier_code').notNull(),
+    trackId: text('track_id').references(() => tracks.id, { onDelete: 'set null' }),
+    earnedAt: text('earned_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('user_badges_user_badge_tier_unique').on(
+      table.userId,
+      table.badgeCode,
+      table.tierCode
+    ),
+    index('user_badges_user_id_idx').on(table.userId),
+    index('user_badges_track_id_idx').on(table.trackId),
+    check(
+      'user_badges_tier_check',
+      sql`${table.tierCode} IN ('bronze', 'silver', 'gold', 'platinum', 'diamond')`
+    )
+  ]
+)
+
+export type UserBadge = typeof userBadges.$inferSelect
+
+// Текущее значение метрики каждого значка: прогресс до следующей ступени и
+// подпись в профиле. Обновляется при каждом пересчёте значков пользователя
+export const userBadgeProgress = sqliteTable(
+  'user_badge_progress',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    badgeCode: text('badge_code').notNull(),
+    value: real('value').notNull().default(0),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('user_badge_progress_user_badge_unique').on(table.userId, table.badgeCode),
+    index('user_badge_progress_user_id_idx').on(table.userId)
+  ]
+)
+
+export type UserBadgeProgress = typeof userBadgeProgress.$inferSelect
+
+// Когда пользователь последний раз видел новые значки (для тостов). Одна
+// строка на пользователя: всё, что начислено позже seen_at, считается новым
+export const userBadgeSeen = sqliteTable('user_badge_seen', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  seenAt: text('seen_at').notNull()
+})

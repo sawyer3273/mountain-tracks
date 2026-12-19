@@ -63,6 +63,9 @@ function persistLegacyTracks(tracks) {
 export function useTracks() {
   // Новые треки идут первыми, чтобы свежий трек был виден без прокрутки списка
   const tracks = useState('tracks:list', () => [])
+  // После изменения треков пересчитываем значки и показываем новые тосты
+  const { loadMyBadges } = useMyBadges()
+  const refreshBadges = () => loadMyBadges({ force: true })
   const selectedId = useState('tracks:selected-id', () => null)
   const errorMessage = useState('tracks:error', () => '')
   // Нет сессии — гость: своих треков у него нет, загрузка, правка и поиск по всей базе
@@ -159,6 +162,7 @@ export function useTracks() {
       tracks.value = [...added, ...tracks.value]
       // Показываем первый из только что загруженных треков
       selectedId.value = added[0].id
+      refreshBadges()
     }
 
     return { added, failed }
@@ -181,6 +185,8 @@ export function useTracks() {
     if (selectedId.value === id) {
       selectedId.value = null
     }
+
+    refreshBadges()
 
     return true
   }
@@ -245,6 +251,8 @@ export function useTracks() {
       }
     })
 
+    if (found) refreshBadges()
+
     return found
   }
 
@@ -258,6 +266,7 @@ export function useTracks() {
 
     tracks.value = [track, ...tracks.value.filter((item) => item.id !== track.id)]
     selectedId.value = track.id
+    refreshBadges()
 
     return track
   }
@@ -313,6 +322,7 @@ export function useTracks() {
     if (moved.length) {
       tracks.value = [...moved, ...tracks.value]
       if (!selectedId.value) selectedId.value = moved[0].id
+      refreshBadges()
     }
 
     return { added: moved.length, failed: remaining.length }

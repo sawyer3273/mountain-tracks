@@ -1,4 +1,6 @@
 <script setup>
+import { badgeRankColor } from '#shared/utils/badges'
+
 const route = useRoute()
 const requestEvent = useRequestEvent()
 const requestFetch = useRequestFetch()
@@ -46,9 +48,10 @@ const { data: pageData, refresh: refreshProfile } = await useAsyncData(
     }
 
     const profile = profileResponse.profile
-    const [stats, activity, tracks, photos] = await Promise.all([
+    const [stats, activity, badges, tracks, photos] = await Promise.all([
       profile.blocks?.stats ? fetchJson(`${baseUrl.value}/stats`) : Promise.resolve(null),
       profile.blocks?.calendar ? fetchJson(`${baseUrl.value}/activity`) : Promise.resolve(null),
+      profile.blocks?.stats ? fetchJson(`${baseUrl.value}/badges`) : Promise.resolve(null),
       fetchJson(`${baseUrl.value}/tracks?profile=1`),
       fetchJson(`${baseUrl.value}/photos?profile=1`)
     ])
@@ -60,6 +63,7 @@ const { data: pageData, refresh: refreshProfile } = await useAsyncData(
       oldestHikeAt: profileResponse.oldestHikeAt ?? null,
       stats: stats?.__failed ? null : stats,
       activity: activity?.__failed ? null : activity,
+      badges: badges?.__failed ? null : badges,
       tracks: tracks?.__failed ? { tracks: [], total: 0, years: [], nextCursor: null } : tracks,
       photos: photos?.__failed ? { photos: [], total: 0, nextCursor: null } : photos
     }
@@ -83,6 +87,8 @@ const statsYear = ref('all')
 const stats = ref(null)
 const statsLoading = ref(false)
 const activity = computed(() => pageData.value?.activity ?? null)
+const badgesData = computed(() => pageData.value?.badges ?? null)
+const rankColor = computed(() => badgeRankColor(badgesData.value?.summary?.rank?.key))
 const trackSort = ref('date')
 const trackYear = ref('all')
 const trackDifficulty = ref([])
@@ -343,6 +349,7 @@ useHead(() => ({
           :username="profile.username"
           :avatar-url="profile.avatarUrl"
           :size="96"
+          :rank-color="rankColor"
         />
         <div class="profile-header__main">
           <p class="profile-header__eyebrow">@{{ profile.username }}</p>
@@ -688,6 +695,29 @@ useHead(() => ({
         </div>
       </section>
 
+      <section
+        v-if="profile.blocks?.stats && badgesData"
+        class="profile-panel"
+        aria-labelledby="profile-badges-title"
+      >
+        <div class="profile-panel__head">
+          <h2 id="profile-badges-title" class="profile-panel__title">
+            Значки
+            <span class="profile-panel__count">
+              {{ badgesData.summary.earnedBadges }} из {{ badgesData.summary.totalBadges }}
+            </span>
+          </h2>
+          <NuxtLink v-if="profile.isOwner" class="profile-badges__link" to="/badges">
+            Все значки и ранг
+          </NuxtLink>
+        </div>
+        <BadgeGrid
+          :badges="badgesData.badges"
+          :summary="badgesData.summary"
+          compact
+        />
+      </section>
+
       <PhotoLightbox
         v-if="lightboxPhoto"
         v-model:photo="lightboxPhoto"
@@ -1012,6 +1042,23 @@ useHead(() => ({
   color: var(--stone);
   font-size: 13px;
   font-weight: 600;
+}
+
+.profile-badges__link {
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.profile-badges__link:hover {
+  text-decoration: underline;
+}
+
+.profile-badges__link:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .profile-panel__hint,

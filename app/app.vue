@@ -56,6 +56,7 @@ useSeoMeta({
   <div>
     <NuxtRouteAnnouncer />
     <NuxtPage />
+    <ToastHost />
   </div>
 </template>
 

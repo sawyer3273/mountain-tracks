@@ -35,6 +35,7 @@ import {
 import { avatarUrlFor } from './profilePublic'
 import { hitLimit } from './rateLimit'
 import { findTrackById } from './trackStorage'
+import { publicRankKey, rankKeyForUser, rankKeysForUsers } from './userRanks'
 import { isUserBlocked } from './userBlocks'
 
 // Комментарии к треку, фото и точкам трека. Здесь собраны все проверки прав и
@@ -121,7 +122,9 @@ function commentRowSelect() {
       authorLogin: usersTable.login,
       authorUsername: usersTable.username,
       authorDisplayName: usersTable.displayName,
-      authorAvatarKey: usersTable.avatarKey
+      authorAvatarKey: usersTable.avatarKey,
+      authorShowStats: usersTable.showStats,
+      authorProfileVisibility: usersTable.profileVisibility
     })
     .from(commentsTable)
     .leftJoin(usersTable, eq(usersTable.id, commentsTable.authorId))
@@ -129,12 +132,19 @@ function commentRowSelect() {
 
 // Комментарий в JSON: удалённый не отдаёт текст и автора, флаги canEdit,
 // canDelete и canPin считает сервер — клиент лишь показывает кнопки
-export function publicComment(row, { viewer = null, trackOwner = null, pinned = false } = {}) {
+export function publicComment(
+  row,
+  { viewer = null, trackOwner = null, pinned = false, rankKey = '' } = {}
+) {
   const comment = row.comment ?? row
   const authorLogin = row.authorLogin ?? null
   const authorDisplayName = row.authorDisplayName ?? null
   const viewerData = viewerInfo(viewer)
   const deleted = Boolean(comment.deletedAt)
+  const authorRankKey = publicRankKey(
+    { showStats: row.authorShowStats, profileVisibility: row.authorProfileVisibility },
+    rankKey
+  )
 
   return {
     id: comment.id,
@@ -153,7 +163,8 @@ export function publicComment(row, { viewer = null, trackOwner = null, pinned = 
                 avatarKey: row.authorAvatarKey ?? null
               },
               64
-            )
+            ),
+            rankKey: authorRankKey
           }
         : { id: null, username: DELETED_USER_NAME, avatarUrl: null },
     trackId: comment.trackId,
@@ -207,6 +218,7 @@ function compareAsc(a, b) {
 
 function buildThreads(rows, { viewer, trackOwner, pins, capReplies = null }) {
   const byParent = new Map()
+  const rankKeys = rankKeysForUsers(rows.map((row) => row.comment.authorId))
 
   for (const row of rows) {
     if (!row.comment.parentId || row.comment.deletedAt) continue
@@ -225,7 +237,12 @@ function buildThreads(rows, { viewer, trackOwner, pins, capReplies = null }) {
     if (row.comment.deletedAt && !repliesRows.length) continue
 
     const allReplies = repliesRows.map((reply) =>
-      publicComment(reply, { viewer, trackOwner, pinned: false })
+      publicComment(reply, {
+        viewer,
+        trackOwner,
+        pinned: false,
+        rankKey: rankKeys.get(reply.comment.authorId) || ''
+      })
     )
     const replies = capReplies ? allReplies.slice(0, capReplies) : allReplies
 
@@ -233,7 +250,8 @@ function buildThreads(rows, { viewer, trackOwner, pins, capReplies = null }) {
       ...publicComment(row, {
         viewer,
         trackOwner,
-        pinned: pins.commentIds.has(row.comment.id)
+        pinned: pins.commentIds.has(row.comment.id),
+        rankKey: rankKeys.get(row.comment.authorId) || ''
       }),
       replies,
       replyCount: allReplies.length
@@ -727,9 +745,11 @@ export function createComment(viewer, trackId, body) {
         authorLogin: viewer.login ?? null,
         authorUsername: viewer.username ?? null,
         authorDisplayName: viewer.displayName ?? null,
-        authorAvatarKey: viewer.avatarKey ?? null
+        authorAvatarKey: viewer.avatarKey ?? null,
+        authorShowStats: viewer.showStats,
+        authorProfileVisibility: viewer.profileVisibility
       },
-      { viewer, trackOwner: track.ownerId }
+      { viewer, trackOwner: track.ownerId, rankKey: rankKeyForUser(viewer.id) }
     )
   }
 }
@@ -777,9 +797,11 @@ export function updateComment(viewer, id, body) {
         authorLogin: viewer.login ?? null,
         authorUsername: viewer.username ?? null,
         authorDisplayName: viewer.displayName ?? null,
-        authorAvatarKey: viewer.avatarKey ?? null
+        authorAvatarKey: viewer.avatarKey ?? null,
+        authorShowStats: viewer.showStats,
+        authorProfileVisibility: viewer.profileVisibility
       },
-      { viewer, trackOwner: track.ownerId }
+      { viewer, trackOwner: track.ownerId, rankKey: rankKeyForUser(viewer.id) }
     )
   }
 }

@@ -26,6 +26,7 @@ import { db, friendships, users } from './db'
 import { clearCompanionsCache } from './companionsCache'
 import { avatarUrlFor, displayNameOf } from './profilePublic'
 import { hitLimit } from './rateLimit'
+import { publicRankKey, rankKeysForUsers } from './userRanks'
 import { isUserBlocked } from './userBlocks'
 
 // Дружба: заявки, взаимное подтверждение, лимиты и списки. Все проверки прав и
@@ -145,7 +146,7 @@ function assertNotBlocked(user, target) {
 
 // Короткая карточка пользователя для списков. Скрытый профиль показываем без
 // ссылки и без аватара: имя и аватар по умолчанию, username наружу не отдаём
-export function friendCard(user, extra = {}) {
+export function friendCard(user, extra = {}, rankKey = '') {
   const hidden = normalizeProfileVisibility(user?.profileVisibility) === 'hidden'
   const username = user?.username || user?.login || ''
 
@@ -154,6 +155,7 @@ export function friendCard(user, extra = {}) {
     name: displayNameOf(user),
     avatarUrl: hidden ? null : avatarUrlFor(user, 64),
     profileHidden: hidden,
+    rankKey: publicRankKey(user, rankKey),
     ...extra
   }
 }
@@ -415,6 +417,7 @@ export function listFriends(target, { cursor, q, limit = 12 } = {}) {
     .all()
   const otherIds = rows.map((row) => (row.userLowId === id ? row.userHighId : row.userLowId))
   const usersById = loadUsersByIds(otherIds)
+  const rankKeys = rankKeysForUsers(otherIds)
 
   const all = rows
     .map((row) => {
@@ -422,7 +425,11 @@ export function listFriends(target, { cursor, q, limit = 12 } = {}) {
       const user = usersById.get(otherId)
       if (!user) return null
 
-      return friendCard(user, { since: row.respondedAt || row.createdAt })
+      return friendCard(
+        user,
+        { since: row.respondedAt || row.createdAt },
+        rankKeys.get(user.id) || ''
+      )
     })
     .filter(Boolean)
     .filter((card) => matchesQuery(card, q))
@@ -451,6 +458,7 @@ export function listFriendRequests(user, type, { cursor, q, limit = 12 } = {}) {
     .all()
   const otherIds = rows.map((row) => (incoming ? row.requesterId : row.addresseeId))
   const usersById = loadUsersByIds(otherIds)
+  const rankKeys = rankKeysForUsers(otherIds)
 
   const all = rows
     .map((row) => {
@@ -462,7 +470,7 @@ export function listFriendRequests(user, type, { cursor, q, limit = 12 } = {}) {
         id: row.id,
         direction: incoming ? 'incoming' : 'outgoing',
         createdAt: row.createdAt,
-        user: friendCard(other)
+        user: friendCard(other, {}, rankKeys.get(other.id) || '')
       }
     })
     .filter(Boolean)

@@ -17,6 +17,7 @@ import {
 } from './db'
 import { clearCompanionsCache } from './companionsCache'
 import { findTrackById } from './trackStorage'
+import { safeRecalculateUserBadges } from './badgeEngine'
 
 // Заявки на участие в чужом треке и подтверждённые участники. Владелец трека
 // подтверждает или отклоняет заявки, сам трек при этом не меняется. Все проверки
@@ -144,6 +145,7 @@ export function cancelJoin(user, trackId) {
 
   db.delete(trackParticipantsTable).where(eq(trackParticipantsTable.id, row.id)).run()
   clearCompanionsCache()
+  if (row.status === PARTICIPANT_APPROVED) safeRecalculateUserBadges(user.id)
 
   return { status: null }
 }
@@ -246,7 +248,10 @@ export function decideRequest(owner, trackId, userId, decision) {
       )
     )
     .run()
-  if (status === PARTICIPANT_APPROVED) clearCompanionsCache()
+  if (status === PARTICIPANT_APPROVED) {
+    clearCompanionsCache()
+    safeRecalculateUserBadges(row.userId, { trackId: track.id })
+  }
 
   return { trackId: track.id, userId: row.userId, status }
 }
@@ -260,7 +265,10 @@ export function removeParticipant(owner, trackId, userId) {
   if (!row) throw createError({ statusCode: 404, message: 'Участник не найден' })
 
   db.delete(trackParticipantsTable).where(eq(trackParticipantsTable.id, row.id)).run()
-  if (row.status === PARTICIPANT_APPROVED) clearCompanionsCache()
+  if (row.status === PARTICIPANT_APPROVED) {
+    clearCompanionsCache()
+    safeRecalculateUserBadges(row.userId)
+  }
 
   return { trackId: track.id, userId: row.userId, removed: row.status }
 }

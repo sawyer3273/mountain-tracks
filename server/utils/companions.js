@@ -7,6 +7,7 @@ import { cachedCompanions } from './companionsCache'
 import { db, sqlite, users } from './db'
 import { friendCard, isFriends } from './friends'
 import { avatarUrlFor, displayNameOf } from './profilePublic'
+import { rankKeyForUser, rankKeysForUsers } from './userRanks'
 
 // «С кем ходил»: люди, с которыми владелец профиля вместе был в походах.
 // Связь считаем только по парам «владелец трека — подтверждённый участник»
@@ -86,6 +87,7 @@ function companionCards(target) {
   if (!stats.length) return stats
 
   const usersById = loadUsersByIds(stats.map((row) => row.companion_id))
+  const rankKeys = rankKeysForUsers(stats.map((row) => row.companion_id))
   const cards = []
 
   for (const stat of stats) {
@@ -95,12 +97,16 @@ function companionCards(target) {
 
     cards.push({
       userId: user.id,
-      ...friendCard(user, {
-        tracksCount: Number(stat.tracks_count) || 0,
-        lastTogetherAt: stat.last_at || null,
-        isFriend: isFriends(target.id, user.id),
-        canShowTracks: normalizeProfileVisibility(user.profileVisibility) !== 'hidden'
-      })
+      ...friendCard(
+        user,
+        {
+          tracksCount: Number(stat.tracks_count) || 0,
+          lastTogetherAt: stat.last_at || null,
+          isFriend: isFriends(target.id, user.id),
+          canShowTracks: normalizeProfileVisibility(user.profileVisibility) !== 'hidden'
+        },
+        rankKeys.get(user.id) || ''
+      )
     })
   }
 
@@ -199,7 +205,7 @@ export function commonTracks(target, companion, viewer = null) {
 
   return {
     companion: {
-      ...friendCard(companion),
+      ...friendCard(companion, {}, rankKeyForUser(companion.id)),
       tracksCount: visible.length
     },
     tracks: visible.map((row) => {

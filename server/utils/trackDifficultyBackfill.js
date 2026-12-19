@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { db, tracks as tracksTable } from './db.ts'
 import { DIFFICULTY_CONFIG } from './trackDifficulty.js'
+import { refreshBadgesForTrack } from './badgeEngine.js'
 import {
   buildDifficultyColumns,
   difficultyErrorColumns
@@ -178,6 +179,7 @@ export async function recalculateTrackDifficulty(trackId) {
   const row = db
     .select({
       id: tracksTable.id,
+      userId: tracksTable.userId,
       gpxPath: tracksTable.gpxPath,
       difficultyVersion: tracksTable.difficultyVersion,
       difficultyStatus: tracksTable.difficultyStatus
@@ -188,5 +190,8 @@ export async function recalculateTrackDifficulty(trackId) {
 
   if (!row) return null
 
-  return processRow(row, { force: true })
+  const outcome = await processRow(row, { force: true })
+  refreshBadgesForTrack(row.id, row.userId, { trackIdForAward: row.id })
+
+  return outcome
 }

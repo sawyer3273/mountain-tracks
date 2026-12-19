@@ -157,6 +157,7 @@ function onReply() {
         :name="authorName"
         :username="comment.author?.username || ''"
         :avatar-url="comment.author?.avatarUrl || ''"
+        :rank-key="comment.author?.rankKey || ''"
         :size="isReply ? 26 : 32"
       />
     </div>

@@ -1,4 +1,5 @@
 <script setup>
+import { badgeRankColor } from '#shared/utils/badges'
 import { avatarVariantSize } from '#shared/utils/publicProfile'
 import { authorColor } from '#shared/utils/trackView'
 
@@ -8,10 +9,15 @@ const props = defineProps({
   name: { type: String, default: '' },
   username: { type: String, default: '' },
   avatarUrl: { type: String, default: '' },
-  size: { type: Number, default: 96 }
+  size: { type: Number, default: 96 },
+  // Цвет рамки текущего ранга: пустая строка — рамки нет (стартовый ранг)
+  rankColor: { type: String, default: '' },
+  // Ключ ранга для мест, где сервер присылает только его (списки, комментарии)
+  rankKey: { type: String, default: '' }
 })
 
 const failed = ref(false)
+const ringColor = computed(() => props.rankColor || badgeRankColor(props.rankKey))
 
 watch(
   () => props.avatarUrl,
@@ -41,13 +47,20 @@ const src = computed(() => {
 <template>
   <span
     class="user-avatar"
-    :class="{ 'user-avatar--image': Boolean(src) }"
-    :style="{
-      width: `${size}px`,
-      height: `${size}px`,
-      fontSize: `${Math.round(size * 0.38)}px`,
-      '--avatar-color': color
+    :class="{
+      'user-avatar--image': Boolean(src),
+      'user-avatar--rank': Boolean(ringColor),
+      'user-avatar--rank-lg': Boolean(ringColor) && size >= 64
     }"
+    :style="[
+      {
+        width: `${size}px`,
+        height: `${size}px`,
+        fontSize: `${Math.round(size * 0.38)}px`,
+        '--avatar-color': color
+      },
+      ringColor ? { '--avatar-rank-color': ringColor } : null
+    ]"
   >
     <img
       v-if="src"
@@ -87,6 +100,19 @@ const src = computed(() => {
 
 .user-avatar--image {
   background: var(--surface-soft);
+}
+
+/* Рамка ранга: светлый зазор отделяет цвет от аватара и фона страницы */
+.user-avatar--rank {
+  box-shadow:
+    0 0 0 1px var(--surface),
+    0 0 0 3px var(--avatar-rank-color);
+}
+
+.user-avatar--rank-lg {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 6px var(--avatar-rank-color);
 }
 
 .user-avatar__image {

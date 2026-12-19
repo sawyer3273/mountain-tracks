@@ -28,6 +28,7 @@ import {
   FRIEND_PRIVACIES,
   FRIEND_PRIVACY_LABELS
 } from '#shared/utils/friends'
+import { badgeRankColor } from '#shared/utils/badges'
 
 usePageSeo({
   title: 'Настройки профиля — Трекаем',
@@ -36,6 +37,8 @@ usePageSeo({
 
 const { data: sessionData, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const user = computed(() => sessionData.value?.user ?? null)
+const { data: badgeData } = useMyBadges()
+const rankColor = computed(() => badgeRankColor(badgeData.value?.summary?.rank?.key))
 
 // Доступность провайдеров на сервере: без ключей в окружении кнопки привязки
 // отключаются, а секреты и client_id в клиент не попадают
@@ -605,7 +608,13 @@ onBeforeUnmount(() => {
       <section class="settings-card" aria-labelledby="settings-avatar-title">
         <h2 id="settings-avatar-title" class="settings-card__title">Аватар</h2>
         <div v-if="!pendingAvatarFile" class="settings-avatar">
-          <UserAvatar :name="user.name || user.username" :username="user.username" :avatar-url="user.avatarUrl" :size="96" />
+          <UserAvatar
+            :name="user.name || user.username"
+            :username="user.username"
+            :avatar-url="user.avatarUrl"
+            :size="96"
+            :rank-color="rankColor"
+          />
           <div class="settings-avatar__actions">
             <button type="button" class="settings-button" :disabled="avatarBusy" @click="chooseAvatar">
               {{ avatarBusy ? 'Загружаем…' : 'Загрузить аватар' }}

@@ -1,4 +1,6 @@
 <script setup>
+import { badgeRankColor } from '#shared/utils/badges'
+
 // Ключ кэша общий со страницей входа: после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
@@ -30,6 +32,17 @@ const {
   markAllRead,
   resetNotifications
 } = useNotifications()
+
+// Ранг и новые значки: загрузка этой же очереди показывает тосты и обновляет
+// цвет рамки аватара. Запрос уходит только из браузера (см. useMyBadges)
+const { data: badgeData, loadMyBadges, resetMyBadges } = useMyBadges()
+const badgeSummary = computed(() => badgeData.value?.summary ?? null)
+const rankColor = computed(() => badgeRankColor(badgeSummary.value?.rank?.key))
+const rankTitle = computed(() => {
+  const summary = badgeSummary.value
+
+  return summary ? `Ранг: ${summary.rank.title} · ${summary.points} очк.` : ''
+})
 const isNotificationsOpen = ref(false)
 const notificationsWrap = ref(null)
 
@@ -74,12 +87,14 @@ watch(
     if (!value) {
       resetJoinRequests()
       resetNotifications()
+      resetMyBadges()
       isNotificationsOpen.value = false
       return
     }
 
     loadJoinRequests(true)
     loadNotifications()
+    loadMyBadges()
   },
   { immediate: true }
 )
@@ -120,13 +135,19 @@ async function logout() {
 
     <nav class="auth-bar__nav">
       <template v-if="user">
-        <NuxtLink class="auth-bar__user" :to="profileLink" :aria-label="profileAriaLabel">
+        <NuxtLink
+          class="auth-bar__user"
+          :to="profileLink"
+          :aria-label="profileAriaLabel"
+          :title="rankTitle"
+        >
           <UserAvatar
             aria-hidden="true"
             :name="user.name || user.username"
             :username="user.username"
             :avatar-url="user.avatarUrl || ''"
             :size="24"
+            :rank-color="rankColor"
           />
           <span><strong>{{ user.name || user.username }}</strong></span>
           <span

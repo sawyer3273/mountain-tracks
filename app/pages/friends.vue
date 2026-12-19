@@ -290,6 +290,7 @@ onBeforeUnmount(() => {
               :name="cardOf(item).name || 'Пользователь'"
               :username="cardOf(item).username || ''"
               :avatar-url="cardOf(item).avatarUrl || ''"
+              :rank-key="cardOf(item).rankKey || ''"
               :size="44"
             />
             <div class="friends-item__info">
