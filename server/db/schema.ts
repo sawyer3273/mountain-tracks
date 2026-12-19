@@ -238,6 +238,34 @@ export const trackParticipants = sqliteTable(
   ]
 )
 
+// Внешние способы входа: одна строка — привязанный аккаунт VK ID или Яндекс ID.
+// providerUserId — id пользователя у провайдера; email — адрес, который вернул
+// провайдер (для истории и отладки, вход по нему не ищется). Уникальные индексы
+// не дают привязать один внешний аккаунт к двум профилям и два аккаунта одного
+// провайдера к одному профилю. При удалении пользователя identities уходят каскадом
+export const authIdentities = sqliteTable(
+  'auth_identities',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    providerUserId: text('provider_user_id').notNull(),
+    email: text('email'),
+    createdAt: text('created_at').notNull(),
+    lastLoginAt: text('last_login_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('auth_identities_provider_user_unique').on(table.provider, table.providerUserId),
+    uniqueIndex('auth_identities_user_provider_unique').on(table.userId, table.provider),
+    index('auth_identities_user_id_idx').on(table.userId),
+    check('auth_identities_provider_check', sql`${table.provider} IN ('vk', 'yandex')`)
+  ]
+)
+
+export type AuthIdentity = typeof authIdentities.$inferSelect
+
 export type User = typeof users.$inferSelect
 export type Session = typeof sessions.$inferSelect
 export type PasswordResetToken = typeof passwordResetTokens.$inferSelect

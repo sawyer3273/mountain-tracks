@@ -92,6 +92,13 @@
       "when": 1797660000000,
       "tag": "0012_track_cover_photo",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797670000000,
+      "tag": "0013_auth_identities",
+      "breakpoints": true
     }
   ]
 }

@@ -40,6 +40,18 @@ export default defineNuxtConfig({
       accessKey: '',
       secretKey: ''
     },
+    // Вход через VK ID и Яндекс ID (server/utils/oauth/config.js). Секреты
+    // серверные, в public их нет. Основные имена переменных — VK_CLIENT_ID,
+    // VK_REDIRECT_URI, YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET,
+    // YANDEX_REDIRECT_URI; пустые значения отключают соответствующую кнопку
+    oauth: {
+      vkClientId: '',
+      vkRedirectUri: '',
+      vkScope: 'vkid.personal_info email',
+      yandexClientId: '',
+      yandexClientSecret: '',
+      yandexRedirectUri: ''
+    },
     // Автопривязка фото к трекам и группам (server/utils/photoLinking.ts).
     // Радиусы в метрах, минимальный размер группы считается вместе с новым фото,
     // разрыв по времени — сколько часов допускается между снимками одной группы
