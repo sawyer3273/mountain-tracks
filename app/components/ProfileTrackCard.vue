@@ -85,10 +85,6 @@ const showDifficulty = computed(() => {
           <dt>Сложность</dt>
           <dd><DifficultyBadge :track="track" compact /></dd>
         </div>
-        <div>
-          <dt>Фото</dt>
-          <dd>{{ Number(track.photoCount) || 0 }}</dd>
-        </div>
       </dl>
     </div>
   </article>
@@ -146,7 +142,6 @@ const showDifficulty = computed(() => {
 }
 
 .profile-track-card__name {
-  min-height: 2.5em;
   color: var(--night);
   font-size: 16px;
   font-weight: 700;
