@@ -151,11 +151,10 @@ function rowToTrack(row) {
     // Трек правили в редакторе, и сохранён ли оригинал GPX для «вернуть исходный»
     edited: Boolean(row.pointsEditedAt),
     hasOriginal: Boolean(row.originalGpxPath),
-    // Трек дополнен обратным путём (туда и обратно) админом; показывать ли пометку.
+    // Трек дополнен обратным путём (туда и обратно) админом.
     // Путь к резервной копии GPX и id админа наружу не отдаём — это служебные поля
     reverseAppended: Boolean(row.reverseAppendedAt),
     reverseAppendedAt: trackDateIso(row.reverseAppendedAt),
-    showReverseNote: row.showReverseNote !== false,
     // public — трек можно встраивать в виджеты, private — нельзя,
     // hidden — ещё и не находится поиском у других пользователей
     visibility: normalizeTrackVisibility(row.visibility),
@@ -1004,8 +1003,7 @@ async function writeGpxAtomic(file, gpx) {
 const REVERSE_CLEARED_FIELDS = {
   reverseAppendedAt: null,
   reverseAppendedBy: null,
-  reverseBackupGpxPath: null,
-  showReverseNote: true
+  reverseBackupGpxPath: null
 }
 
 async function removeReverseBackupFile(row) {
@@ -1233,7 +1231,6 @@ export async function appendReversePath(trackId, adminUserId = null) {
           reverseAppendedAt: appendedAt,
           reverseAppendedBy: adminUserId ? String(adminUserId) : null,
           reverseBackupGpxPath: backupPath,
-          showReverseNote: true,
           updatedAt: appendedAt
         })
         .where(eq(tracksTable.id, row.id))
@@ -1316,28 +1313,6 @@ export async function removeReversePath(trackId) {
 
     throw error
   }
-}
-
-// Пометка «туда и обратно» на публичной странице: админ может её скрыть,
-// не убирая сам обратный путь
-export function setShowReverseNote(trackId, showReverseNote) {
-  const row = findTrackRow(trackId)
-  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
-
-  if (!row.reverseAppendedAt) {
-    throw createError({ statusCode: 409, message: 'Обратный путь не добавлен' })
-  }
-
-  const updated = db
-    .update(tracksTable)
-    .set({ showReverseNote: showReverseNote === true })
-    .where(eq(tracksTable.id, row.id))
-    .returning()
-    .get()
-
-  if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
-
-  return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId }
 }
 
 // Удаляем трек: false, если такого трека у пользователя нет.

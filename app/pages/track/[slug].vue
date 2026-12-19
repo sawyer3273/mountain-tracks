@@ -14,7 +14,6 @@ import {
   appendTrackReverse,
   deleteTrack,
   removeTrackReverse,
-  setTrackReverseNote,
   toMessage
 } from '~/utils/trackApi'
 
@@ -74,6 +73,17 @@ if (import.meta.server && requestEvent && failure.value) {
 }
 
 const is3dOpen = ref(false)
+const trackMapEl = ref(null)
+
+// Наведение на профиль высоты показывает это место на 2D-карте трека
+function onProfileHover(point) {
+  trackMapEl.value?.showPoint(point)
+}
+
+function clearProfileHover() {
+  trackMapEl.value?.clearPoint()
+}
+
 const hasSegments = computed(() =>
   segments.value.some((segment) => Array.isArray(segment) && segment.length > 1)
 )
@@ -364,16 +374,11 @@ async function deleteCurrentTrack() {
 }
 
 // Обратный путь (только админ): «туда и обратно» из точек самого трека.
-// Пометка «Туда и обратно» в шапке и у профиля зависит ещё и от показа пометки
+// Для зрителя трек при этом не отличается от обычного
 const isReverseBusy = ref(false)
-const isReverseNoteSaving = ref(false)
 const reverseError = ref('')
 const reverseNotice = ref('')
 let reverseNoticeTimer = null
-
-const reverseNoteVisible = computed(
-  () => track.value?.reverseAppended === true && track.value?.showReverseNote !== false
-)
 
 function showReverseNotice(text) {
   reverseNotice.value = text
@@ -442,27 +447,6 @@ async function removeReverseTrack() {
     reverseError.value = toMessage(error, 'Не удалось убрать обратный путь')
   } finally {
     isReverseBusy.value = false
-  }
-}
-
-async function toggleReverseNote(event) {
-  const current = track.value
-  if (!current || isReverseNoteSaving.value) return
-
-  const next = event.target.checked === true
-  isReverseNoteSaving.value = true
-  reverseError.value = ''
-
-  try {
-    await setTrackReverseNote(current.id, next)
-    await refresh()
-    showReverseNotice(next ? 'Пометка об обратном пути показана' : 'Пометка об обратном пути скрыта')
-  } catch (error) {
-    // Сервер пометку не поменял — возвращаем флажок к прежнему значению
-    event.target.checked = current.showReverseNote !== false
-    reverseError.value = toMessage(error, 'Не удалось изменить показ пометки')
-  } finally {
-    isReverseNoteSaving.value = false
   }
 }
 
@@ -620,9 +604,6 @@ useHead(() => ({
             <span v-if="trackDateText" class="track-chip">{{ trackDateText }}</span>
             <span v-if="track.visibility !== 'public'" class="track-chip track-chip--status">
               {{ visibilityLabel }}
-            </span>
-            <span v-if="reverseNoteVisible" class="track-chip track-chip--status">
-              Туда и обратно
             </span>
           </div>
         </div>
@@ -879,15 +860,6 @@ useHead(() => ({
             {{ isReverseBusy ? 'Убираем…' : 'Убрать обратный путь' }}
           </button>
         </div>
-        <label v-if="track.reverseAppended" class="track-reverse-admin__check">
-          <input
-            type="checkbox"
-            :checked="track.showReverseNote !== false"
-            :disabled="isReverseNoteSaving"
-            @change="toggleReverseNote"
-          />
-          <span>Показывать пометку «Туда и обратно» на странице трека</span>
-        </label>
         <p v-if="reverseError" class="track-reverse-admin__error" role="alert">
           {{ reverseError }}
         </p>
@@ -902,11 +874,7 @@ useHead(() => ({
           <h2 class="track-panel__title">Карта трека</h2>
         </div>
         <ClientOnly>
-          <TrackMap2D
-            :segments="segments"
-            :name="track.name"
-            :reverse-appended="track.reverseAppended === true"
-          />
+          <TrackMap2D ref="trackMapEl" :segments="segments" :name="track.name" />
           <template #fallback>
             <p class="track-map-fallback">Загружаем карту…</p>
           </template>
@@ -921,12 +889,9 @@ useHead(() => ({
           :segments="segments"
           :height="220"
           accent="#d9480f"
-          :reverse-appended="track.reverseAppended === true"
+          @hover="onProfileHover"
+          @leave="clearProfileHover"
         />
-        <p v-if="reverseNoteVisible" class="track-reverse-note">
-          Маршрут пройден туда и обратно: вторая половина трека повторяет первую в обратном
-          направлении.
-        </p>
       </section>
 
       <TrackGallery :photos="photos" :cover-photo-id="track.coverPhotoId || ''" />
@@ -1343,15 +1308,7 @@ useHead(() => ({
   font-size: 14px;
 }
 
-/* Пометка «туда и обратно» под профилем: видна, только пока админ её не скрыл */
-.track-reverse-note {
-  margin: 10px 0 0;
-  color: var(--stone);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-/* Админский блок обратного пути: пояснение, кнопка действия и флажок пометки.
+/* Админский блок обратного пути: пояснение и кнопка действия.
    На узком экране кнопка занимает всю ширину и не ломает шапку страницы */
 .track-reverse-admin__text {
   margin: 0 0 12px;
@@ -1364,22 +1321,6 @@ useHead(() => ({
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.track-reverse-admin__check {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 12px;
-  color: var(--night);
-  font-size: 13px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.track-reverse-admin__check input {
-  margin: 2px 0 0;
-  accent-color: var(--coral);
 }
 
 .track-reverse-admin__error {

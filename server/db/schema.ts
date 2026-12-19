@@ -190,8 +190,8 @@ export const tracks = sqliteTable(
     // Обратный путь (админ): трек дополнен своими же точками в обратном порядке,
     // «туда и обратно». Время добавления (ISO, UTC); пусто — не добавляли.
     // reverseBackupGpxPath — копия GPX до дублирования (<id>.reverse.gpx) для
-    // отмены, reverseAppendedBy — id админа. showReverseNote — показывать ли
-    // пометку «туда и обратно» на публичной странице трека
+    // отмены, reverseAppendedBy — id админа. showReverseNote осталось с миграции
+    // 0015 и в интерфейсе не используется: трек не отличается от обычного
     reverseAppendedAt: text('reverse_appended_at'),
     reverseAppendedBy: text('reverse_appended_by'),
     reverseBackupGpxPath: text('reverse_backup_gpx_path'),

@@ -93,10 +93,9 @@ export default defineEventHandler(async (event) => {
         difficultyUpdatedAt: meta.difficultyUpdatedAt ?? null,
         difficultyBreakdown: meta.difficultyBreakdown ?? null,
         coverPhotoId: meta.coverPhotoId ?? null,
-        // Обратный путь добавлен админом; пометку на странице можно скрыть
+        // Обратный путь добавлен админом (в интерфейсе трек не отличается от обычного)
         reverseAppended: meta.reverseAppended === true,
-        reverseAppendedAt: meta.reverseAppendedAt ?? null,
-        showReverseNote: meta.showReverseNote !== false
+        reverseAppendedAt: meta.reverseAppendedAt ?? null
       },
       segments,
       photos: listTrackPhotos(meta.id, track.ownerId),

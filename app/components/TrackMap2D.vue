@@ -7,9 +7,7 @@ import 'leaflet/dist/leaflet.css'
 const props = defineProps({
   // Сегменты трека: [lon, lat, ele]
   segments: { type: Array, default: () => [] },
-  name: { type: String, default: '' },
-  // Трек дополнен обратным путём: рисуем стрелки направления в обе стороны
-  reverseAppended: { type: Boolean, default: false }
+  name: { type: String, default: '' }
 })
 
 const mapEl = ref(null)
@@ -22,16 +20,11 @@ const OSM_ATTRIBUTION =
 const TRACK_COLOR = '#ff4d00'
 const CASING_COLOR = '#ffffff'
 const FIT_PADDING = [24, 24]
-// Где на маршруте ставим стрелки направления: на прямом пути вперёд, на
-// обратной половине — назад (доли пройденной длины)
-const ARROW_FRACTIONS = [
-  { fraction: 0.25, flip: false },
-  { fraction: 0.75, flip: true }
-]
 
 let map = null
 let leaflet = null
 let layerGroup = null
+let hoverMarker = null
 let resizeObserver = null
 let bounds = null
 
@@ -40,62 +33,6 @@ function fitTrack() {
 
   map.invalidateSize()
   map.fitBounds(bounds, { padding: FIT_PADDING, animate: false })
-}
-
-// Сторона света в градусах от севера между двумя точками [lat, lon]
-function bearingDegrees([lat1, lon1], [lat2, lon2]) {
-  const toRad = Math.PI / 180
-  const phi1 = lat1 * toRad
-  const phi2 = lat2 * toRad
-  const deltaLon = (lon2 - lon1) * toRad
-  const y = Math.sin(deltaLon) * Math.cos(phi2)
-  const x =
-    Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLon)
-
-  return (Math.atan2(y, x) * 180) / Math.PI
-}
-
-// Стрелка направления на заданной доле длины маршрута. Межсегментные разрывы в
-// длину не входят: стрелка стоит на реальном участке линии, а не на прыжке
-function addDirectionArrow(L, latLngSegments, { fraction, flip }) {
-  const legs = []
-  let total = 0
-
-  for (const points of latLngSegments) {
-    for (let index = 1; index < points.length; index++) {
-      const from = points[index - 1]
-      const to = points[index]
-      const length = L.latLng(from).distanceTo(to)
-      if (!(length > 0)) continue
-
-      legs.push({ from, to, start: total, length })
-      total += length
-    }
-  }
-
-  if (!(total > 0)) return
-
-  const target = total * fraction
-  const leg = legs.find((item) => target <= item.start + item.length) ?? legs[legs.length - 1]
-  const ratio = Math.min(1, Math.max(0, (target - leg.start) / leg.length))
-  const lat = leg.from[0] + (leg.to[0] - leg.from[0]) * ratio
-  const lon = leg.from[1] + (leg.to[1] - leg.from[1]) * ratio
-  const angle = bearingDegrees(leg.from, leg.to) + (flip ? 180 : 0)
-
-  L.marker([lat, lon], {
-    interactive: false,
-    keyboard: false,
-    icon: L.divIcon({
-      className: 'track-map2d__arrow-wrap',
-      html:
-        `<span class="track-map2d__arrow" style="transform: rotate(${Math.round(angle)}deg)">` +
-        '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">' +
-        '<path d="M8 1.5 L14 13.5 L8 10.5 L2 13.5 Z" fill="#ff4d00" stroke="#ffffff" stroke-width="1.4"/>' +
-        '</svg></span>',
-      iconSize: [18, 18],
-      iconAnchor: [9, 9]
-    })
-  }).addTo(layerGroup)
 }
 
 // Линия трека и маркеры. Отдельной функцией, потому что после админского
@@ -107,9 +44,9 @@ function drawTrack() {
 
   if (layerGroup) map.removeLayer(layerGroup)
   layerGroup = L.layerGroup().addTo(map)
+  clearPoint()
 
   const allPoints = []
-  const latLngSegments = []
 
   for (const rawSegment of Array.isArray(props.segments) ? props.segments : []) {
     const latLngs = (Array.isArray(rawSegment) ? rawSegment : [])
@@ -123,7 +60,6 @@ function drawTrack() {
 
     L.polyline(latLngs, { color: CASING_COLOR, weight: 7, opacity: 0.9 }).addTo(layerGroup)
     L.polyline(latLngs, { color: TRACK_COLOR, weight: 4, opacity: 0.95 }).addTo(layerGroup)
-    latLngSegments.push(latLngs)
     for (const point of latLngs) allPoints.push(point)
   }
 
@@ -153,10 +89,6 @@ function drawTrack() {
   })
     .bindTooltip('Финиш')
     .addTo(layerGroup)
-
-  if (props.reverseAppended) {
-    for (const arrow of ARROW_FRACTIONS) addDirectionArrow(L, latLngSegments, arrow)
-  }
 
   bounds = L.latLngBounds(allPoints)
   fitTrack()
@@ -192,9 +124,51 @@ onMounted(async () => {
   }
 })
 
-// Точки или признак обратного пути изменились (например, админ добавил путь):
-// перерисовываем линию без перезагрузки страницы
-watch([() => props.segments, () => props.reverseAppended], () => {
+// Точка под курсором профиля высоты: тот же маркер, что и на большой карте, —
+// белая заливка и оранжевая обводка в цвет линии графика
+function showPoint(point) {
+  if (!map || !leaflet) return
+
+  const lat = Number(point?.lat)
+  const lon = Number(point?.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    clearPoint()
+
+    return
+  }
+
+  const latLng = [lat, lon]
+
+  if (hoverMarker) {
+    hoverMarker.setLatLng(latLng)
+
+    return
+  }
+
+  hoverMarker = leaflet
+    .circleMarker(latLng, {
+      radius: 7,
+      color: '#d9480f',
+      weight: 3,
+      fillColor: '#ffffff',
+      fillOpacity: 1,
+      interactive: false
+    })
+    .addTo(map)
+}
+
+function clearPoint() {
+  if (!hoverMarker) return
+
+  hoverMarker.remove()
+  hoverMarker = null
+}
+
+defineExpose({ showPoint, clearPoint })
+
+// Точки изменились (например, админ добавил обратный путь): перерисовываем
+// линию без перезагрузки страницы
+watch(() => props.segments, () => {
   if (map) drawTrack()
 })
 
@@ -205,6 +179,7 @@ onBeforeUnmount(() => {
   map = null
   leaflet = null
   layerGroup = null
+  hoverMarker = null
   bounds = null
 })
 </script>
@@ -256,23 +231,6 @@ onBeforeUnmount(() => {
 
 .track-map2d__hint--error {
   color: var(--danger);
-}
-
-/* Стрелки направления рисуются иконками Leaflet внутри контейнера карты,
-   поэтому обращаемся к ним через :deep() */
-.track-map2d :deep(.track-map2d__arrow-wrap) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-}
-
-.track-map2d :deep(.track-map2d__arrow) {
-  display: block;
-  line-height: 0;
-  transform-origin: center;
 }
 
 @media (max-width: 700px) {

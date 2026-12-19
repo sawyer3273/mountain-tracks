@@ -31,7 +31,6 @@ export default defineEventHandler(async (event) => {
     trackId: result.meta.id,
     reverseAppended: result.meta.reverseAppended === true,
     reverseAppendedAt: result.meta.reverseAppendedAt ?? null,
-    showReverseNote: result.meta.showReverseNote !== false,
     photos
   }
 })
