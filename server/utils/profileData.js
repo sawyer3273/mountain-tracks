@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { trackDateMsOf, trackDateOf, trackYearOf } from '#shared/utils/trackDate'
 import { TRACK_PUBLIC, normalizeTrackVisibility } from '#shared/utils/trackVisibility'
 import { db, photos, trackParticipants, tracks, users } from './db'
@@ -47,6 +48,8 @@ const LIST_COLUMNS = {
   ascentM: tracks.ascentM,
   movingTimeMin: tracks.movingTimeMin,
   visibility: tracks.visibility,
+  // Выбранная владельцем обложка: если фото больше не в треке, ниже возьмём первое
+  coverPhotoId: tracks.coverPhotoId,
   gpxPath: tracks.gpxPath
 }
 
@@ -56,38 +59,49 @@ function chunks(list, size = 350) {
   return result
 }
 
-function photoStatsForTracks(trackIds) {
+function photoStatsForTracks(trackRows) {
   const stats = new Map()
-  const rows = []
+  const preferred = new Map(trackRows.map((row) => [row.id, row.coverPhotoId ?? null]))
+  const byTrack = new Map()
 
-  for (const part of chunks([...new Set(trackIds)])) {
+  for (const part of chunks([...new Set(trackRows.map((row) => row.id))])) {
     if (!part.length) continue
-    rows.push(
-      ...db
-        .select({
-          id: photos.id,
-          trackId: photos.trackId,
-          lat: photos.lat,
-          lng: photos.lng,
-          takenAt: photos.takenAt,
-          createdAt: photos.createdAt
-        })
-        .from(photos)
-        .where(inArray(photos.trackId, part))
-        .orderBy(desc(photos.takenAt), desc(photos.createdAt), photos.id)
-        .all()
-    )
+    const rows = db
+      .select({
+        id: photos.id,
+        trackId: photos.trackId,
+        lat: photos.lat,
+        lng: photos.lng,
+        takenAt: photos.takenAt,
+        createdAt: photos.createdAt
+      })
+      .from(photos)
+      .where(inArray(photos.trackId, part))
+      .orderBy(desc(photos.takenAt), desc(photos.createdAt), photos.id)
+      .all()
+
+    for (const row of rows) {
+      if (!row.trackId) continue
+      let list = byTrack.get(row.trackId)
+      if (!list) {
+        list = []
+        byTrack.set(row.trackId, list)
+      }
+      list.push(row)
+    }
   }
 
-  for (const row of rows) {
-    if (!row.trackId) continue
-    let item = stats.get(row.trackId)
-    if (!item) {
-      item = { count: 0, coverPhotoId: row.id, geotagged: 0 }
-      stats.set(row.trackId, item)
+  for (const [trackId, list] of byTrack) {
+    let geotagged = 0
+    for (const row of list) {
+      if (row.lat !== null && row.lng !== null) geotagged += 1
     }
-    item.count += 1
-    if (row.lat !== null && row.lng !== null) item.geotagged += 1
+
+    stats.set(trackId, {
+      count: list.length,
+      coverPhotoId: resolveCoverPhotoId(list, preferred.get(trackId)),
+      geotagged
+    })
   }
 
   return stats
@@ -157,7 +171,7 @@ function loadBaseTracks(target) {
     ownerRows.push(...db.select().from(users).where(inArray(users.id, part)).all())
   }
   const owners = new Map(ownerRows.map((row) => [row.id, row]))
-  const stats = photoStatsForTracks([...ownRows, ...sharedRows].map((row) => row.id))
+  const stats = photoStatsForTracks([...ownRows, ...sharedRows])
 
   const own = ownRows.map((row) => decorateTrack(row, 'owner', target, stats))
   const shared = sharedRows.map((row) => ({

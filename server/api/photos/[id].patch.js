@@ -104,6 +104,21 @@ export default defineEventHandler(async (event) => {
       .run()
   }
 
+  // Фото перенесли в другой трек или отвязали: если оно было обложкой прежнего
+  // трека, возвращаем автоматический выбор
+  if (manualTrackId !== undefined && photo.trackId && photo.trackId !== manualTrackId) {
+    db.update(tracksTable)
+      .set({ coverPhotoId: null })
+      .where(
+        and(
+          eq(tracksTable.id, photo.trackId),
+          eq(tracksTable.userId, user.id),
+          eq(tracksTable.coverPhotoId, photo.id)
+        )
+      )
+      .run()
+  }
+
   const settings = photoSettings()
 
   // Старая группа могла остаться без фото: пересчитываем или распускаем

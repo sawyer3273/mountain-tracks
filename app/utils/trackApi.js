@@ -64,6 +64,8 @@ export function trackFromMeta(meta) {
     // Трек уже правили в редакторе, и сохранён ли оригинал GPX для возврата к нему
     edited: meta.edited === true,
     hasOriginal: meta.hasOriginal === true,
+    // Главное фото обложки: null — автоматически (первое фото трека)
+    coverPhotoId: typeof meta.coverPhotoId === 'string' && meta.coverPhotoId ? meta.coverPhotoId : null,
     // Чужой трек приходит участнику с владельцем: по нему берутся точки,
     // скачивание и открытие на карте. У своих треков этих полей нет
     ownerId: typeof meta.ownerId === 'string' ? meta.ownerId : '',
@@ -265,6 +267,16 @@ export async function renameTrack(trackId, name) {
   return track
 }
 
+// Главное фото обложки своего трека: null — обложка автоматически (первое фото)
+export async function updateTrackCover(trackId, coverPhotoId) {
+  const { track } = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}`, {
+    method: 'PATCH',
+    body: { coverPhotoId: coverPhotoId || null }
+  })
+
+  return track
+}
+
 // Удаление своего трека: адрес один и для обычной карты, и для 3D-обзора.
 // Ошибку сервера отдаём исключением — сообщение для человека решает вызывающий
 export async function deleteTrack(trackId) {
@@ -346,12 +358,14 @@ export function normalizeEditorSegments(value) {
     .filter((segment) => segment.length > 0)
 }
 
-// «Есть исходная версия» и «трек уже правили» нужны кнопке «Вернуть исходный трек»
+// «Есть исходная версия», «трек уже правили» и выбранная обложка нужны
+// редактору трека
 function editorTrack(value, trackId) {
   return {
     id: typeof value?.id === 'string' ? value.id : trackId,
     edited: value?.edited === true,
-    hasOriginal: value?.hasOriginal === true
+    hasOriginal: value?.hasOriginal === true,
+    coverPhotoId: typeof value?.coverPhotoId === 'string' ? value.coverPhotoId : null
   }
 }
 

@@ -74,7 +74,8 @@ export default defineEventHandler(async (event) => {
         descentM: meta.descentM,
         movingTimeMin: meta.movingTimeMin,
         kcal: meta.kcal,
-        timeEstimated: meta.timeEstimated === true
+        timeEstimated: meta.timeEstimated === true,
+        coverPhotoId: meta.coverPhotoId ?? null
       },
       segments,
       photos: listTrackPhotos(meta.id, track.ownerId),

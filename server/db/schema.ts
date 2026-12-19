@@ -175,6 +175,11 @@ export const tracks = sqliteTable(
     // private и hidden — никогда. На показ треков на нашем сайте не влияет:
     // там по-прежнему видны все треки всех пользователей
     visibility: text('visibility').notNull().default('public'),
+    // Главное фото обложки: выбирает владелец в редактировании трека. null —
+    // обложка автоматически (первое фото трека); при удалении фото — снова null
+    coverPhotoId: text('cover_photo_id').references((): AnySQLiteColumn => photos.id, {
+      onDelete: 'set null'
+    }),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()
   },

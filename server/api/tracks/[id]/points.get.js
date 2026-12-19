@@ -34,7 +34,8 @@ export default defineEventHandler(async (event) => {
         track: {
           id: found.meta.id,
           edited: found.meta.edited === true,
-          hasOriginal: found.meta.hasOriginal === true
+          hasOriginal: found.meta.hasOriginal === true,
+          coverPhotoId: found.meta.coverPhotoId ?? null
         }
       }),
       contentType: 'application/json; charset=utf-8'

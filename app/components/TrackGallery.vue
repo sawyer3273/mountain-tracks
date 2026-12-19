@@ -1,11 +1,18 @@
 <script setup>
+import { resolveCoverPhotoId } from '#shared/utils/trackCover'
+
 // Галерея фото публичной страницы трека: только просмотр, без загрузки и
 // привязки. Клик по снимку открывает общий полноэкранный просмотрщик
 const props = defineProps({
-  photos: { type: Array, default: () => [] }
+  photos: { type: Array, default: () => [] },
+  // Выбранная обложка трека; пусто — обложкой считается первое фото
+  coverPhotoId: { type: String, default: '' }
 })
 
 const activePhoto = ref(null)
+const coverId = computed(() =>
+  resolveCoverPhotoId(props.photos, props.coverPhotoId || null)
+)
 
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium' })
 
@@ -46,6 +53,7 @@ function formatPhotoDate(value) {
           <span v-if="formatPhotoDate(photo.takenAt)">{{ formatPhotoDate(photo.takenAt) }}</span>
           <span v-if="photo.caption">{{ photo.caption }}</span>
         </span>
+        <span v-if="photo.id === coverId" class="track-gallery__cover">Обложка</span>
       </button>
     </div>
 
@@ -147,6 +155,18 @@ function formatPhotoDate(value) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.track-gallery__cover {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--night);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 @media (max-width: 700px) {

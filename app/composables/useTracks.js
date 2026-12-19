@@ -239,8 +239,9 @@ export function useTracks() {
       return {
         ...track,
         ...trackFromMeta(meta),
-        // Сервер отдал точки уже прореженными для карты
-        segments: Array.isArray(segments) ? segments : []
+        // Точки могли не прийти (например, сохранили только обложку) — тогда
+        // оставляем линию, которая уже есть в списке
+        segments: Array.isArray(segments) ? segments : track.segments
       }
     })
 

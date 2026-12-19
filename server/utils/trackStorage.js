@@ -31,6 +31,7 @@ import {
 import {
   db,
   findUserById,
+  photos as photosTable,
   trackParticipants as trackParticipantsTable,
   tracks as tracksTable,
   users as usersTable
@@ -127,6 +128,8 @@ function rowToTrack(row) {
     // public — трек можно встраивать в виджеты, private — нельзя,
     // hidden — ещё и не находится поиском у других пользователей
     visibility: normalizeTrackVisibility(row.visibility),
+    // Выбранное владельцем главное фото обложки; null — автоматически
+    coverPhotoId: row.coverPhotoId ?? null,
     gpxPath: row.gpxPath
   }
 }
@@ -810,6 +813,54 @@ export async function updateVisibility(userId, trackId, visibility) {
     clearProfileCache()
     clearCompanionsCache()
   }
+
+  return updated ? toPublicMeta(rowToTrack(updated)) : null
+}
+
+// Главное фото обложки: null — обложка автоматически (первое фото трека).
+// Фото должно принадлежать этому же треку и пользователю: чужой снимок или
+// фото из другого трека не принимаем
+export async function updateCoverPhoto(userId, trackId, coverPhotoId) {
+  const id = String(trackId ?? '')
+  const row = db
+    .select({ id: tracksTable.id })
+    .from(tracksTable)
+    .where(and(eq(tracksTable.id, id), eq(tracksTable.userId, userId)))
+    .get()
+
+  if (!row) return null
+
+  let nextCoverPhotoId = null
+
+  if (coverPhotoId !== null && coverPhotoId !== undefined && coverPhotoId !== '') {
+    const photoId = String(coverPhotoId)
+    const photo = db
+      .select({ id: photosTable.id })
+      .from(photosTable)
+      .where(
+        and(
+          eq(photosTable.id, photoId),
+          eq(photosTable.userId, userId),
+          eq(photosTable.trackId, id)
+        )
+      )
+      .get()
+
+    if (!photo) {
+      throw createError({ statusCode: 400, message: 'Фото не привязано к этому треку' })
+    }
+
+    nextCoverPhotoId = photo.id
+  }
+
+  const updated = db
+    .update(tracksTable)
+    .set({ coverPhotoId: nextCoverPhotoId, updatedAt: new Date().toISOString() })
+    .where(and(eq(tracksTable.id, id), eq(tracksTable.userId, userId)))
+    .returning()
+    .get()
+
+  if (updated) clearProfileCache()
 
   return updated ? toPublicMeta(rowToTrack(updated)) : null
 }

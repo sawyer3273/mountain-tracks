@@ -1,5 +1,6 @@
 <script setup>
 import { naismithMinutes } from '#shared/utils/trackCalories'
+import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { formatTrackDate } from '#shared/utils/trackDate'
 import {
   TRACK_DESCRIPTION_MAX_LENGTH,
@@ -146,6 +147,7 @@ function openOwnerTracks() {
 
 const isEditing = ref(false)
 const descriptionDraft = ref('')
+const coverPhotoIdDraft = ref('')
 const slugDraft = ref('')
 const visibilityDraft = ref('public')
 const saveError = ref('')
@@ -155,6 +157,11 @@ const deleteError = ref('')
 
 function syncDraft() {
   descriptionDraft.value = track.value?.description ?? ''
+  // Сохранённая обложка могла отвязаться от трека: тогда показываем автоматический выбор
+  const selectedCover = track.value?.coverPhotoId ?? ''
+  coverPhotoIdDraft.value = photos.value.some((photo) => photo.id === selectedCover)
+    ? selectedCover
+    : ''
   slugDraft.value = track.value?.slug ?? ''
   visibilityDraft.value = track.value?.visibility ?? 'public'
   saveError.value = ''
@@ -198,6 +205,7 @@ async function saveTrack() {
       method: 'PATCH',
       body: {
         description: descriptionDraft.value,
+        coverPhotoId: coverPhotoIdDraft.value || null,
         slug: nextSlug,
         visibility: visibilityDraft.value
       }
@@ -286,8 +294,15 @@ const seoDescription = computed(() => {
     ? `${track.value.name}: ${summaryText.value}. Трек на Трекаем`
     : `Трек «${track.value.name}» на Трекаем`
 })
+const coverPhoto = computed(() => {
+  const list = photos.value
+  if (!list.length) return null
+  const id = resolveCoverPhotoId(list, track.value?.coverPhotoId ?? null)
+
+  return list.find((photo) => photo.id === id) ?? list[0]
+})
 const ogImage = computed(() => {
-  const photo = photos.value[0]
+  const photo = coverPhoto.value
   if (photo?.photoUrl) return `${origin}${photo.photoUrl}`
 
   if (track.value?.owner?.avatarUrl) {
@@ -297,7 +312,7 @@ const ogImage = computed(() => {
   return `${origin}/og-image.png`
 })
 const ogImageAlt = computed(
-  () => photos.value[0]?.caption || track.value?.name || 'Трекаем'
+  () => coverPhoto.value?.caption || track.value?.name || 'Трекаем'
 )
 
 useSeoMeta({
@@ -468,6 +483,11 @@ useHead(() => ({
             </span>
           </label>
 
+          <div class="track-editor__field">
+            <span>Обложка трека</span>
+            <TrackCoverPicker v-model="coverPhotoIdDraft" :photos="photos" />
+          </div>
+
           <label class="track-editor__field">
             <span>Адрес трека</span>
             <span class="track-editor__slug-row">
@@ -568,7 +588,7 @@ useHead(() => ({
         <ElevationProfile :segments="segments" :height="220" accent="#d9480f" />
       </section>
 
-      <TrackGallery :photos="photos" />
+      <TrackGallery :photos="photos" :cover-photo-id="track.coverPhotoId || ''" />
 
       <section v-if="showParticipants && participantTrack" class="track-panel">
         <div class="track-panel__head">

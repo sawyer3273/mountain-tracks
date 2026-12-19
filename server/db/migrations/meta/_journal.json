@@ -85,6 +85,13 @@
       "when": 1797650000000,
       "tag": "0011_track_pages",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797660000000,
+      "tag": "0012_track_cover_photo",
+      "breakpoints": true
     }
   ]
 }

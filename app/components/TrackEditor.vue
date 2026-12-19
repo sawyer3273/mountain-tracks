@@ -11,13 +11,15 @@
 // Точки приходят с сервера целиком (GET /points?full=1) в компактном виде
 // [lon, lat, ele, time] и в том же виде уходят обратно при сохранении.
 import { dateInputValue, isoFromDateInput, maxDateInput, trackDateIso } from '#shared/utils/trackDate'
+import { usePhotos } from '~/composables/usePhotos'
 import { useTrackEditor } from '~/composables/useTrackEditor'
 import {
   createTrackFromPoints,
   fetchTrackFullPoints,
   restoreTrackPoints,
   saveTrackPoints,
-  toMessage
+  toMessage,
+  updateTrackCover
 } from '~/utils/trackApi'
 import 'leaflet/dist/leaflet.css'
 
@@ -100,7 +102,7 @@ const {
   boxCount,
   canUndo,
   canRedo,
-  isDirty,
+  isDirty: isPointsDirty,
   resetState,
   clearBoxSelection,
   selectPoint,
@@ -117,6 +119,14 @@ const {
   markSaved,
   segmentsForSave
 } = useTrackEditor()
+
+const {
+  photosOfTrack,
+  loadPhotos,
+  isLoading: isPhotosLoading,
+  hasLoaded: hasPhotosLoaded,
+  errorMessage: photosError
+} = usePhotos()
 
 const mapEl = ref(null)
 const closeButtonEl = ref(null)
@@ -138,6 +148,17 @@ const date = ref(isCreating.value ? dateInputValue(Date.now()) : '')
 const maxDate = maxDateInput()
 // Текущий масштаб карты: от него зависит, показывать ли маркеры точек
 const zoom = ref(0)
+// Обложка трека: выбранное фото (id) и состояние на момент загрузки/сохранения.
+// Пустая строка — обложка автоматически, первым фото трека
+const savedCoverPhotoId = ref('')
+const coverPhotoId = ref('')
+const isCoverPanelOpen = ref(false)
+
+const trackPhotos = computed(() =>
+  isCreating.value ? [] : photosOfTrack(props.trackId)
+)
+const isCoverDirty = computed(() => coverPhotoId.value !== savedCoverPhotoId.value)
+const isDirty = computed(() => isPointsDirty.value || isCoverDirty.value)
 
 const isBusy = computed(() => isLoading.value || isSaving.value || isRestoring.value)
 const dialogLabel = computed(() => {
@@ -688,6 +709,8 @@ async function reload({ fit = false } = {}) {
 
     resetState(data.segments)
     hasOriginal.value = data.track.hasOriginal
+    savedCoverPhotoId.value = data.track.coverPhotoId ?? ''
+    coverPhotoId.value = savedCoverPhotoId.value
 
     await nextTick()
 
@@ -754,35 +777,61 @@ async function onSaveRequest({ closeAfter = false } = {}) {
 
   actionError.value = ''
 
-  const payload = segmentsForSave()
+  // Нового трека на сервере ещё нет: сохранение здесь — это создание
+  if (isCreating.value) {
+    const payload = segmentsForSave()
 
-  // Сервер отклонит трек из одной точки, поэтому проверяем до запроса
-  if (!payload.length) {
+    // Сервер отклонит трек из одной точки, поэтому проверяем до запроса
+    if (!payload.length) {
+      actionError.value = 'В треке должно остаться не меньше двух точек'
+
+      return false
+    }
+
+    return createTrack()
+  }
+
+  const pointsChanged = isPointsDirty.value
+  const coverChanged = isCoverDirty.value
+  const payload = pointsChanged ? segmentsForSave() : []
+
+  if (pointsChanged && !payload.length) {
     actionError.value = 'В треке должно остаться не меньше двух точек'
 
     return false
   }
 
-  // Нового трека на сервере ещё нет: сохранение здесь — это создание
-  if (isCreating.value) return createTrack()
+  if (!pointsChanged && !coverChanged) return false
 
   isSaving.value = true
   statusMessage.value = 'Сохраняем трек…'
 
   try {
-    const result = await saveTrackPoints(props.trackId, payload)
+    if (pointsChanged) {
+      const result = await saveTrackPoints(props.trackId, payload)
 
-    // Сохранённое состояние фиксируем сразу: даже если перезагрузка точек
-    // не удастся, правки уже на сервере
-    markSaved()
+      // Сохранённое состояние фиксируем сразу: даже если обновление обложки
+      // или перезагрузка точек не удастся, правки уже на сервере
+      markSaved()
 
-    if (result.track) hasOriginal.value = result.track.hasOriginal
-    if (result.meta?.name) name.value = result.meta.name
+      if (result.track) hasOriginal.value = result.track.hasOriginal
+      if (result.meta?.name) name.value = result.meta.name
 
-    emitSaved(result)
+      emitSaved(result)
+    }
+
+    if (coverChanged) {
+      const updatedTrack = await updateTrackCover(props.trackId, coverPhotoId.value || null)
+
+      savedCoverPhotoId.value = updatedTrack?.coverPhotoId ?? (coverPhotoId.value || '')
+      // Точек в ответе нет: карта и список обновят только метаданные трека,
+      // оставив уже загруженную линию на месте
+      emitSaved({ meta: updatedTrack, segments: null, photos: null })
+    }
+
+    if (pointsChanged) await reload({ fit: false })
     confirmState.value = ''
-    await reload({ fit: false })
-    statusMessage.value = 'Трек сохранён'
+    statusMessage.value = pointsChanged ? 'Трек сохранён' : 'Обложка сохранена'
 
     if (closeAfter) emit('close')
 
@@ -872,6 +921,7 @@ function onKeydown(event) {
   if (event.key === 'Escape') {
     if (confirmState.value) confirmState.value = ''
     else if (boxCount.value) clearBoxSelection()
+    else if (isCoverPanelOpen.value) isCoverPanelOpen.value = false
     else onCloseRequest()
   }
 }
@@ -915,9 +965,10 @@ onMounted(async () => {
   zoom.value = map.getZoom()
 
   // Новый трек: точек с сервера нет — сразу включаем режим «Добавить точку»,
-  // чтобы первый клик по карте начал линию
+  // чтобы первый клик по карте начал линию. У существующего параллельно
+  // подгружаем фото для выбора обложки
   if (isCreating.value) setMode('add')
-  else await reload({ fit: true })
+  else await Promise.all([reload({ fit: true }), loadPhotos()])
 
   closeButtonEl.value?.focus()
 })
@@ -1086,6 +1137,19 @@ watch(boxSelection, renderBoxSelection)
         </div>
 
         <button
+          v-if="!isCreating"
+          type="button"
+          class="track-editor__button"
+          :class="{ 'is-active': isCoverPanelOpen }"
+          :aria-expanded="isCoverPanelOpen"
+          aria-controls="track-editor-cover-panel"
+          :disabled="isBusy"
+          @click="isCoverPanelOpen = !isCoverPanelOpen"
+        >
+          Обложка
+        </button>
+
+        <button
           v-if="hasOriginal"
           type="button"
           class="track-editor__button track-editor__button--ghost"
@@ -1102,6 +1166,44 @@ watch(boxSelection, renderBoxSelection)
           class="track-editor__map"
           :class="{ 'is-add-mode': mode === 'add' }"
         />
+
+        <section
+          v-if="isCoverPanelOpen && !isCreating"
+          id="track-editor-cover-panel"
+          class="track-editor__cover"
+          aria-label="Обложка трека"
+        >
+          <header class="track-editor__cover-head">
+            <div>
+              <h2 class="track-editor__cover-title">Обложка трека</h2>
+              <p class="track-editor__cover-note">
+                Выберите фото для карточки трека в профиле и превью ссылки
+              </p>
+            </div>
+            <button
+              type="button"
+              class="track-editor__button track-editor__button--close"
+              aria-label="Закрыть выбор обложки"
+              @click="isCoverPanelOpen = false"
+            >
+              ×
+            </button>
+          </header>
+
+          <p v-if="!hasPhotosLoaded && isPhotosLoading" class="track-editor__cover-note">
+            Загружаем фото трека…
+          </p>
+          <p v-else-if="photosError" class="track-editor__error" role="alert">
+            {{ photosError }}
+          </p>
+          <TrackCoverPicker
+            v-else
+            v-model="coverPhotoId"
+            variant="dark"
+            :photos="trackPhotos"
+            :disabled="isBusy"
+          />
+        </section>
 
         <div v-if="isLoading" class="track-editor__overlay">
           <p>Загружаем точки трека…</p>
@@ -1410,7 +1512,8 @@ watch(boxSelection, renderBoxSelection)
   cursor: default;
 }
 
-.track-editor__button--mode.is-active {
+.track-editor__button--mode.is-active,
+.track-editor__button.is-active {
   background: #0284c7;
   border-color: #38bdf8;
   font-weight: 600;
@@ -1458,6 +1561,8 @@ watch(boxSelection, renderBoxSelection)
 .track-editor__map {
   position: absolute;
   inset: 0;
+  /* Свой слой: панели и подсказки редактора должны быть выше любых элементов Leaflet */
+  z-index: 0;
 }
 
 /* В режиме «Добавить точку» курсор показывает, что клик по карте ставит точку */
@@ -1490,6 +1595,48 @@ watch(boxSelection, renderBoxSelection)
 
 .leaflet-container {
   font-family: inherit;
+}
+
+/* Панель выбора обложки поверх карты: ниже загрузки и подтверждений, но выше
+   самой карты. На узком экране растягивается по ширине и занимает не больше
+   половины высоты — карта остаётся доступной */
+.track-editor__cover {
+  position: absolute;
+  z-index: 450;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.45);
+  color: #e2e8f0;
+}
+
+.track-editor__cover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.track-editor__cover-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.track-editor__cover-note {
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 0.76rem;
+  line-height: 1.35;
 }
 
 /* Загрузка закрывает карту от случайных кликов, а подсказки мышь не
@@ -1698,6 +1845,16 @@ watch(boxSelection, renderBoxSelection)
   .track-editor__button--ghost {
     margin-left: 0;
     width: 100%;
+  }
+
+  /* Панель выбора обложки на телефоне — во всю ширину карты, но не выше
+     половины её высоты: трек остаётся видно */
+  .track-editor__cover {
+    top: 8px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 55%;
   }
 
   /* Панель выделения на телефоне — во всю ширину карты: кнопки переносятся,

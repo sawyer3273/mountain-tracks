@@ -429,11 +429,27 @@ export async function assignPhoto(userId: string, photoId: string): Promise<Phot
 
   const settings = photoSettings()
   const previousGroupId = photo.groupId
+  const previousTrackId = photo.trackId
   const tracks = await loadTrackGeometries(userId)
   const lat = photo.lat
   const lng = photo.lng
 
   function finish(result: PhotoLinkResult): PhotoLinkResult {
+    // Фото ушло из трека, где было выбрано обложкой: возвращаем автоматический
+    // выбор — иначе на обложке остался бы снимок чужого трека
+    if (previousTrackId && previousTrackId !== result.trackId) {
+      db.update(tracksTable)
+        .set({ coverPhotoId: null })
+        .where(
+          and(
+            eq(tracksTable.id, previousTrackId),
+            eq(tracksTable.userId, userId),
+            eq(tracksTable.coverPhotoId, photo.id)
+          )
+        )
+        .run()
+    }
+
     if (previousGroupId && previousGroupId !== result.groupId) {
       refreshGroup(previousGroupId, settings)
     }
@@ -589,6 +605,18 @@ export async function refreshPhotosForTrack(
     db.update(photos)
       .set({ trackId: null, groupId: null })
       .where(and(inArray(photos.id, detachedIds), eq(photos.userId, userId)))
+      .run()
+
+    // Если среди отвязанных было выбранное фото обложки, возвращаем автоматический выбор
+    db.update(tracksTable)
+      .set({ coverPhotoId: null })
+      .where(
+        and(
+          eq(tracksTable.id, trackId),
+          eq(tracksTable.userId, userId),
+          inArray(tracksTable.coverPhotoId, detachedIds)
+        )
+      )
       .run()
 
     for (const photoId of detachedIds) await assignPhoto(userId, photoId)
