@@ -16,7 +16,9 @@ const props = defineProps({
   trackId: { type: String, required: true },
   viewer: { type: Object, default: null },
   now: { type: Number, default: () => Date.now() },
-  isReply: { type: Boolean, default: false }
+  isReply: { type: Boolean, default: false },
+  // В блоке комментариев на странице трека закрепление не показываем
+  allowPin: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['reply', 'changed', 'close'])
@@ -149,7 +151,11 @@ function onReply() {
 <template>
   <article
     class="comment-item"
-    :class="{ 'comment-item--reply': isReply, 'comment-item--deleted': isDeleted }"
+    :class="{
+      'comment-item--reply': isReply,
+      'comment-item--deleted': isDeleted,
+      'comment-item--pinned': comment.pinned && allowPin
+    }"
     :id="`comment-${comment.id}`"
   >
     <div class="comment-item__avatar">
@@ -158,7 +164,7 @@ function onReply() {
         :username="comment.author?.username || ''"
         :avatar-url="comment.author?.avatarUrl || ''"
         :rank-key="comment.author?.rankKey || ''"
-        :size="isReply ? 26 : 32"
+        :size="isReply ? 34 : 44"
       />
     </div>
 
@@ -177,7 +183,7 @@ function onReply() {
           {{ authorName }}
         </span>
 
-        <span v-if="comment.pinned" class="comment-item__badge">Закреплён</span>
+        <span v-if="comment.pinned && allowPin" class="comment-item__badge">Закреплён</span>
         <time class="comment-item__time" :datetime="comment.createdAt">{{ timeLabel }}</time>
         <span v-if="comment.edited && !isDeleted" class="comment-item__edited">изменено</span>
       </header>
@@ -225,6 +231,9 @@ function onReply() {
 
       <footer v-if="!isDeleted && !isEditing" class="comment-item__actions">
         <button v-if="viewer" type="button" class="comment-item__action" @click="onReply">
+          <svg class="comment-item__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 14L4 9l5-5M4 9h10a6 6 0 016 6v3" />
+          </svg>
           Ответить
         </button>
         <button
@@ -255,7 +264,7 @@ function onReply() {
           Удалить
         </button>
         <button
-          v-if="comment.canPin"
+          v-if="comment.canPin && allowPin"
           type="button"
           class="comment-item__action"
           :disabled="isBusy"
@@ -276,6 +285,7 @@ function onReply() {
           :viewer="viewer"
           :now="now"
           :is-reply="true"
+          :allow-pin="allowPin"
           @reply="emit('reply', $event)"
           @changed="emit('changed')"
           @close="emit('close')"
@@ -287,15 +297,18 @@ function onReply() {
 
 
 <style scoped>
+/* Список комментариев — по макету design/comment.html: аватар слева,
+   имя и время в строку, действия мягкими кнопками, ответы с линией ветки */
 .comment-item {
-  display: flex;
-  gap: 10px;
-  padding: 12px 0;
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 0 14px;
+  padding: 16px 0;
   border-top: 1px solid var(--line-soft);
   color: var(--night);
   font-family: var(--f);
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .comment-item:first-child {
@@ -303,16 +316,29 @@ function onReply() {
 }
 
 .comment-item--reply {
-  padding: 8px 0 0;
+  grid-template-columns: 34px 1fr;
+  gap: 0 12px;
+  padding: 10px 0;
   border-top: 0;
+  position: relative;
+}
+
+.comment-item--reply::before {
+  content: '';
+  position: absolute;
+  top: 26px;
+  left: -22px;
+  width: 16px;
+  height: 2px;
+  background: var(--line-soft);
 }
 
 .comment-item__avatar {
   flex: 0 0 auto;
+  line-height: 0;
 }
 
 .comment-item__main {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -325,6 +351,7 @@ function onReply() {
 
 .comment-item__author {
   color: var(--night);
+  font-size: 15px;
   font-weight: 700;
   text-decoration: none;
 }
@@ -347,28 +374,45 @@ function onReply() {
 }
 
 .comment-item__badge {
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: var(--coral-soft);
-  color: var(--accent-ink);
+  background: var(--night);
+  color: var(--lime);
   font-size: 11px;
   font-weight: 700;
 }
 
+.comment-item--pinned {
+  margin: 4px -12px;
+  padding: 16px 12px;
+  border-radius: 16px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--lime) 20%, transparent),
+    transparent
+  );
+}
+
 .comment-item__time,
 .comment-item__edited {
-  color: var(--stone);
-  font-size: 12px;
+  color: color-mix(in srgb, var(--night) 40%, transparent);
+  font-size: 13px;
 }
 
 .comment-item__text {
-  margin: 4px 0 0;
+  margin: 4px 0 8px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.comment-item--reply .comment-item__text {
+  font-size: 14.5px;
 }
 
 .comment-item__deleted {
-  margin: 4px 0 0;
+  margin: 4px 0 8px;
   color: var(--stone);
   font-style: italic;
 }
@@ -376,30 +420,33 @@ function onReply() {
 .comment-item__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
-  margin-top: 6px;
+  align-items: center;
+  gap: 4px;
+  margin-left: -8px;
 }
 
 .comment-item__action {
-  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
   border: 0;
+  border-radius: 10px;
   background: none;
-  color: var(--stone);
+  color: color-mix(in srgb, var(--night) 62%, transparent);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .comment-item__action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--night) 6%, transparent);
   color: var(--night);
-  text-decoration: underline;
-  text-decoration-color: var(--lime);
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 
 .comment-item__action:focus-visible {
-  border-radius: 4px;
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
@@ -409,47 +456,77 @@ function onReply() {
   opacity: 0.55;
 }
 
+.comment-item__icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .comment-item__action--danger {
   color: var(--danger);
 }
 
 .comment-item__action--primary {
-  padding: 5px 12px;
-  border: 1px solid var(--coral);
+  padding: 10px 20px;
+  border: 0;
   border-radius: 999px;
-  background: transparent;
-  color: var(--night);
+  background: var(--night);
+  color: var(--lime);
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .comment-item__action--primary:hover:not(:disabled) {
-  color: var(--night);
+  color: var(--lime);
   text-decoration: none;
   filter: brightness(1.06);
 }
 
 .comment-item__replies {
-  margin-top: 8px;
-  padding-left: 10px;
-  border-left: 2px solid var(--line-soft);
+  position: relative;
+  margin-top: 6px;
+  padding-left: 22px;
+}
+
+.comment-item__replies::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 18px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--line-soft);
 }
 
 .comment-item__textarea {
   box-sizing: border-box;
+  display: block;
   width: 100%;
   min-height: 72px;
   margin-top: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--line-soft);
+  border-radius: 18px;
   background: var(--surface);
   color: var(--night);
   font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
   resize: vertical;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .comment-item__textarea:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  border-color: var(--night);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lime) 45%, transparent);
 }
 
 .comment-item__edit-bar {
@@ -457,13 +534,14 @@ function onReply() {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .comment-item__count {
   margin-right: auto;
-  color: var(--stone);
-  font-size: 11px;
+  color: color-mix(in srgb, var(--night) 40%, transparent);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .comment-item__error {
@@ -479,6 +557,19 @@ function onReply() {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .comment-item:not(.comment-item--reply) {
+    grid-template-columns: 38px 1fr;
+    gap: 0 10px;
+  }
+
+  .comment-item:not(.comment-item--reply) .comment-item__avatar :deep(.user-avatar) {
+    width: 38px !important;
+    height: 38px !important;
+    font-size: 14px !important;
+  }
 }
 </style>
 

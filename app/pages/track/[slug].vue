@@ -1,11 +1,6 @@
 <script setup>
-import { naismithMinutes } from '#shared/utils/trackCalories'
 import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { formatTrackDate } from '#shared/utils/trackDate'
-import {
-  difficultyGradationText,
-  normalizeDifficultyTrackFields
-} from '#shared/utils/trackDifficulty'
 import {
   TRACK_DESCRIPTION_MAX_LENGTH,
   validateTrackSlug
@@ -93,147 +88,11 @@ const kilometersFormat = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 1
 })
 const metersFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
-const kcalFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 
 const distanceText = computed(
   () => `${kilometersFormat.format(Number(track.value?.distanceKm) || 0)} км`
 )
 const ascentText = computed(() => `${metersFormat.format(Number(track.value?.ascentM) || 0)} м`)
-const descentText = computed(() => `${metersFormat.format(Number(track.value?.descentM) || 0)} м`)
-const movingTimeText = computed(() => {
-  const current = track.value
-  if (!current) return '—'
-
-  const minutes =
-    Number(current.movingTimeMin) > 0
-      ? Number(current.movingTimeMin)
-      : naismithMinutes({ distanceKm: current.distanceKm, ascentM: current.ascentM })
-  const total = Math.round(minutes)
-  if (!(total > 0)) return '—'
-
-  const hours = Math.floor(total / 60)
-  const rest = total % 60
-  const text = hours ? `${hours} ч${rest ? ` ${rest} мин` : ''}` : `${rest} мин`
-  const estimated = current.timeEstimated === true || !(Number(current.movingTimeMin) > 0)
-
-  return estimated ? `${text} (оценка)` : text
-})
-const kcalText = computed(() => {
-  const kcal = Number(track.value?.kcal)
-  return Number.isFinite(kcal) && kcal > 0 ? `≈ ${kcalFormat.format(kcal)} ккал` : ''
-})
-
-const decimalFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
-
-function isFiniteNumber(value) {
-  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
-}
-
-function formatMetersValue(value) {
-  return isFiniteNumber(value) ? `${metersFormat.format(Number(value))} м` : '—'
-}
-
-function formatPercentValue(value) {
-  return isFiniteNumber(value) ? `${decimalFormat.format(Number(value))}%` : '—'
-}
-
-function formatNumberValue(value) {
-  return isFiniteNumber(value) ? decimalFormat.format(Number(value)) : '—'
-}
-
-const difficultyInfo = computed(() => {
-  const current = track.value
-  if (!current) return null
-
-  return {
-    ...normalizeDifficultyTrackFields(current),
-    difficultyBreakdown: current.difficultyBreakdown ?? null
-  }
-})
-const difficultyStatus = computed(() => difficultyInfo.value?.difficultyStatus ?? null)
-const difficultyGradation = computed(() =>
-  difficultyStatus.value === 'ok' ? difficultyGradationText() : ''
-)
-const difficultyStateText = computed(() => {
-  switch (difficultyStatus.value) {
-    case 'no_elevation':
-      return 'В GPX нет данных о высоте, поэтому сложность не оценивается.'
-    case 'too_short':
-      return 'Трек короче 1 км — для него оценка сложности не считается.'
-    case 'no_relief':
-      return 'На треке нет заметного перепада высоты — сложность не оценивается.'
-    case 'error':
-      return 'Не удалось посчитать сложность по GPX-файлу.'
-    case null:
-      return 'Оценка сложности ещё не рассчитана.'
-    default:
-      return ''
-  }
-})
-const difficultyMetrics = computed(() => {
-  const info = difficultyInfo.value
-  if (!info || info.difficultyStatus !== 'ok') return []
-
-  return [
-    { label: 'Максимальная высота', value: formatMetersValue(info.maxElevationM) },
-    { label: 'Минимальная высота', value: formatMetersValue(info.minElevationM) },
-    { label: 'Перепад высот', value: formatMetersValue(info.elevationRangeM) },
-    { label: 'Средний уклон', value: formatPercentValue(info.avgSlopePct) },
-    { label: 'Максимальный уклон', value: formatPercentValue(info.maxSlopePct) },
-    { label: 'Круче 20%', value: formatPercentValue(info.steepSharePct) },
-    { label: 'Круче 35%', value: formatPercentValue(info.steepShare35Pct) },
-    { label: 'Крутой спуск (круче 30%)', value: formatPercentValue(info.steepDescentSharePct) },
-    { label: 'Набор на километр', value: `${formatNumberValue(info.ascentPerKm)} м/км` },
-    { label: 'Оценка времени', value: `${formatNumberValue(info.estimatedTimeH)} ч` }
-  ]
-})
-const difficultyBreakdownRows = computed(() => {
-  const current = track.value
-  const info = difficultyInfo.value
-  const breakdown = info?.difficultyBreakdown
-  if (!breakdown) return []
-
-  const ascentEffort = isFiniteNumber(current?.ascentM)
-    ? Number(current.ascentM) / 100
-    : null
-
-  return [
-    {
-      label: 'Километры-усилия',
-      value: `${formatNumberValue(breakdown.effortKm)} км`,
-      hint:
-        `Длина ${formatNumberValue(current?.distanceKm)} км + набор ` +
-        `${formatMetersValue(current?.ascentM)} / 100 = ` +
-        `${formatNumberValue(breakdown.effortKm)} км-усилий` +
-        (isFiniteNumber(ascentEffort)
-          ? ` (набор даёт ${formatNumberValue(ascentEffort)} км)`
-          : '') +
-        '. 100 м набора приравнены к 1 км горизонтали.'
-    },
-    {
-      label: 'Крутизна',
-      value: `+${formatNumberValue(breakdown.steepBonus)}`,
-      hint:
-        `Доля пути с уклоном круче 20% — ${formatPercentValue(info?.steepSharePct)}. ` +
-        'Каждые 10% такого пути дают +1 балл (максимум +10). ' +
-        'Уклон считается на скользящем окне около 100 м.'
-    },
-    {
-      label: 'Высота',
-      value: `+${formatNumberValue(breakdown.altitudeBonus)}`,
-      hint:
-        `Максимальная высота — ${formatMetersValue(info?.maxElevationM)}. ` +
-        'За каждые 500 м выше 2500 м начисляется +2 балла.'
-    },
-    {
-      label: 'Крутые спуски',
-      value: `+${formatNumberValue(breakdown.descentBonus)}`,
-      hint:
-        `Доля пути со спуском круче 30% — ${formatPercentValue(info?.steepDescentSharePct)}. ` +
-        'Каждые 10% такого пути дают +0,5 балла (максимум +5).'
-    }
-  ]
-})
 const trackDateText = computed(() =>
   formatTrackDate(track.value).replace(/ \(дата загрузки\)$/, '')
 )
@@ -299,7 +158,15 @@ function syncDraft() {
   saveError.value = ''
 }
 
-watch(track, syncDraft, { immediate: true })
+// В режиме редактирования не перетираем черновики полей: refresh() после действий
+// вроде обратного пути обновляет трек, а несохранённые правки должны остаться
+watch(
+  track,
+  () => {
+    if (!isEditing.value) syncDraft()
+  },
+  { immediate: true }
+)
 
 const slugValidationError = computed(() => {
   if (!isEditing.value) return ''
@@ -640,74 +507,7 @@ useHead(() => ({
         <p v-if="deleteError" class="track-header__error" role="alert">{{ deleteError }}</p>
       </header>
 
-      <section class="track-stats" aria-label="Статистика трека">
-        <div class="track-stat">
-          <span class="track-stat__label">Длина</span>
-          <strong class="track-stat__value">{{ distanceText }}</strong>
-        </div>
-        <div class="track-stat">
-          <span class="track-stat__label">Набор высоты</span>
-          <strong class="track-stat__value">{{ ascentText }}</strong>
-        </div>
-        <div v-if="Number(track.descentM) > 0" class="track-stat">
-          <span class="track-stat__label">Спуск</span>
-          <strong class="track-stat__value">{{ descentText }}</strong>
-        </div>
-        <div class="track-stat">
-          <span class="track-stat__label">Время в пути</span>
-          <strong class="track-stat__value">{{ movingTimeText }}</strong>
-        </div>
-        <div v-if="kcalText" class="track-stat">
-          <span class="track-stat__label">Калории</span>
-          <strong class="track-stat__value">{{ kcalText }}</strong>
-        </div>
-      </section>
-
-      <section v-if="difficultyInfo" class="track-panel track-difficulty" aria-labelledby="track-difficulty-title">
-        <div class="track-panel__head">
-          <h2 id="track-difficulty-title" class="track-panel__title">Сложность</h2>
-          <div v-if="difficultyStatus === 'ok'" class="track-difficulty__head">
-            <span class="track-difficulty__gradation">{{ difficultyGradation }}</span>
-            <DifficultyBadge :track="track" />
-          </div>
-        </div>
-
-        <template v-if="difficultyStatus === 'ok'">
-          <dl class="track-difficulty__metrics">
-            <div
-              v-for="metric in difficultyMetrics"
-              :key="metric.label"
-              class="track-difficulty__metric"
-            >
-              <dt>{{ metric.label }}</dt>
-              <dd>{{ metric.value }}</dd>
-            </div>
-          </dl>
-
-          <div v-if="difficultyBreakdownRows.length" class="track-difficulty__breakdown">
-            <h3 class="track-difficulty__subtitle">Из чего сложился балл</h3>
-            <ul class="track-difficulty__breakdown-list">
-              <li
-                v-for="row in difficultyBreakdownRows"
-                :key="row.label"
-                class="track-difficulty__breakdown-item"
-                :title="row.hint"
-              >
-                <span>{{ row.label }}</span>
-                <strong>{{ row.value }}</strong>
-              </li>
-            </ul>
-          </div>
-
-          <p class="track-difficulty__disclaimer">
-            Оценка по профилю трека, не категория сложности. Учитываются длина, набор высоты,
-            крутизна и доля крутых участков, высота над уровнем моря и крутые спуски. Точность
-            зависит от качества GPS-высот в GPX.
-          </p>
-        </template>
-
-        <p v-else class="track-panel__empty">{{ difficultyStateText }}</p>
-      </section>
+      <TrackMetrics :track="track" :segments="segments" />
 
       <section v-if="track.description || viewer.isOwner" class="track-panel">
         <div class="track-panel__head">
@@ -822,9 +622,10 @@ useHead(() => ({
         <p v-else class="track-panel__empty">Описание пока не добавлено.</p>
       </section>
 
-      <!-- Админское действие: дописать к треку его же точки в обратном порядке -->
+      <!-- Админское действие: дописать к треку его же точки в обратном порядке.
+           Показываем только в режиме редактирования, а не на публичном просмотре -->
       <section
-        v-if="viewer.isAdmin"
+        v-if="viewer.isAdmin && isEditing"
         class="track-panel track-reverse-admin"
         aria-labelledby="track-reverse-admin-title"
       >
@@ -881,7 +682,7 @@ useHead(() => ({
         </ClientOnly>
       </section>
 
-      <section class="track-panel">
+      <section id="track-elevation" class="track-panel">
         <div class="track-panel__head">
           <h2 class="track-panel__title">Профиль высоты</h2>
         </div>
@@ -902,6 +703,7 @@ useHead(() => ({
         </div>
         <TrackParticipants
           :track="participantTrack"
+          inline
           @changed="refresh()"
           @open-owner="openOwnerTracks"
         />
@@ -958,6 +760,20 @@ useHead(() => ({
   gap: 14px;
 }
 
+/* Все блоки страницы трека используют ту же палитру, что карточки показателей:
+   кремовый фон #f8f7f3, лесной текст, тонкая рамка и мягкая тень */
+.track-state,
+.track-header,
+.track-panel,
+.track-comments {
+  --night: var(--tm-forest);
+  --stone: var(--tm-ink-muted);
+  --surface: var(--tm-card);
+  --surface-soft: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+  --line: color-mix(in srgb, var(--tm-forest) 18%, transparent);
+  --line-soft: var(--tm-border);
+}
+
 .track-button {
   box-sizing: border-box;
   display: inline-flex;
@@ -965,10 +781,10 @@ useHead(() => ({
   justify-content: center;
   min-height: 38px;
   padding: 9px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--tm-forest) 18%, transparent);
   border-radius: 999px;
-  background: var(--surface);
-  color: var(--night);
+  background: var(--tm-card);
+  color: var(--tm-forest);
   font: 700 13px/1.2 var(--f);
   text-decoration: none;
   white-space: nowrap;
@@ -977,7 +793,7 @@ useHead(() => ({
 }
 
 .track-button:hover {
-  background: var(--surface-soft);
+  background: color-mix(in srgb, var(--tm-forest) 6%, var(--tm-card));
 }
 
 .track-button:focus-visible,
@@ -1026,10 +842,11 @@ useHead(() => ({
   gap: 8px;
   margin-top: 32px;
   padding: 44px 20px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-card);
+  box-shadow: var(--tm-shadow);
+  color: var(--tm-forest);
   text-align: center;
 }
 
@@ -1047,7 +864,7 @@ useHead(() => ({
 .track-state__text {
   max-width: 460px;
   margin: 0;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 14px;
   line-height: 1.5;
 }
@@ -1066,11 +883,12 @@ useHead(() => ({
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px 20px;
-  padding: 20px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  padding: 18px;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-card);
+  box-shadow: var(--tm-shadow);
+  color: var(--tm-forest);
 }
 
 .track-header__main {
@@ -1080,7 +898,7 @@ useHead(() => ({
 
 .track-header__eyebrow {
   margin: 0 0 4px;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1111,15 +929,17 @@ useHead(() => ({
 
 .track-chip {
   padding: 4px 9px;
+  border: 1px solid var(--tm-border);
   border-radius: 999px;
-  background: var(--surface-soft);
-  color: var(--stone);
+  background: color-mix(in srgb, var(--tm-forest) 5%, var(--tm-card));
+  color: var(--tm-ink-muted);
   font-size: 12px;
 }
 
 .track-chip--status {
-  background: var(--lime-soft);
-  color: var(--night);
+  border-color: color-mix(in srgb, var(--tm-forest) 28%, transparent);
+  background: color-mix(in srgb, var(--tm-lime) 30%, var(--tm-card));
+  color: var(--tm-forest);
   font-weight: 700;
 }
 
@@ -1144,133 +964,13 @@ useHead(() => ({
   font-weight: 700;
 }
 
-.track-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 10px;
-}
-
-.track-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
-}
-
-.track-stat__label {
-  color: var(--stone);
-  font-size: 12px;
-}
-
-.track-stat__value {
-  font-size: 18px;
-  font-weight: 800;
-  line-height: 1.2;
-}
-
-.track-difficulty__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px 10px;
-  min-width: 0;
-}
-
-.track-difficulty__gradation {
-  color: var(--stone);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.track-difficulty__metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
-  margin: 0;
-}
-
-.track-difficulty__metric {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 14px;
-  background: var(--surface-soft);
-}
-
-.track-difficulty__metric dt {
-  color: var(--stone);
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.track-difficulty__metric dd {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 800;
-  line-height: 1.2;
-}
-
-.track-difficulty__breakdown {
-  margin-top: 14px;
-}
-
-.track-difficulty__subtitle {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.track-difficulty__breakdown-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.track-difficulty__breakdown-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: var(--surface);
-  font-size: 12px;
-  cursor: help;
-}
-
-.track-difficulty__breakdown-item span {
-  color: var(--stone);
-  text-decoration: underline dotted var(--topo);
-  text-underline-offset: 3px;
-}
-
-.track-difficulty__breakdown-item strong {
-  font-weight: 800;
-}
-
-.track-difficulty__disclaimer {
-  margin: 12px 0 0;
-  color: var(--stone);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 .track-panel {
-  padding: 16px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  padding: 18px;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-card);
+  box-shadow: var(--tm-shadow);
+  color: var(--tm-forest);
 }
 
 .track-panel__head {
@@ -1293,7 +993,7 @@ useHead(() => ({
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--accent-ink);
+  color: var(--tm-forest);
   font: 700 13px/1.2 var(--f);
   cursor: pointer;
 }
@@ -1304,7 +1004,7 @@ useHead(() => ({
 
 .track-panel__empty {
   margin: 0;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 14px;
 }
 
@@ -1312,7 +1012,7 @@ useHead(() => ({
    На узком экране кнопка занимает всю ширину и не ломает шапку страницы */
 .track-reverse-admin__text {
   margin: 0 0 12px;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -1337,26 +1037,30 @@ useHead(() => ({
   font-weight: 700;
 }
 
-/* Обсуждение трека: та же встроенная панель комментариев, что в лайтбоксе.
-   На десктопе высота ограничена и список прокручивается внутри, на узком
-   экране панель растёт по содержимому и прокручивается вся страница */
+/* Обсуждение трека: встроенная панель комментариев по макету
+   design/comment.html. Карточка растёт по содержимому, как остальные блоки
+   страницы, и сохраняет их кремовый фон, рамку и тень */
 .track-comments {
-  height: min(72dvh, 640px);
-  min-height: 360px;
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-card);
+  box-shadow: var(--tm-shadow);
+  color: var(--tm-forest);
 }
 
 .track-comments :deep(.comment-panel-overlay--embedded) {
-  height: 100%;
+  height: auto;
 }
 
 .track-comments :deep(.comment-panel.comment-panel--embedded) {
   border: 0;
   border-radius: inherit;
+}
+
+.track-panel :deep(.elevation__chart),
+.track-panel :deep(.elevation__totals) {
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
 }
 
 .track-map-fallback {
@@ -1365,10 +1069,10 @@ useHead(() => ({
   justify-content: center;
   height: 420px;
   margin: 0;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--tm-border);
   border-radius: 16px;
-  background: var(--surface-soft);
-  color: var(--stone);
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+  color: var(--tm-ink-muted);
   font-size: 14px;
 }
 
@@ -1381,7 +1085,7 @@ useHead(() => ({
 
 .track-description__paragraph {
   margin: 0;
-  color: var(--night);
+  color: var(--tm-forest);
   font-size: 15px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -1403,7 +1107,7 @@ useHead(() => ({
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 12px;
   font-weight: 700;
 }
@@ -1416,7 +1120,7 @@ useHead(() => ({
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
-  color: var(--night);
+  color: var(--tm-forest);
   font: 400 14px/1.5 var(--f);
 }
 
@@ -1441,7 +1145,7 @@ useHead(() => ({
 
 .track-editor__prefix {
   padding: 10px 0 10px 12px;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font: 700 13px/1.5 var(--f);
 }
 
@@ -1453,7 +1157,7 @@ useHead(() => ({
 }
 
 .track-editor__hint {
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 11px;
   font-weight: 400;
   line-height: 1.4;
@@ -1494,37 +1198,8 @@ useHead(() => ({
     width: 100%;
   }
 
-  .track-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .track-stat {
-    padding: 11px;
-  }
-
-  .track-stat__value {
-    font-size: 16px;
-  }
-
-  .track-difficulty__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .track-difficulty__metric {
-    padding: 9px 10px;
-  }
-
-  .track-difficulty__metric dd {
-    font-size: 14px;
-  }
-
   .track-panel {
     padding: 12px;
-  }
-
-  .track-comments {
-    height: auto;
-    min-height: 320px;
   }
 
   .track-map-fallback {

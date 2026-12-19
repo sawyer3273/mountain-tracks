@@ -29,3 +29,30 @@
   --shadow-floating: 0 8px 22px -10px color-mix(in srgb, var(--night) 45%, transparent);
   --shadow-coral: 0 10px 28px -10px color-mix(in srgb, var(--coral) 80%, transparent);
 }
+
+/* Блоки страницы трека (показатели и остальные карточки): лес, кремовый,
+   лайм и коралл. Карточка — #f8f7f3, фон страницы остаётся бумажным */
+:root {
+  --tm-forest: #102b27;
+  --tm-cream: #f4ebdd;
+  --tm-lime: #d7ff42;
+  --tm-coral: #ff8c76;
+  --tm-card: #f8f7f3;
+  --tm-border: color-mix(in srgb, var(--tm-forest) 11%, transparent);
+  --tm-grid: color-mix(in srgb, var(--tm-forest) 12%, transparent);
+  /* Мелкие подписи — лес с прозрачностью 70–72%: контраст с карточкой выше 4.5:1 */
+  --tm-ink-muted: color-mix(in srgb, var(--tm-forest) 72%, transparent);
+  /* Тёмный коралл для предупреждающих значений: контраст с кремовым выше 4.5:1 */
+  --tm-warning: #b5493a;
+  --tm-scale: linear-gradient(
+    90deg,
+    var(--tm-lime) 0%,
+    #f2c14e 42%,
+    var(--tm-coral) 72%,
+    #e5604c 100%
+  );
+  --tm-radius: 22px;
+  --tm-radius-sm: 16px;
+  --tm-shadow: 0 10px 24px -20px color-mix(in srgb, var(--tm-forest) 55%, transparent);
+}
+

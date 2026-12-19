@@ -68,11 +68,12 @@ function formatPhotoDate(value) {
 
 <style scoped>
 .track-gallery {
-  padding: 16px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  padding: 18px;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-card);
+  box-shadow: var(--tm-shadow);
+  color: var(--tm-forest);
 }
 
 .track-gallery__head {
@@ -93,8 +94,8 @@ function formatPhotoDate(value) {
   margin-left: 6px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--lime);
-  color: var(--night);
+  background: var(--tm-lime);
+  color: var(--tm-forest);
   font-size: 11px;
   font-weight: 700;
   vertical-align: middle;
@@ -112,10 +113,10 @@ function formatPhotoDate(value) {
   aspect-ratio: 1 / 1;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--tm-border);
   border-radius: 14px;
-  background: var(--surface-soft);
-  color: var(--night);
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+  color: var(--tm-forest);
   cursor: zoom-in;
 }
 
@@ -145,7 +146,7 @@ function formatPhotoDate(value) {
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--night) 78%, transparent));
+  background: linear-gradient(transparent, color-mix(in srgb, var(--tm-forest) 78%, transparent));
   color: #fff;
   font-size: 12px;
   text-align: left;
@@ -163,8 +164,8 @@ function formatPhotoDate(value) {
   left: 8px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: var(--lime);
-  color: var(--night);
+  background: var(--tm-lime);
+  color: var(--tm-forest);
   font-size: 11px;
   font-weight: 700;
 }

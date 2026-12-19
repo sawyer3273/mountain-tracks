@@ -2,11 +2,13 @@
 import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
 import { toMessage } from '~/utils/trackApi'
 
-// Участие в чужом треке: кнопка заявки и окно участников. Владелец видит в окне
-// очередь заявок и решает их здесь же, остальные — только подтверждённых участников.
-// Сами заявки не раскрываются: сервер отдаёт pending только владельцу трека.
+// Участие в чужом треке: кнопка заявки и список/окно участников. Владелец видит
+// в окне очередь заявок и решает их здесь же, остальные — только подтверждённых
+// участников. Сами заявки не раскрываются: сервер отдаёт pending только владельцу.
+// На странице трека (inline) список показывается сразу в блоке, без кнопки и окна.
 const props = defineProps({
-  track: { type: Object, required: true }
+  track: { type: Object, required: true },
+  inline: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['changed', 'open-owner'])
@@ -38,6 +40,14 @@ const isOwnTrack = computed(
     Boolean(currentUserId.value && props.track?.ownerId === currentUserId.value)
 )
 const canJoin = computed(() => Boolean(trackId.value) && !isOwnTrack.value)
+
+function isCurrentUser(userId) {
+  return Boolean(currentUserId.value && userId === currentUserId.value)
+}
+
+function personName(person) {
+  return person?.name || person?.username || 'Пользователь'
+}
 
 function applyParticipants(response) {
   owner.value = response?.owner ?? null
@@ -99,13 +109,17 @@ async function leave() {
 
   isBusy.value = true
   actionError.value = ''
+  modalError.value = ''
 
   try {
     await $fetch(`/api/tracks/${encodeURIComponent(trackId.value)}/join`, { method: 'DELETE' })
     await loadInfo()
     emit('changed')
   } catch (error) {
-    actionError.value = toMessage(error, 'Не удалось отменить участие')
+    const message = toMessage(error, 'Не удалось отменить участие')
+
+    if (isModalOpen.value) modalError.value = message
+    else actionError.value = message
   } finally {
     isBusy.value = false
   }
@@ -248,7 +262,94 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="participants">
-    <div class="participants__row">
+    <!-- На странице трека список участников показывается сразу в блоке: владелец
+         первым, остальные подтверждённые — ниже, себя помечаем «(Вы)» -->
+    <div v-if="inline" class="participants__members">
+      <p
+        v-if="isLoading && !owner && !participants.length"
+        class="participants__hint"
+      >
+        Загружаем участников…
+      </p>
+      <ul v-if="owner || participants.length" class="participants__list">
+        <li v-if="owner" class="participants__item">
+          <div class="participants__person">
+            <UserAvatar
+              :name="personName(owner)"
+              :username="owner.username || ''"
+              :avatar-url="owner.avatarUrl || ''"
+              :rank-key="owner.rankKey || ''"
+              :size="24"
+            />
+            <button
+              v-if="owner.userId"
+              type="button"
+              class="participants__name participants__name--link"
+              :title="`Открыть треки пользователя ${personName(owner)}`"
+              @click="openOwner"
+            >
+              {{ personName(owner) }}<span v-if="isCurrentUser(owner.userId)" class="participants__self"> (Вы)</span>
+            </button>
+            <span v-else class="participants__name">
+              {{ personName(owner) }}<span v-if="isCurrentUser(owner.userId)" class="participants__self"> (Вы)</span>
+            </span>
+          </div>
+          <span class="participants__tag">Владелец</span>
+        </li>
+        <li
+          v-for="person in participants"
+          :key="person.userId"
+          class="participants__item"
+        >
+          <div class="participants__person">
+            <UserAvatar
+              :name="personName(person)"
+              :username="person.username || ''"
+              :avatar-url="person.avatarUrl || ''"
+              :rank-key="person.rankKey || ''"
+              :size="24"
+            />
+            <span class="participants__name">
+              {{ personName(person) }}<span v-if="isCurrentUser(person.userId)" class="participants__self"> (Вы)</span>
+            </span>
+            <button
+              v-if="isCurrentUser(person.userId) && myStatus === 'approved'"
+              type="button"
+              class="participants__leave"
+              :disabled="isBusy"
+              aria-label="Выйти из участников"
+              :title="isBusy ? 'Выходим…' : 'Выйти из участников'"
+              @click="leave"
+            >
+              <svg class="participants__leave-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M6 6l12 12M18 6 6 18"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+          <button
+            v-if="isOwner"
+            type="button"
+            class="participants__remove"
+            :disabled="modalBusyKey === `remove:${person.userId}`"
+            @click="removeParticipant(person.userId)"
+          >
+            Убрать
+          </button>
+        </li>
+      </ul>
+      <p v-if="modalError" class="participants__error" role="alert">{{ modalError }}</p>
+    </div>
+
+    <div
+      v-if="!inline || (canJoin && myStatus !== 'approved') || $slots.actions"
+      class="participants__row"
+    >
       <template v-if="!currentUserId && canJoin">
         <NuxtLink
           class="participants__button participants__button--join"
@@ -290,21 +391,8 @@ onBeforeUnmount(() => {
             </svg>
           </button>
         </template>
-        <template v-else-if="myStatus === 'approved'">
-          <span class="participants__status participants__status--approved">
-            <span class="participants__status-text">Вы участник</span>
-          </span>
-          <button
-            type="button"
-            class="participants__button"
-            :disabled="isBusy"
-            @click="leave"
-          >
-            {{ isBusy ? 'Выходим…' : 'Выйти из участников' }}
-          </button>
-        </template>
         <button
-          v-else
+          v-else-if="myStatus !== 'approved'"
           type="button"
           class="participants__button participants__button--join"
           :disabled="isBusy"
@@ -324,6 +412,7 @@ onBeforeUnmount(() => {
       </template>
 
       <button
+        v-if="!inline"
         type="button"
         class="participants__button participants__button--members"
         :aria-label="`Участники трека ${track.name}`"
@@ -382,20 +471,61 @@ onBeforeUnmount(() => {
 
         <ul class="participants-modal__list">
           <li v-if="owner" class="participants-modal__item">
-            <button
-              v-if="owner.userId"
-              type="button"
-              class="participants-modal__name participants-modal__name--link"
-              :title="`Открыть треки пользователя ${owner.username}`"
-              @click="openOwner"
-            >
-              {{ owner.username }}
-            </button>
-            <span v-else class="participants-modal__name">{{ owner.username }}</span>
+            <div class="participants-modal__person">
+              <UserAvatar
+                :name="personName(owner)"
+                :username="owner.username || ''"
+                :avatar-url="owner.avatarUrl || ''"
+                :rank-key="owner.rankKey || ''"
+                :size="28"
+              />
+              <button
+                v-if="owner.userId"
+                type="button"
+                class="participants-modal__name participants-modal__name--link"
+                :title="`Открыть треки пользователя ${personName(owner)}`"
+                @click="openOwner"
+              >
+                {{ personName(owner) }}<span v-if="isCurrentUser(owner.userId)" class="participants__self"> (Вы)</span>
+              </button>
+              <span v-else class="participants-modal__name">
+                {{ personName(owner) }}<span v-if="isCurrentUser(owner.userId)" class="participants__self"> (Вы)</span>
+              </span>
+            </div>
             <span class="participants-modal__tag">Владелец</span>
           </li>
           <li v-for="person in participants" :key="person.userId" class="participants-modal__item">
-            <span class="participants-modal__name">{{ person.username }}</span>
+            <div class="participants-modal__person">
+              <UserAvatar
+                :name="personName(person)"
+                :username="person.username || ''"
+                :avatar-url="person.avatarUrl || ''"
+                :rank-key="person.rankKey || ''"
+                :size="28"
+              />
+              <span class="participants-modal__name">
+                {{ personName(person) }}<span v-if="isCurrentUser(person.userId)" class="participants__self"> (Вы)</span>
+              </span>
+              <button
+                v-if="isCurrentUser(person.userId) && myStatus === 'approved'"
+                type="button"
+                class="participants-modal__leave"
+                :disabled="isBusy"
+                aria-label="Выйти из участников"
+                :title="isBusy ? 'Выходим…' : 'Выйти из участников'"
+                @click="leave"
+              >
+                <svg class="participants-modal__leave-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M6 6l12 12M18 6 6 18"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
             <button
               v-if="isOwner"
               type="button"
@@ -426,12 +556,21 @@ onBeforeUnmount(() => {
               :key="request.userId"
               class="participants-modal__item participants-modal__item--request"
             >
-              <span class="participants-modal__request">
-                <span class="participants-modal__name">{{ request.username }}</span>
-                <span v-if="formatRequestDate(request.createdAt)" class="participants-modal__date">
-                  {{ formatRequestDate(request.createdAt) }}
+              <div class="participants-modal__person">
+                <UserAvatar
+                  :name="personName(request)"
+                  :username="request.username || ''"
+                  :avatar-url="request.avatarUrl || ''"
+                  :rank-key="request.rankKey || ''"
+                  :size="28"
+                />
+                <span class="participants-modal__request">
+                  <span class="participants-modal__name">{{ personName(request) }}</span>
+                  <span v-if="formatRequestDate(request.createdAt)" class="participants-modal__date">
+                    {{ formatRequestDate(request.createdAt) }}
+                  </span>
                 </span>
-              </span>
+              </div>
               <span class="participants-modal__actions">
                 <button
                   type="button"
@@ -597,17 +736,6 @@ onBeforeUnmount(() => {
   background: var(--coral);
 }
 
-.participants__status--approved {
-  border-color: color-mix(in srgb, var(--lime) 65%, var(--line-soft));
-  background: var(--lime-soft);
-  color: var(--night);
-}
-
-.participants__status--approved::before {
-  background: var(--lime);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--night) 35%, transparent);
-}
-
 .participants__badge {
   display: inline-grid;
   place-items: center;
@@ -627,6 +755,161 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--danger);
   font-size: 12px;
+}
+
+/* Встроенный список на странице трека: владелец первым, остальные ниже */
+.participants__members {
+  min-width: 0;
+}
+
+.participants__hint {
+  margin: 0 0 8px;
+  color: var(--stone);
+  font-size: 13px;
+}
+
+.participants__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.participants__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+
+.participants__person {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.participants__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.participants__name--link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.participants__name--link:hover {
+  color: var(--night);
+}
+
+.participants__name--link:focus-visible {
+  border-radius: 4px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.participants__self {
+  color: var(--stone);
+  font-weight: 600;
+}
+
+/* Выход из участников — маленький крестик сразу после своего имени */
+.participants__leave,
+.participants-modal__leave {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--stone);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.participants__leave:hover:not(:disabled),
+.participants-modal__leave:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--coral) 14%, transparent);
+  color: var(--danger);
+}
+
+.participants__leave:focus-visible,
+.participants-modal__leave:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.participants__leave:disabled,
+.participants-modal__leave:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.participants__leave-icon,
+.participants-modal__leave-icon {
+  width: 10px;
+  height: 10px;
+}
+
+.participants__tag {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--night);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.participants__remove {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--coral);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--danger);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.participants__remove:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.participants__remove:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .participants-modal {
@@ -706,6 +989,15 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: var(--surface-soft);
   font-size: 14px;
+}
+
+.participants-modal__person {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .participants-modal__name {

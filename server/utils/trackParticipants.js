@@ -16,6 +16,8 @@ import {
   users as usersTable
 } from './db'
 import { clearCompanionsCache } from './companionsCache'
+import { avatarUrlFor, displayNameOf } from './profilePublic'
+import { publicRankKey, rankKeysForUsers } from './userRanks'
 import { findTrackById } from './trackStorage'
 import { safeRecalculateUserBadges } from './badgeEngine'
 
@@ -150,14 +152,44 @@ export function cancelJoin(user, trackId) {
   return { status: null }
 }
 
+// Карточка человека в списках участия: имя как в шапке (displayName, иначе логин),
+// аватар и ранг с теми же правилами приватности, что у друзей и комментариев
+function participantCard(row, rankKey = '') {
+  const user = {
+    id: row.userId,
+    login: row.login,
+    username: row.username,
+    displayName: row.displayName,
+    avatarKey: row.avatarKey,
+    showStats: row.showStats,
+    profileVisibility: row.profileVisibility
+  }
+
+  return {
+    userId: row.userId,
+    username: row.username || row.login || '',
+    name: displayNameOf(user),
+    avatarUrl: avatarUrlFor(user, 64),
+    rankKey: publicRankKey(user, rankKey)
+  }
+}
+
 // Участники трека и — только владельцу — очередь заявок. Гость и посторонний
 // видят лишь подтверждённых участников: чужие заявки не раскрываем
 export function listParticipants(trackId, viewer = null) {
   const track = trackOr404(trackId)
+  const userFields = {
+    login: usersTable.login,
+    username: usersTable.username,
+    displayName: usersTable.displayName,
+    avatarKey: usersTable.avatarKey,
+    showStats: usersTable.showStats,
+    profileVisibility: usersTable.profileVisibility
+  }
   const rows = db
     .select({
       userId: trackParticipantsTable.userId,
-      username: usersTable.login,
+      ...userFields,
       status: trackParticipantsTable.status,
       createdAt: trackParticipantsTable.createdAt,
       decidedAt: trackParticipantsTable.decidedAt
@@ -173,21 +205,32 @@ export function listParticipants(trackId, viewer = null) {
   const pending = isOwner ? rows.filter((row) => row.status === PARTICIPANT_PENDING) : []
   const myRow = viewer ? rows.find((row) => row.userId === viewer.id) : null
   const ownerRow = db
-    .select({ username: usersTable.login })
+    .select(userFields)
     .from(usersTable)
     .where(eq(usersTable.id, track.ownerId))
     .get()
+  const rankKeys = rankKeysForUsers([
+    track.ownerId,
+    ...approved.map((row) => row.userId),
+    ...pending.map((row) => row.userId)
+  ])
 
   return {
     trackId: track.id,
     isOwner,
-    owner: ownerRow ? { userId: track.ownerId, username: ownerRow.username } : null,
+    owner: ownerRow
+      ? participantCard(
+          { userId: track.ownerId, ...ownerRow },
+          rankKeys.get(track.ownerId) || ''
+        )
+      : null,
     myStatus: normalizeParticipantStatus(myRow?.status),
     count: approved.length,
-    participants: approved.map((row) => ({ userId: row.userId, username: row.username })),
+    participants: approved.map((row) =>
+      participantCard(row, rankKeys.get(row.userId) || '')
+    ),
     pending: pending.map((row) => ({
-      userId: row.userId,
-      username: row.username,
+      ...participantCard(row, rankKeys.get(row.userId) || ''),
       createdAt: row.createdAt
     }))
   }

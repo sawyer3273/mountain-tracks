@@ -36,6 +36,8 @@ const { fetchPhotoComments, fetchPointComments, fetchTrackTargetComments, create
 
 const comments = ref([])
 const target = ref(null)
+const total = ref(0)
+const sortOrder = ref('new')
 const isLoading = ref(true)
 const loadError = ref('')
 const formText = ref('')
@@ -55,8 +57,12 @@ let previousFocus = null
 const isPhoto = computed(() => props.targetType === COMMENT_TARGET_PHOTO)
 const isTrack = computed(() => props.targetType === COMMENT_TARGET_TRACK)
 const isPoint = computed(() => !isPhoto.value && !isTrack.value)
+// Встроенный блок на странице трека живёт по макету design/comment.html:
+// заголовок со счётчиком, сортировка и композер с аватаром
+const trackCard = computed(() => props.embedded && isTrack.value)
 const photo = computed(() => props.photo)
 const titleText = computed(() => {
+  if (trackCard.value) return 'Комментарии'
   if (props.title) return props.title
   if (isTrack.value) return 'Комментарии к треку'
   if (!isPhoto.value) return 'Обсуждение точки'
@@ -79,6 +85,24 @@ const pointLat = computed(() => Number(target.value?.lat ?? props.lat))
 const pointLon = computed(() => Number(target.value?.lon ?? props.lon))
 const pointDistanceM = computed(() => Number(target.value?.distanceM ?? props.distanceM))
 const isEmpty = computed(() => !isLoading.value && !loadError.value && !comments.value.length)
+// На странице трека порядок задаёт переключатель из макета; закреплённые
+// комментарии отдельно не поднимаем и не помечаем
+const displayComments = computed(() => {
+  if (!trackCard.value) return comments.value
+
+  const direction = sortOrder.value === 'old' ? 1 : -1
+
+  return [...comments.value].sort((a, b) => {
+    const timeA = Date.parse(a.createdAt)
+    const timeB = Date.parse(b.createdAt)
+    const first = Number.isFinite(timeA) ? timeA : 0
+    const second = Number.isFinite(timeB) ? timeB : 0
+
+    if (first !== second) return (first - second) * direction
+
+    return String(a.id ?? '').localeCompare(String(b.id ?? '')) * direction
+  })
+})
 
 function shownReplies(root) {
   const limit = repliesLimits[root.id] ?? COMMENT_REPLIES_PAGE_SIZE
@@ -123,10 +147,18 @@ async function loadComments() {
 
     comments.value = Array.isArray(data?.comments) ? data.comments : []
     target.value = data?.target ?? null
+    const serverTotal = Number(data?.total)
+    total.value = Number.isFinite(serverTotal)
+      ? serverTotal
+      : comments.value.reduce(
+          (sum, root) => sum + 1 + (root.replyCount ?? root.replies?.length ?? 0),
+          0
+        )
   } catch (error) {
     if (seq !== loadSeq) return
 
     comments.value = []
+    total.value = 0
     loadError.value = toMessage(error, 'Не удалось загрузить комментарии')
   } finally {
     if (seq === loadSeq) isLoading.value = false
@@ -297,6 +329,7 @@ watch(
     replyTo.value = null
     formText.value = ''
     formError.value = ''
+    sortOrder.value = 'new'
     announcement.value = ''
     loadComments()
   }
@@ -320,6 +353,7 @@ watch(
           'comment-panel--photo': isPhoto && !embedded,
           'comment-panel--point': isPoint && !embedded,
           'comment-panel--track': isTrack && !embedded,
+          'comment-panel--track-page': trackCard,
           'comment-panel--embedded': embedded
         }"
         :role="embedded ? undefined : 'dialog'"
@@ -331,6 +365,32 @@ watch(
         <div class="comment-panel__side">
           <header class="comment-panel__head">
             <h2 class="comment-panel__title">{{ titleText }}</h2>
+            <span v-if="trackCard" class="comment-panel__count">{{ total }}</span>
+            <div
+              v-if="trackCard"
+              class="comment-panel__sort"
+              role="group"
+              aria-label="Порядок комментариев"
+            >
+              <button
+                type="button"
+                class="comment-panel__sort-button"
+                :class="{ 'comment-panel__sort-button--active': sortOrder === 'new' }"
+                :aria-pressed="sortOrder === 'new'"
+                @click="sortOrder = 'new'"
+              >
+                Сначала новые
+              </button>
+              <button
+                type="button"
+                class="comment-panel__sort-button"
+                :class="{ 'comment-panel__sort-button--active': sortOrder === 'old' }"
+                :aria-pressed="sortOrder === 'old'"
+                @click="sortOrder = 'old'"
+              >
+                Сначала старые
+              </button>
+            </div>
             <button
               v-if="!embedded"
               ref="closeEl"
@@ -369,12 +429,13 @@ watch(
             </p>
 
             <template v-else>
-              <div v-for="root in comments" :key="root.id" class="comment-panel__thread">
+              <div v-for="root in displayComments" :key="root.id" class="comment-panel__thread">
                 <CommentItem
                   :comment="commentForDisplay(root)"
                   :track-id="trackId"
                   :viewer="currentUser"
                   :now="now"
+                  :allow-pin="!trackCard"
                   @reply="onReplyFromItem"
                   @changed="onChanged"
                   @close="emit('close')"
@@ -400,53 +461,70 @@ watch(
               {{ loginHint }}
             </p>
 
-            <form v-else class="comment-panel__form" @submit.prevent="submit">
-              <p v-if="replyTo" class="comment-panel__reply-to">
-                Ответ для <strong>{{ replyTo.authorName }}</strong>
-                <button type="button" class="comment-panel__reply-cancel" @click="cancelReply">
-                  Отмена
-                </button>
-              </p>
+            <form
+              v-else
+              class="comment-panel__form comment-panel__form--composer"
+              @submit.prevent="submit"
+            >
+              <div class="comment-panel__form-main">
+                <p v-if="replyTo" class="comment-panel__reply-to">
+                  Ответ для <strong>{{ replyTo.authorName }}</strong>
+                  <button type="button" class="comment-panel__reply-cancel" @click="cancelReply">
+                    Отмена
+                  </button>
+                </p>
 
-              <label class="comment-panel__field">
-                <span class="comment-panel__sr">Текст комментария</span>
-                <textarea
-                  ref="textareaEl"
-                  v-model="formText"
-                  class="comment-panel__textarea"
-                  rows="3"
-                  :maxlength="COMMENT_MAX_LENGTH"
-                  :disabled="isSending"
-                  :placeholder="
-                    replyTo
-                      ? 'Ваш ответ…'
-                      : isTrack
-                        ? 'Оставить комментарий к треку…'
-                        : 'Оставить комментарий…'
-                  "
-                  @keydown.ctrl.enter.prevent="submit"
-                  @keydown.meta.enter.prevent="submit"
-                  @focus="ensureFormVisible"
-                />
-              </label>
+                <div class="comment-panel__box">
+                  <label class="comment-panel__field">
+                    <span class="comment-panel__sr">Текст комментария</span>
+                    <textarea
+                      ref="textareaEl"
+                      v-model="formText"
+                      class="comment-panel__textarea"
+                      rows="3"
+                      :maxlength="COMMENT_MAX_LENGTH"
+                      :disabled="isSending"
+                      :placeholder="
+                        replyTo
+                          ? 'Ваш ответ…'
+                          : trackCard
+                            ? 'Расскажите, как прошли, что видели, на что обратить внимание'
+                            : isTrack
+                              ? 'Оставить комментарий к треку…'
+                              : 'Оставить комментарий…'
+                      "
+                      @keydown.ctrl.enter.prevent="submit"
+                      @keydown.meta.enter.prevent="submit"
+                      @focus="ensureFormVisible"
+                    />
+                  </label>
 
-              <div class="comment-panel__form-bar">
-                <span
-                  class="comment-panel__counter"
-                  :class="{ 'comment-panel__counter--over': charCount > COMMENT_MAX_LENGTH }"
-                >
-                  {{ charCount }} / {{ COMMENT_MAX_LENGTH }}
-                </span>
-                <span v-if="formError" class="comment-panel__form-error" role="alert">
-                  {{ formError }}
-                </span>
-                <button
-                  type="submit"
-                  class="comment-panel__submit"
-                  :disabled="submitDisabled"
-                >
-                  {{ isSending ? 'Отправляем…' : 'Отправить' }}
-                </button>
+                  <div class="comment-panel__form-bar">
+                    <span
+                      class="comment-panel__counter"
+                      :class="{ 'comment-panel__counter--over': charCount > COMMENT_MAX_LENGTH }"
+                    >
+                      {{ charCount }} / {{ COMMENT_MAX_LENGTH }}
+                    </span>
+                    <span v-if="formError" class="comment-panel__form-error" role="alert">
+                      {{ formError }}
+                    </span>
+                    <button
+                      type="submit"
+                      class="comment-panel__submit"
+                      :disabled="submitDisabled"
+                    >
+                      <span>{{ isSending ? 'Отправляем…' : 'Отправить' }}</span>
+                      <svg
+                        class="comment-panel__send-icon"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
               </div>
             </form>
           </div>
@@ -474,11 +552,11 @@ watch(
   width: min(1040px, 100%);
   max-height: min(88dvh, 760px);
   overflow: hidden;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--tm-border);
   border-radius: var(--r);
-  background: var(--surface);
+  background: var(--tm-card);
   box-shadow: var(--shadow-floating);
-  color: var(--night);
+  color: var(--tm-forest);
 }
 
 .comment-panel--point,
@@ -552,12 +630,22 @@ watch(
 }
 
 .comment-panel__side {
+  /* Палитра комментариев из design/comment.html: она задана на боковой
+     колонке, чтобы не менять тёмную подложку фото в лайтбоксе */
+  --night: var(--tm-forest);
+  --stone: var(--tm-ink-muted);
+  --line: color-mix(in srgb, var(--tm-forest) 9%, transparent);
+  --line-soft: color-mix(in srgb, var(--tm-forest) 9%, transparent);
+  --surface: var(--tm-card);
+  --surface-soft: color-mix(in srgb, var(--tm-forest) 6%, transparent);
+  --lime: var(--tm-lime);
   display: flex;
   flex: 1 1 42%;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--surface);
+  background: var(--tm-card);
+  color: var(--tm-forest);
 }
 
 .comment-panel--point .comment-panel__side,
@@ -698,6 +786,19 @@ watch(
   gap: 6px;
 }
 
+.comment-panel__form-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* В обычных панелях обёртка не меняет поток: поле и строка кнопок остаются
+   соседними элементами формы; в блоке трека она становится белой коробкой */
+.comment-panel__box {
+  display: contents;
+}
+
 .comment-panel__reply-to {
   display: flex;
   align-items: center;
@@ -793,6 +894,222 @@ watch(
   white-space: nowrap;
 }
 
+/* Оформление комментариев по макету design/comment.html: лес, кремовый,
+   лайм и коралл. Палитра задана на .comment-panel__side, поэтому комментарии
+   к фото, точке и треку выглядят одинаково; карточка на странице трека
+   сохраняет цвет остальных блоков (#f8f7f3) */
+.comment-panel--track-page {
+  height: auto;
+  max-height: none;
+  background: var(--tm-card);
+}
+
+.comment-panel .comment-panel__head {
+  gap: 10px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.comment-panel .comment-panel__title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.comment-panel .comment-panel__count {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--tm-lime);
+  color: var(--tm-forest);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.comment-panel .comment-panel__sort {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tm-forest) 6%, transparent);
+}
+
+.comment-panel .comment-panel__sort-button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: color-mix(in srgb, var(--tm-forest) 62%, transparent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.comment-panel .comment-panel__sort-button--active {
+  background: var(--tm-forest);
+  color: var(--tm-cream);
+}
+
+.comment-panel .comment-panel__sort-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.comment-panel .comment-panel__body {
+  min-height: 0;
+  padding: 8px 24px 4px;
+}
+
+.comment-panel--track-page .comment-panel__body {
+  overflow: visible;
+}
+
+.comment-panel .comment-panel__thread + .comment-panel__thread {
+  border-top: 1px solid var(--line-soft);
+}
+
+.comment-panel .comment-panel__hint,
+.comment-panel .comment-panel__empty {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.comment-panel .comment-panel__more {
+  margin: 0 0 8px 58px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: color-mix(in srgb, var(--tm-forest) 86%, var(--tm-card));
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.comment-panel .comment-panel__more:hover {
+  background: none;
+  text-decoration: underline;
+  text-decoration-color: var(--tm-lime);
+  text-underline-offset: 3px;
+}
+
+.comment-panel .comment-panel__form-wrap {
+  padding: 18px 24px max(22px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--tm-cream) 45%, var(--tm-card));
+}
+
+.comment-panel .comment-panel__login {
+  color: var(--tm-ink-muted);
+  font-size: 14px;
+}
+
+.comment-panel .comment-panel__login-link {
+  color: var(--tm-forest);
+  text-decoration-color: var(--tm-lime);
+  text-underline-offset: 3px;
+}
+
+.comment-panel__form--composer {
+  display: block;
+}
+
+.comment-panel__form--composer .comment-panel__box {
+  display: block;
+  padding: 12px 14px 10px;
+  border: 1.5px solid var(--line-soft);
+  border-radius: 18px;
+  background: #fff;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.comment-panel__form--composer .comment-panel__box:focus-within {
+  border-color: var(--tm-forest);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tm-lime) 45%, transparent);
+}
+
+.comment-panel .comment-panel__reply-to {
+  color: color-mix(in srgb, var(--tm-forest) 62%, transparent);
+  font-size: 13px;
+}
+
+.comment-panel .comment-panel__reply-cancel {
+  color: var(--tm-forest);
+}
+
+.comment-panel__form--composer .comment-panel__textarea {
+  min-height: 64px;
+  max-height: 240px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tm-forest);
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.comment-panel__form--composer .comment-panel__textarea:focus-visible {
+  outline: none;
+}
+
+.comment-panel__form--composer .comment-panel__textarea::placeholder {
+  color: color-mix(in srgb, var(--tm-forest) 42%, transparent);
+}
+
+.comment-panel__form--composer .comment-panel__form-bar {
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.comment-panel .comment-panel__counter {
+  color: color-mix(in srgb, var(--tm-forest) 42%, transparent);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.comment-panel .comment-panel__submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tm-forest);
+  color: var(--tm-lime);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.comment-panel .comment-panel__submit:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.comment-panel .comment-panel__submit:disabled {
+  background: color-mix(in srgb, var(--tm-forest) 10%, transparent);
+  color: color-mix(in srgb, var(--tm-forest) 42%, transparent);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.comment-panel__send-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.comment-panel :deep(.comment-item__textarea) {
+  background: #fff;
+}
+
 @media (max-width: 760px) {
   .comment-panel-overlay {
     align-items: flex-end;
@@ -837,6 +1154,28 @@ watch(
 
   .comment-panel__body {
     min-height: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .comment-panel .comment-panel__head {
+    padding: 16px;
+  }
+
+  .comment-panel .comment-panel__body {
+    padding: 4px 16px;
+  }
+
+  .comment-panel .comment-panel__form-wrap {
+    padding: 14px 16px max(18px, env(safe-area-inset-bottom));
+  }
+
+  .comment-panel .comment-panel__sort {
+    display: none;
+  }
+
+  .comment-panel .comment-panel__more {
+    margin-left: 48px;
   }
 }
 </style>

@@ -1,0 +1,77 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Комментарии к треку: эталон вёрстки (пример)</title>
+<style>
+:root{--forest:#102B27;--forest-2:#1B4A45;--cream:#F4EBDD;--paper:#FBF6EC;--lime:#D7FF42;--coral:#FF8C76;--coral-d:#D9553F;
+--ink:#102B27;--ink-60:rgba(16,43,39,.62);--ink-40:rgba(16,43,39,.42);--line:rgba(16,43,39,.09);--r:24px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);font-family:Montserrat,Inter,system-ui,sans-serif;color:var(--ink);padding:32px 16px}
+.card{max-width:760px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 32px rgba(16,43,39,.08);overflow:hidden}
+.head{display:flex;align-items:center;gap:10px;padding:20px 24px;border-bottom:1px solid var(--line)}
+.head h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em}
+.count{background:var(--lime);color:var(--forest);font-weight:700;font-size:13px;padding:3px 10px;border-radius:999px}
+.sort{margin-left:auto;display:flex;gap:4px;background:rgba(16,43,39,.06);padding:3px;border-radius:999px}
+.sort button{border:0;background:none;font-weight:600;font-size:13px;font-family:inherit;color:var(--ink-60);padding:6px 12px;border-radius:999px;cursor:pointer}
+.sort button.on{background:var(--forest);color:var(--cream)}
+.list{padding:8px 24px 4px}
+.c{display:grid;grid-template-columns:44px 1fr;gap:0 14px;padding:16px 0}
+.c+.c{border-top:1px solid var(--line)}
+.av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:15px;color:var(--forest);background:linear-gradient(135deg,#E9F9A0,#B9D94A);box-shadow:0 0 0 2px var(--paper),0 0 0 3.5px rgba(16,43,39,.14)}
+.av.b{background:linear-gradient(135deg,#FFC2B5,#FF8C76)}
+.av.c2{background:linear-gradient(135deg,#CFE6E1,#7FB3AA)}
+.av.sm{width:34px;height:34px;font-size:12px}
+.meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.name{font-weight:700;font-size:15px}
+.time{font-size:13px;color:var(--ink-40)}
+.tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--forest);color:var(--lime)}
+.pin{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--forest-2);margin-bottom:6px}
+.text{margin:4px 0 8px;font-size:15px;line-height:1.55}
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-left:-8px}
+.acts button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;font-weight:600;font-size:13px;font-family:inherit;color:var(--ink-60);padding:6px 8px;border-radius:10px;cursor:pointer}
+.acts button:hover{background:rgba(16,43,39,.06);color:var(--ink)}
+.acts .more{margin-left:2px}
+svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pinned{background:linear-gradient(90deg,rgba(215,255,66,.20),rgba(215,255,66,0));border-radius:16px;margin:4px -12px;padding:16px 12px !important}
+.replies{grid-column:2;margin-top:6px;position:relative;padding-left:22px}
+.replies:before{content:"";position:absolute;left:0;top:0;bottom:18px;width:2px;background:var(--line);border-radius:2px}
+.r{display:grid;grid-template-columns:34px 1fr;gap:0 12px;padding:10px 0;position:relative}
+.r:before{content:"";position:absolute;left:-22px;top:26px;width:16px;height:2px;background:var(--line)}
+.r .text{font-size:14.5px}
+.more-replies{font-weight:700;font-size:13px;color:var(--forest-2);background:none;border:0;padding:6px 0;cursor:pointer;font-family:inherit}
+.composer{border-top:1px solid var(--line);padding:18px 24px 22px;display:grid;grid-template-columns:44px 1fr;gap:14px;background:rgba(244,235,221,.45)}
+.box{background:#fff;border:1.5px solid var(--line);border-radius:18px;padding:12px 14px 10px;transition:.15s}
+.box:focus-within{border-color:var(--forest);box-shadow:0 0 0 4px rgba(215,255,66,.45)}
+textarea{width:100%;min-height:64px;border:0;outline:0;resize:none;font-size:15px;line-height:1.5;font-family:inherit;color:var(--ink);background:none}
+textarea::placeholder{color:var(--ink-40)}
+.foot{display:flex;align-items:center;gap:12px}
+.cnt{font-size:12.5px;color:var(--ink-40);font-variant-numeric:tabular-nums}
+.send{margin-left:auto;border:0;background:var(--forest);color:var(--lime);font-weight:700;font-size:14px;font-family:inherit;padding:10px 20px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.send:disabled{background:rgba(16,43,39,.1);color:var(--ink-40);cursor:not-allowed}
+.demo{max-width:760px;margin:12px auto 0;font-size:12px;color:var(--ink-40);text-align:center}
+@media(max-width:560px){.head{padding:16px}.list{padding:4px 16px}.composer{padding:14px 16px 18px;grid-template-columns:1fr}.composer .av{display:none}.sort{display:none}.c{grid-template-columns:38px 1fr;gap:0 10px}.av{width:38px;height:38px}}
+</style></head><body>
+<section class="card" aria-labelledby="ct">
+ <div class="head"><h2 id="ct">Комментарии</h2><span class="count">3</span>
+  <div class="sort" role="tablist"><button class="on">Сначала новые</button><button>Сначала старые</button></div></div>
+ <div class="list">
+  <article class="c pinned"><div class="av b">ЛК</div><div>
+   <div class="pin"><svg viewBox="0 0 24 24"><path d="M12 17v5M5 9l7-7 7 7-3 1-1 5H9l-1-5z"/></svg>Закреплено автором</div>
+   <div class="meta"><span class="name">Пример: Лена К.</span><span class="tag">Автор трека</span><span class="time">2 часа назад</span></div>
+   <p class="text">Пример текста. Ручей после поворота на 6-м километре бывает мокрым, берите запасные носки.</p>
+   <div class="acts"><button><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 016 6v3"/></svg>Ответить</button><button class="more" aria-label="Ещё"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+  </div></article>
+  <article class="c"><div class="av c2">АМ</div><div>
+   <div class="meta"><span class="name">Пример: Алексей М.</span><span class="time">9 минут назад</span></div>
+   <p class="text">Пример текста. Прошли вчера, подъём лёгче, чем казалось по профилю.</p>
+   <div class="acts"><button><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 016 6v3"/></svg>Ответить</button><button class="more" aria-label="Ещё"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+  </div>
+  <div class="replies"><div class="r"><div class="av sm">ОЗ</div><div>
+   <div class="meta"><span class="name">Пример: Олег З.</span><span class="time">3 минуты назад</span></div>
+   <p class="text">Пример текста. Спасибо, добавлю в описание.</p>
+   <div class="acts"><button>Ответить</button><button>Изменить</button><button style="color:var(--coral-d)">Удалить</button></div></div></div></div></article>
+ </div>
+ <form class="composer" onsubmit="return false"><div class="av">ОЗ</div><div>
+  <div class="box"><textarea maxlength="1000" placeholder="Расскажите, как прошли, что видели, на что обратить внимание" oninput="document.getElementById('n').textContent=this.value.length+' / 1000';document.getElementById('s').disabled=!this.value.trim()"></textarea>
+  <div class="foot"><span class="cnt" id="n">0 / 1000</span><button class="send" id="s" disabled>Отправить<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div></div></div></form>
+</section>
+<p class="demo">Пример оформления. Имена и тексты условные.</p>
+</body></html>
