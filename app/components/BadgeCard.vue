@@ -24,7 +24,7 @@ const statusText = computed(() => {
       <img
         class="badge-card__image"
         :src="icon"
-        :alt="badge.earned ? `${badge.currentTier.title}` : `${badge.title} — значок не получен`"
+        :alt="badge.earned ? `${badge.currentTier.title}` : `${badge.title} — достижение не получено`"
         width="72"
         height="72"
         loading="lazy"
@@ -40,7 +40,7 @@ const statusText = computed(() => {
       </div>
       <p class="badge-card__description">{{ badge.description }}</p>
 
-      <ul class="badge-card__tiers" :aria-label="`Ступени значка ${badge.title}`">
+      <ul class="badge-card__tiers" :aria-label="`Ступени достижения ${badge.title}`">
         <li
           v-for="tier in badge.tiers"
           :key="tier.key"
@@ -66,7 +66,7 @@ const statusText = computed(() => {
         :aria-valuenow="progressPercent"
         aria-valuemin="0"
         aria-valuemax="100"
-        :aria-label="`Прогресс значка ${badge.title}`"
+        :aria-label="`Прогресс достижения ${badge.title}`"
       >
         <span class="badge-card__progress-fill" :style="{ width: `${progressPercent}%` }" />
       </div>

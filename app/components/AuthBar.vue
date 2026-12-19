@@ -33,7 +33,7 @@ const {
   resetNotifications
 } = useNotifications()
 
-// Ранг и новые значки: загрузка этой же очереди показывает тосты и обновляет
+// Ранг и новые достижения: загрузка этой же очереди показывает тосты и обновляет
 // цвет рамки аватара. Запрос уходит только из браузера (см. useMyBadges)
 const { data: badgeData, loadMyBadges, resetMyBadges } = useMyBadges()
 const badgeSummary = computed(() => badgeData.value?.summary ?? null)

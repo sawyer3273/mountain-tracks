@@ -63,7 +63,7 @@ function persistLegacyTracks(tracks) {
 export function useTracks() {
   // Новые треки идут первыми, чтобы свежий трек был виден без прокрутки списка
   const tracks = useState('tracks:list', () => [])
-  // После изменения треков пересчитываем значки и показываем новые тосты
+  // После изменения треков пересчитываем достижения и показываем новые тосты
   const { loadMyBadges } = useMyBadges()
   const refreshBadges = () => loadMyBadges({ force: true })
   const selectedId = useState('tracks:selected-id', () => null)

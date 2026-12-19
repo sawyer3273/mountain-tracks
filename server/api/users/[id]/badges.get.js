@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   if (context.error) return context.error
   if (context.redirectTo) return { ok: false, redirectTo: context.redirectTo }
 
-  const denied = blockDenied(event, context, 'showStats', 'Значки скрыты владельцем профиля')
+  const denied = blockDenied(event, context, 'showStats', 'Достижения скрыты владельцем профиля')
   if (denied) return denied
 
   const isOwner = context.access?.isOwner === true

@@ -89,6 +89,11 @@ const statsLoading = ref(false)
 const activity = computed(() => pageData.value?.activity ?? null)
 const badgesData = computed(() => pageData.value?.badges ?? null)
 const rankColor = computed(() => badgeRankColor(badgesData.value?.summary?.rank?.key))
+const rankTitle = computed(() => badgesData.value?.summary?.rank?.title || '')
+// Достижения и ранг переехали на отдельную страницу пользователя
+const badgesLink = computed(
+  () => `/u/${encodeURIComponent(profile.value?.username || username.value)}/badges`
+)
 const trackSort = ref('date')
 const trackYear = ref('all')
 const trackDifficulty = ref([])
@@ -353,7 +358,25 @@ useHead(() => ({
         />
         <div class="profile-header__main">
           <p class="profile-header__eyebrow">@{{ profile.username }}</p>
-          <h1 class="profile-header__name">{{ profile.name }}</h1>
+          <div class="profile-header__title">
+            <h1 class="profile-header__name">{{ profile.name }}</h1>
+            <span v-if="rankTitle" class="profile-header__rank">
+              <span
+                class="profile-header__rank-dot"
+                :class="{ 'profile-header__rank-dot--empty': !rankColor }"
+                :style="rankColor ? { '--rank-color': rankColor } : null"
+                aria-hidden="true"
+              />
+              Ранг: <strong>{{ rankTitle }}</strong>
+            </span>
+            <NuxtLink
+              v-if="profile.blocks?.stats"
+              class="profile-header__badges-link"
+              :to="badgesLink"
+            >
+              Достижения
+            </NuxtLink>
+          </div>
           <p v-if="profile.bio" class="profile-header__bio">{{ profile.bio }}</p>
           <p v-else class="profile-header__bio profile-header__bio--empty">
             Пользователь ещё ничего не рассказал о себе
@@ -695,29 +718,6 @@ useHead(() => ({
         </div>
       </section>
 
-      <section
-        v-if="profile.blocks?.stats && badgesData"
-        class="profile-panel"
-        aria-labelledby="profile-badges-title"
-      >
-        <div class="profile-panel__head">
-          <h2 id="profile-badges-title" class="profile-panel__title">
-            Значки
-            <span class="profile-panel__count">
-              {{ badgesData.summary.earnedBadges }} из {{ badgesData.summary.totalBadges }}
-            </span>
-          </h2>
-          <NuxtLink v-if="profile.isOwner" class="profile-badges__link" to="/badges">
-            Все значки и ранг
-          </NuxtLink>
-        </div>
-        <BadgeGrid
-          :badges="badgesData.badges"
-          :summary="badgesData.summary"
-          compact
-        />
-      </section>
-
       <PhotoLightbox
         v-if="lightboxPhoto"
         v-model:photo="lightboxPhoto"
@@ -730,7 +730,7 @@ useHead(() => ({
         :social="pageData?.social"
         :is-owner="profile.isOwner"
       />
-      <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-achievements-title">
+  <!--    <section v-if="profile.blocks?.stats && stats" class="profile-panel" aria-labelledby="profile-achievements-title">
         <h2 id="profile-achievements-title" class="profile-panel__title">Достижения без накрутки</h2>
         <p class="profile-panel__hint">Простые факты о ваших походах — без рейтингов и сравнения с другими.</p>
         <p v-if="!achievements.length" class="profile-panel__empty">Пока нет достижений — они появятся вместе с походами.</p>
@@ -741,7 +741,7 @@ useHead(() => ({
           </li>
         </ul>
       </section>
-<!--
+
       <section v-if="profile.blocks?.region" class="profile-panel" aria-labelledby="profile-geography-title">
         <h2 id="profile-geography-title" class="profile-panel__title">География</h2>
         <p v-if="profile.region" class="profile-panel__hint">Регион из профиля: {{ profile.region }}</p>
@@ -888,12 +888,67 @@ useHead(() => ({
   font-weight: 700;
 }
 
+.profile-header__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
 .profile-header__name {
   margin: 0;
   font-size: 26px;
   font-weight: 800;
   line-height: 1.15;
   overflow-wrap: anywhere;
+}
+
+.profile-header__rank {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--stone);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.profile-header__rank strong {
+  color: var(--night);
+  font-weight: 700;
+}
+
+.profile-header__rank-dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 2px solid var(--rank-color, var(--line));
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.profile-header__rank-dot--empty {
+  border-style: dashed;
+}
+
+.profile-header__badges-link {
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.profile-header__badges-link:hover {
+  text-decoration: underline;
+}
+
+.profile-header__badges-link:focus-visible {
+  border-radius: 999px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .profile-header__bio {
@@ -1042,23 +1097,6 @@ useHead(() => ({
   color: var(--stone);
   font-size: 13px;
   font-weight: 600;
-}
-
-.profile-badges__link {
-  color: var(--accent-ink);
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.profile-badges__link:hover {
-  text-decoration: underline;
-}
-
-.profile-badges__link:focus-visible {
-  border-radius: 999px;
-  outline: var(--focus-ring);
-  outline-offset: 3px;
 }
 
 .profile-panel__hint,

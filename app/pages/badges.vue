@@ -1,27 +1,19 @@
 <script setup>
 usePageSeo({
-  title: 'Значки и ранг — Трекаем',
-  description: 'Значки Трекаем за походы: ступени от бронзы до алмаза, очки и ранг туриста.'
+  title: 'Достижения и ранг — Трекаем',
+  description: 'Достижения Трекаем за походы: ступени от бронзы до алмаза, очки и ранг туриста.'
 })
 
 const { data: sessionData } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const user = computed(() => sessionData.value?.user ?? null)
 
-const { data: badgeData, loading, loaded, loadMyBadges, resetMyBadges } = useMyBadges()
-const currentRankKey = computed(() => badgeData.value?.summary?.rank?.key || '')
-
-watch(
-  user,
-  (value) => {
-    if (!value) {
-      resetMyBadges()
-      return
-    }
-
-    loadMyBadges()
-  },
-  { immediate: true }
-)
+// Свои достижения теперь живут на странице пользователя /u/<username>/badges:
+// старый адрес /badges ведёт туда, а гостю показывает приглашение войти
+if (user.value?.username) {
+  await navigateTo(`/u/${encodeURIComponent(user.value.username)}/badges`, { replace: true })
+} else if (user.value) {
+  await navigateTo('/settings/profile', { replace: true })
+}
 </script>
 
 <template>
@@ -30,16 +22,16 @@ watch(
 
     <header class="badges-page__header">
       <p class="badges-page__eyebrow">Профиль</p>
-      <h1 class="badges-page__title">Значки и ранг</h1>
+      <h1 class="badges-page__title">Достижения и ранг</h1>
       <p class="badges-page__lead">
-        Значки открываются за походы: длина, набор высоты, серии недель и месяцев,
+        Достижения открываются за походы: длина, набор высоты, серии недель и месяцев,
         рассветы и ночи в горах. Каждая ступень приносит очки, а сумма очков
         определяет ранг.
       </p>
     </header>
 
-    <section v-if="!user" class="badges-panel badges-panel--state">
-      <h2 class="badges-panel__title">Значки видны после входа</h2>
+    <section v-if="!user" class="badges-panel">
+      <h2 class="badges-panel__title">Достижения видны после входа</h2>
       <p class="badges-panel__hint">
         Войдите в аккаунт, чтобы посмотреть свои ступени, очки и прогресс до следующего ранга.
       </p>
@@ -50,40 +42,6 @@ watch(
         Войти
       </NuxtLink>
     </section>
-
-    <template v-else>
-      <p v-if="loading && !badgeData" class="badges-panel__hint">Загружаем значки…</p>
-
-      <section v-else-if="badgeData" class="badges-panel" aria-label="Значки и ранг">
-        <BadgeGrid :badges="badgeData.badges" :summary="badgeData.summary" />
-      </section>
-
-      <section v-else-if="loaded" class="badges-panel badges-panel--state">
-        <h2 class="badges-panel__title">Не удалось загрузить значки</h2>
-        <p class="badges-panel__hint">Попробуйте обновить страницу чуть позже.</p>
-      </section>
-
-      <p v-else class="badges-panel__hint">Загружаем значки…</p>
-    </template>
-
-    <section class="badges-panel" aria-labelledby="badges-ranks-title">
-      <h2 id="badges-ranks-title" class="badges-panel__title">Все ранги</h2>
-      <p class="badges-panel__hint">
-        Ранг определяется суммой очков за полученные ступени значков. Вместе с рангом
-        меняется цвет рамки аватара: от бронзовой до алмазной.
-      </p>
-      <BadgeRanks :current-rank-key="currentRankKey" />
-    </section>
-
-    <p v-if="user" class="badges-page__back">
-      <NuxtLink
-        v-if="user.username"
-        class="badges-page__link"
-        :to="`/u/${encodeURIComponent(user.username)}`"
-      >
-        ← Мой профиль
-      </NuxtLink>
-    </p>
   </main>
 </template>
 
@@ -113,12 +71,17 @@ watch(
   width: 100%;
 }
 
-.badges-page__header {
-  padding: 18px 20px;
+.badges-page__header,
+.badges-panel {
+  padding: 16px;
   border: 1px solid var(--line-soft);
   border-radius: var(--r);
   background: var(--surface);
   box-shadow: var(--shadow-panel);
+}
+
+.badges-page__header {
+  padding: 18px 20px;
 }
 
 .badges-page__eyebrow {
@@ -147,14 +110,6 @@ watch(
 }
 
 .badges-panel {
-  padding: 16px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
-}
-
-.badges-panel--state {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -193,27 +148,6 @@ watch(
 }
 
 .badges-button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 3px;
-}
-
-.badges-page__back {
-  margin: 0;
-}
-
-.badges-page__link {
-  color: var(--accent-ink);
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.badges-page__link:hover {
-  text-decoration: underline;
-}
-
-.badges-page__link:focus-visible {
-  border-radius: 999px;
   outline: var(--focus-ring);
   outline-offset: 3px;
 }

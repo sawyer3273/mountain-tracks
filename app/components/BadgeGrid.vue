@@ -1,8 +1,7 @@
 <script setup>
 const props = defineProps({
   badges: { type: Array, default: () => [] },
-  summary: { type: Object, default: null },
-  compact: { type: Boolean, default: false }
+  summary: { type: Object, default: null }
 })
 
 const rankTitle = computed(() => props.summary?.rank?.title || 'Новичок')
@@ -20,7 +19,7 @@ const nextRankText = computed(() => {
 </script>
 
 <template>
-  <div class="badge-grid-wrap" :class="{ 'badge-grid-wrap--compact': compact }">
+  <div class="badge-grid-wrap">
     <section v-if="summary" class="badge-rank" aria-label="Ранг и очки">
       <div class="badge-rank__head">
         <div>
@@ -45,7 +44,7 @@ const nextRankText = computed(() => {
       <div class="badge-rank__meta">
         <span>{{ nextRankText }}</span>
         <span>
-          Значков: {{ summary.earnedBadges }} из {{ summary.totalBadges }} · ступеней:
+          Достижений: {{ summary.earnedBadges }} из {{ summary.totalBadges }} · ступеней:
           {{ summary.earnedTiers }} из {{ summary.totalTiers }}
         </span>
       </div>
@@ -145,13 +144,8 @@ const nextRankText = computed(() => {
   gap: 10px;
 }
 
-.badge-grid-wrap--compact .badge-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 @media (max-width: 760px) {
-  .badge-grid,
-  .badge-grid-wrap--compact .badge-grid {
+  .badge-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

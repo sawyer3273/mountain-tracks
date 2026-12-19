@@ -13,6 +13,6 @@ export default defineEventHandler(async (event) => {
     const report = recalculateAllUserBadges()
     return { ok: true, ...report }
   } catch (cause) {
-    return failFromError(event, cause, 'Не удалось пересчитать значки')
+    return failFromError(event, cause, 'Не удалось пересчитать достижения')
   }
 })

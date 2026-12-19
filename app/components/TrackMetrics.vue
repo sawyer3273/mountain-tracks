@@ -331,7 +331,6 @@ function openPhoto(photo) {
               loading="lazy"
               decoding="async"
             />
-            <span v-if="photo.id === coverId" class="tm-collage__cover">Обложка</span>
           </button>
         </div>
 
@@ -343,7 +342,7 @@ function openPhoto(photo) {
         />
       </article> 
 
-      
+
       <article v-if="hasDifficulty" class="tm-card tm-card--difficulty">
         <header class="tm-card__head tm-card__head--difficulty">
           <div class="tm-card__title-wrap">
