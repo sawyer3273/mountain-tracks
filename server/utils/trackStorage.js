@@ -40,8 +40,9 @@ import {
   tracks as tracksTable,
   users as usersTable
 } from './db'
-import { formatGpxFromTrackSegments } from './gpxPoints'
+import { formatEditorSegments, formatGpxFromTrackSegments, parseGpxTrack } from './gpxPoints'
 import { clearCompanionsCache } from './companionsCache'
+import { appendReverseSegments } from './trackReverse'
 import { clearProfileCache } from './profileData'
 import { publicUserProfileFields } from './profilePublic'
 import {
@@ -150,6 +151,11 @@ function rowToTrack(row) {
     // Трек правили в редакторе, и сохранён ли оригинал GPX для «вернуть исходный»
     edited: Boolean(row.pointsEditedAt),
     hasOriginal: Boolean(row.originalGpxPath),
+    // Трек дополнен обратным путём (туда и обратно) админом; показывать ли пометку.
+    // Путь к резервной копии GPX и id админа наружу не отдаём — это служебные поля
+    reverseAppended: Boolean(row.reverseAppendedAt),
+    reverseAppendedAt: trackDateIso(row.reverseAppendedAt),
+    showReverseNote: row.showReverseNote !== false,
     // public — трек можно встраивать в виджеты, private — нельзя,
     // hidden — ещё и не находится поиском у других пользователей
     visibility: normalizeTrackVisibility(row.visibility),
@@ -993,6 +999,44 @@ async function writeGpxAtomic(file, gpx) {
   }
 }
 
+// Служебные поля обратного пути: при правке точек владельцем обратный путь
+// перестаёт быть актуальным, а резервная копия GPX больше не нужна
+const REVERSE_CLEARED_FIELDS = {
+  reverseAppendedAt: null,
+  reverseAppendedBy: null,
+  reverseBackupGpxPath: null,
+  showReverseNote: true
+}
+
+async function removeReverseBackupFile(row) {
+  const reverseFile = gpxFilePath(row.reverseBackupGpxPath)
+  if (reverseFile) await rm(reverseFile, { force: true }).catch(() => {})
+}
+
+// Строка трека по одному id, без привязки к владельцу: админские действия
+function findTrackRow(trackId) {
+  return db
+    .select()
+    .from(tracksTable)
+    .where(eq(tracksTable.id, String(trackId ?? '')))
+    .get()
+}
+
+async function readTrackGpx(row) {
+  const file = gpxFilePath(row.gpxPath)
+  if (!file) throw createError({ statusCode: 404, message: 'Файл трека не найден' })
+
+  try {
+    return { file, gpx: await readFile(file, 'utf8') }
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw createError({ statusCode: 404, message: 'Файл трека не найден' })
+    }
+
+    throw error
+  }
+}
+
 // Сохранение отредактированных точек своего трека: GPX пересобирается целиком,
 // метрики, bbox и упрощённая линия считаются заново. Оригинал GPX сохраняем рядом
 // при первой правке (<id>.original.gpx) — из него работает «вернуть исходный трек».
@@ -1051,6 +1095,7 @@ export async function updatePoints(userId, trackId, segments) {
           ...metricsFields(gpx, weightKg),
           originalGpxPath: originalPath,
           pointsEditedAt: editedAt,
+          ...REVERSE_CLEARED_FIELDS,
           updatedAt: editedAt
         })
         .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
@@ -1059,6 +1104,9 @@ export async function updatePoints(userId, trackId, segments) {
     )
 
     if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+    // Точки заменили целиком — прежний обратный путь и его копия больше не нужны
+    await removeReverseBackupFile(row)
 
     return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {
@@ -1118,6 +1166,7 @@ export async function restoreOriginalPoints(userId, trackId) {
         .set({
           ...metricsFields(gpx, weightKg),
           pointsEditedAt: null,
+          ...REVERSE_CLEARED_FIELDS,
           updatedAt: restoredAt
         })
         .where(and(eq(tracksTable.id, row.id), eq(tracksTable.userId, userId)))
@@ -1127,12 +1176,168 @@ export async function restoreOriginalPoints(userId, trackId) {
 
     if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
 
+    // Трек вернулся к оригиналу — обратный путь и его копия больше не нужны
+    await removeReverseBackupFile(row)
+
     return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {
     if (previousGpx !== null) await writeFile(file, previousGpx, { mode: 0o600 }).catch(() => {})
 
     throw error
   }
+}
+
+// «Добавить обратный путь» (только админ): трек дополняется своими же точками в
+// обратном порядке — маршрут «туда и обратно». GPX пересобирается целиком,
+// метрики, геометрия обзора и сложность считаются заново по новому файлу.
+// Прежний GPX сохраняем рядом (<id>.reverse.gpx), чтобы действие можно отменить
+export async function appendReversePath(trackId, adminUserId = null) {
+  const row = findTrackRow(trackId)
+  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  if (row.reverseAppendedAt) {
+    throw createError({ statusCode: 409, message: 'Обратный путь уже добавлен' })
+  }
+
+  const { file, gpx: previousGpx } = await readTrackGpx(row)
+  const reversed = appendReverseSegments(formatEditorSegments(parseGpxTrack(previousGpx)))
+
+  if (!reversed) {
+    throw createError({ statusCode: 422, message: 'В треке недостаточно точек для обратного пути' })
+  }
+
+  const gpx = formatGpxFromTrackSegments(reversed.segments, row.name)
+
+  if (Buffer.byteLength(gpx, 'utf8') > MAX_GPX_BYTES) {
+    throw createError({
+      statusCode: 413,
+      message: `Файл трека больше ${MAX_GPX_BYTES / (1024 * 1024)} МБ`
+    })
+  }
+
+  const backupFile = join(dirname(file), `${row.id}.reverse.gpx`)
+  const backupPath = relative(process.cwd(), backupFile)
+  const weightKg = profileWeightKg(findUserById(row.userId)?.weightKg ?? null)
+  const appendedAt = new Date().toISOString()
+
+  await writeFile(backupFile, previousGpx, { mode: 0o600 })
+
+  try {
+    await writeGpxAtomic(file, gpx)
+
+    const updated = db.transaction((tx) =>
+      tx
+        .update(tracksTable)
+        .set({
+          ...metricsFields(gpx, weightKg),
+          reverseAppendedAt: appendedAt,
+          reverseAppendedBy: adminUserId ? String(adminUserId) : null,
+          reverseBackupGpxPath: backupPath,
+          showReverseNote: true,
+          updatedAt: appendedAt
+        })
+        .where(eq(tracksTable.id, row.id))
+        .returning()
+        .get()
+    )
+
+    if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+    clearProfileCache()
+    clearCompanionsCache()
+
+    return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId, gpx }
+  } catch (error) {
+    await writeFile(file, previousGpx, { mode: 0o600 }).catch(() => {})
+    await rm(backupFile, { force: true }).catch(() => {})
+
+    throw error
+  }
+}
+
+// «Убрать обратный путь»: возвращаем GPX из резервной копии и пересчитываем
+// метрики, геометрию обзора и сложность. Копия после возврата не нужна
+export async function removeReversePath(trackId) {
+  const row = findTrackRow(trackId)
+  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  if (!row.reverseAppendedAt) {
+    throw createError({ statusCode: 409, message: 'Обратный путь не добавлен' })
+  }
+
+  const file = gpxFilePath(row.gpxPath)
+  const backupFile = gpxFilePath(row.reverseBackupGpxPath)
+
+  if (!file || !backupFile) {
+    throw createError({ statusCode: 404, message: 'Файл исходной версии трека не найден' })
+  }
+
+  let gpx
+
+  try {
+    gpx = await readFile(backupFile, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw createError({ statusCode: 404, message: 'Файл исходной версии трека не найден' })
+    }
+
+    throw error
+  }
+
+  const previousGpx = await readFile(file, 'utf8').catch(() => null)
+  const weightKg = profileWeightKg(findUserById(row.userId)?.weightKg ?? null)
+  const restoredAt = new Date().toISOString()
+
+  try {
+    await writeGpxAtomic(file, gpx)
+
+    const updated = db.transaction((tx) =>
+      tx
+        .update(tracksTable)
+        .set({
+          ...metricsFields(gpx, weightKg),
+          ...REVERSE_CLEARED_FIELDS,
+          updatedAt: restoredAt
+        })
+        .where(eq(tracksTable.id, row.id))
+        .returning()
+        .get()
+    )
+
+    if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+    await rm(backupFile, { force: true }).catch(() => {})
+    clearProfileCache()
+    clearCompanionsCache()
+
+    return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId, gpx }
+  } catch (error) {
+    if (previousGpx !== null) await writeFile(file, previousGpx, { mode: 0o600 }).catch(() => {})
+
+    throw error
+  }
+}
+
+// Пометка «туда и обратно» на публичной странице: админ может её скрыть,
+// не убирая сам обратный путь
+export function setShowReverseNote(trackId, showReverseNote) {
+  const row = findTrackRow(trackId)
+  if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  if (!row.reverseAppendedAt) {
+    throw createError({ statusCode: 409, message: 'Обратный путь не добавлен' })
+  }
+
+  const updated = db
+    .update(tracksTable)
+    .set({ showReverseNote: showReverseNote === true })
+    .where(eq(tracksTable.id, row.id))
+    .returning()
+    .get()
+
+  if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  return { meta: toPublicMeta(rowToTrack(updated)), ownerId: updated.userId }
 }
 
 // Удаляем трек: false, если такого трека у пользователя нет.
@@ -1163,6 +1368,9 @@ export async function remove(userId, trackId) {
   // иначе остался бы навсегда
   const originalFile = gpxFilePath(row.originalGpxPath)
   if (originalFile) await rm(originalFile, { force: true })
+
+  // Резервная копия обратного пути тоже больше не нужна
+  await removeReverseBackupFile(row)
 
   return true
 }

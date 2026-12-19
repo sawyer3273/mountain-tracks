@@ -425,6 +425,29 @@ export async function restoreTrackPoints(trackId) {
   return editorSaveResult(data, trackId)
 }
 
+// «Добавить обратный путь» (только админ): вторая половина трека повторяет первую
+// в обратном порядке. Сервер пересчитывает метрики, геометрию и сложность
+export async function appendTrackReverse(trackId) {
+  return $fetch(`/api/admin/tracks/${encodeURIComponent(trackId)}/append-reverse`, {
+    method: 'POST'
+  })
+}
+
+// «Убрать обратный путь» (только админ): GPX возвращается из сохранённой копии
+export async function removeTrackReverse(trackId) {
+  return $fetch(`/api/admin/tracks/${encodeURIComponent(trackId)}/append-reverse`, {
+    method: 'DELETE'
+  })
+}
+
+// Видимость пометки «туда и обратно» на публичной странице трека
+export async function setTrackReverseNote(trackId, showReverseNote) {
+  return $fetch(`/api/admin/tracks/${encodeURIComponent(trackId)}/append-reverse`, {
+    method: 'PATCH',
+    body: { showReverseNote: showReverseNote === true }
+  })
+}
+
 // Новый трек, нарисованный вручную в редакторе: точек из GPX здесь нет, поэтому
 // сервер собирает файл сам по присланным точкам и возвращает метаданные с готовым id.
 // Ответ разбирается так же, как сохранение правок: точки уже прорежены для карты

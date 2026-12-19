@@ -15,7 +15,9 @@ const props = defineProps({
   accent: { type: String, default: '#d9480f' },
   // Точки с комментариями: distanceM от начала трека и число комментариев.
   // По клику открывается панель обсуждения этой точки
-  commentMarkers: { type: Array, default: () => [] }
+  commentMarkers: { type: Array, default: () => [] },
+  // Трек дополнен обратным путём: вторая половина профиля — это возврат
+  reverseAppended: { type: Boolean, default: false }
 })
 
 // hover — точка под курсором (её показывает маркер на карте), leave — курсор ушёл.
@@ -145,6 +147,18 @@ const steepPaths = computed(() => {
       })
       .join(' ')
   )
+})
+
+// Обратный путь: вторая половина трека — это возврат длиной в первую половину,
+// поэтому границу проводим по середине дистанции и затеняем правую часть
+const reverseSplit = computed(() => {
+  const { totalKm, available } = profile.value
+  if (!props.reverseAppended || !available || !(totalKm > 0)) return null
+
+  const { left, right, top, bottom } = plot.value
+  const x = left + (right - left) / 2
+
+  return { x, width: right - x, top, height: bottom - top }
 })
 
 // Заливка под линией: та же линия плюс подъём по низу графика
@@ -420,6 +434,25 @@ onBeforeUnmount(() => {
             :y2="tick.y"
           />
 
+          <!-- Обратный путь: правая половина графика — это возврат по тому же
+               маршруту с тем же рельефом, затеняем её и подписываем -->
+          <template v-if="reverseSplit">
+            <rect
+              class="elevation__reverse-shade"
+              :x="reverseSplit.x"
+              :y="reverseSplit.top"
+              :width="reverseSplit.width"
+              :height="reverseSplit.height"
+            />
+            <line
+              class="elevation__reverse-edge"
+              :x1="reverseSplit.x"
+              :x2="reverseSplit.x"
+              :y1="reverseSplit.top"
+              :y2="reverseSplit.top + reverseSplit.height"
+            />
+          </template>
+
           <path class="elevation__area" :d="areaPath" />
           <path class="elevation__line" :d="linePath" />
           <path
@@ -428,6 +461,16 @@ onBeforeUnmount(() => {
             class="elevation__steep"
             :d="path"
           />
+
+          <text
+            v-if="reverseSplit"
+            class="elevation__reverse-label"
+            :x="reverseSplit.x + reverseSplit.width / 2"
+            :y="reverseSplit.top + 12"
+            text-anchor="middle"
+          >
+            Обратный путь
+          </text>
 
           <!-- Ось X: деления в километрах, единица измерения — у последнего -->
           <line
@@ -599,6 +642,27 @@ onBeforeUnmount(() => {
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* Обратный путь на профиле: правая половина под лёгким затемнением, граница —
+   пунктиром. Подпись лежит поверх заливки, но под линией не мешает наведению */
+.elevation__reverse-shade {
+  fill: color-mix(in srgb, var(--stone) 9%, transparent);
+  pointer-events: none;
+}
+
+.elevation__reverse-edge {
+  stroke: var(--topo);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.elevation__reverse-label {
+  fill: var(--stone);
+  font-size: 10px;
+  font-weight: 700;
   pointer-events: none;
 }
 

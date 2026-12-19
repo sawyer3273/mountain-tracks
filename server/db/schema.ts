@@ -187,6 +187,15 @@ export const tracks = sqliteTable(
     originalGpxPath: text('original_gpx_path'),
     // Когда точки трека последний раз сохраняли из редактора (ISO, UTC)
     pointsEditedAt: text('points_edited_at'),
+    // Обратный путь (админ): трек дополнен своими же точками в обратном порядке,
+    // «туда и обратно». Время добавления (ISO, UTC); пусто — не добавляли.
+    // reverseBackupGpxPath — копия GPX до дублирования (<id>.reverse.gpx) для
+    // отмены, reverseAppendedBy — id админа. showReverseNote — показывать ли
+    // пометку «туда и обратно» на публичной странице трека
+    reverseAppendedAt: text('reverse_appended_at'),
+    reverseAppendedBy: text('reverse_appended_by'),
+    reverseBackupGpxPath: text('reverse_backup_gpx_path'),
+    showReverseNote: integer('show_reverse_note', { mode: 'boolean' }).notNull().default(true),
     uploadedAt: text('uploaded_at'),
     // Можно ли встраивать трек в виджеты туроператоров: public — да,
     // private и hidden — никогда. На показ треков на нашем сайте не влияет:

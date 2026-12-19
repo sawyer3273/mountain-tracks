@@ -10,7 +10,13 @@ import {
   TRACK_DESCRIPTION_MAX_LENGTH,
   validateTrackSlug
 } from '#shared/utils/trackSlug'
-import { deleteTrack, toMessage } from '~/utils/trackApi'
+import {
+  appendTrackReverse,
+  deleteTrack,
+  removeTrackReverse,
+  setTrackReverseNote,
+  toMessage
+} from '~/utils/trackApi'
 
 const route = useRoute()
 const requestFetch = useRequestFetch()
@@ -357,6 +363,109 @@ async function deleteCurrentTrack() {
   }
 }
 
+// Обратный путь (только админ): «туда и обратно» из точек самого трека.
+// Пометка «Туда и обратно» в шапке и у профиля зависит ещё и от показа пометки
+const isReverseBusy = ref(false)
+const isReverseNoteSaving = ref(false)
+const reverseError = ref('')
+const reverseNotice = ref('')
+let reverseNoticeTimer = null
+
+const reverseNoteVisible = computed(
+  () => track.value?.reverseAppended === true && track.value?.showReverseNote !== false
+)
+
+function showReverseNotice(text) {
+  reverseNotice.value = text
+
+  if (reverseNoticeTimer) clearTimeout(reverseNoticeTimer)
+  reverseNoticeTimer = setTimeout(() => {
+    reverseNotice.value = ''
+    reverseNoticeTimer = null
+  }, 4000)
+}
+
+onBeforeUnmount(() => {
+  if (reverseNoticeTimer) clearTimeout(reverseNoticeTimer)
+  reverseNoticeTimer = null
+})
+
+async function appendReverseTrack() {
+  const current = track.value
+  if (!current || isReverseBusy.value) return
+  if (
+    !window.confirm(
+      `Добавить обратный путь к треку «${current.name}»? Вторая половина повторит первую ` +
+        'в обратном порядке, старт и финиш совпадут, длина, набор высоты и сложность ' +
+        'пересчитаются. Действие можно отменить.'
+    )
+  ) {
+    return
+  }
+
+  isReverseBusy.value = true
+  reverseError.value = ''
+  reverseNotice.value = ''
+
+  try {
+    await appendTrackReverse(current.id)
+    await refresh()
+    showReverseNotice('Обратный путь добавлен, метрики пересчитаны')
+  } catch (error) {
+    reverseError.value = toMessage(error, 'Не удалось добавить обратный путь')
+  } finally {
+    isReverseBusy.value = false
+  }
+}
+
+async function removeReverseTrack() {
+  const current = track.value
+  if (!current || isReverseBusy.value) return
+  if (
+    !window.confirm(
+      `Убрать обратный путь у трека «${current.name}»? Вернётся исходная версия трека, ` +
+        'метрики и сложность пересчитаются заново.'
+    )
+  ) {
+    return
+  }
+
+  isReverseBusy.value = true
+  reverseError.value = ''
+  reverseNotice.value = ''
+
+  try {
+    await removeTrackReverse(current.id)
+    await refresh()
+    showReverseNotice('Обратный путь убран, метрики пересчитаны')
+  } catch (error) {
+    reverseError.value = toMessage(error, 'Не удалось убрать обратный путь')
+  } finally {
+    isReverseBusy.value = false
+  }
+}
+
+async function toggleReverseNote(event) {
+  const current = track.value
+  if (!current || isReverseNoteSaving.value) return
+
+  const next = event.target.checked === true
+  isReverseNoteSaving.value = true
+  reverseError.value = ''
+
+  try {
+    await setTrackReverseNote(current.id, next)
+    await refresh()
+    showReverseNotice(next ? 'Пометка об обратном пути показана' : 'Пометка об обратном пути скрыта')
+  } catch (error) {
+    // Сервер пометку не поменял — возвращаем флажок к прежнему значению
+    event.target.checked = current.showReverseNote !== false
+    reverseError.value = toMessage(error, 'Не удалось изменить показ пометки')
+  } finally {
+    isReverseNoteSaving.value = false
+  }
+}
+
 const URL_SPLIT_RE = /(https?:\/\/[^\s<>"']+)/g
 
 const descriptionBlocks = computed(() => {
@@ -511,6 +620,9 @@ useHead(() => ({
             <span v-if="trackDateText" class="track-chip">{{ trackDateText }}</span>
             <span v-if="track.visibility !== 'public'" class="track-chip track-chip--status">
               {{ visibilityLabel }}
+            </span>
+            <span v-if="reverseNoteVisible" class="track-chip track-chip--status">
+              Туда и обратно
             </span>
           </div>
         </div>
@@ -729,13 +841,72 @@ useHead(() => ({
         <p v-else class="track-panel__empty">Описание пока не добавлено.</p>
       </section>
 
+      <!-- Админское действие: дописать к треку его же точки в обратном порядке -->
+      <section
+        v-if="viewer.isAdmin"
+        class="track-panel track-reverse-admin"
+        aria-labelledby="track-reverse-admin-title"
+      >
+        <div class="track-panel__head">
+          <h2 id="track-reverse-admin-title" class="track-panel__title">Обратный путь</h2>
+          <span class="track-chip">
+            {{ track.reverseAppended ? 'Добавлен' : 'Не добавлен' }}
+          </span>
+        </div>
+        <p class="track-reverse-admin__text">
+          Действие для администратора: вторая половина трека повторит первую в обратном
+          порядке — маршрут «туда и обратно», старт и финиш совпадут. Длина, набор высоты,
+          сложность и линия на карте обзора пересчитаются. Прежний GPX сохраняется, действие
+          можно отменить.
+        </p>
+        <div class="track-reverse-admin__actions">
+          <button
+            v-if="!track.reverseAppended"
+            type="button"
+            class="track-button track-button--primary track-reverse-admin__button"
+            :disabled="isReverseBusy"
+            @click="appendReverseTrack"
+          >
+            {{ isReverseBusy ? 'Добавляем…' : 'Добавить обратный путь' }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="track-button track-button--danger track-reverse-admin__button"
+            :disabled="isReverseBusy"
+            @click="removeReverseTrack"
+          >
+            {{ isReverseBusy ? 'Убираем…' : 'Убрать обратный путь' }}
+          </button>
+        </div>
+        <label v-if="track.reverseAppended" class="track-reverse-admin__check">
+          <input
+            type="checkbox"
+            :checked="track.showReverseNote !== false"
+            :disabled="isReverseNoteSaving"
+            @change="toggleReverseNote"
+          />
+          <span>Показывать пометку «Туда и обратно» на странице трека</span>
+        </label>
+        <p v-if="reverseError" class="track-reverse-admin__error" role="alert">
+          {{ reverseError }}
+        </p>
+        <p v-if="reverseNotice" class="track-reverse-admin__notice" role="status">
+          {{ reverseNotice }}
+        </p>
+      </section>
+
 
       <section class="track-panel">
         <div class="track-panel__head">
           <h2 class="track-panel__title">Карта трека</h2>
         </div>
         <ClientOnly>
-          <TrackMap2D :segments="segments" :name="track.name" />
+          <TrackMap2D
+            :segments="segments"
+            :name="track.name"
+            :reverse-appended="track.reverseAppended === true"
+          />
           <template #fallback>
             <p class="track-map-fallback">Загружаем карту…</p>
           </template>
@@ -746,7 +917,16 @@ useHead(() => ({
         <div class="track-panel__head">
           <h2 class="track-panel__title">Профиль высоты</h2>
         </div>
-        <ElevationProfile :segments="segments" :height="220" accent="#d9480f" />
+        <ElevationProfile
+          :segments="segments"
+          :height="220"
+          accent="#d9480f"
+          :reverse-appended="track.reverseAppended === true"
+        />
+        <p v-if="reverseNoteVisible" class="track-reverse-note">
+          Маршрут пройден туда и обратно: вторая половина трека повторяет первую в обратном
+          направлении.
+        </p>
       </section>
 
       <TrackGallery :photos="photos" :cover-photo-id="track.coverPhotoId || ''" />
@@ -1163,6 +1343,59 @@ useHead(() => ({
   font-size: 14px;
 }
 
+/* Пометка «туда и обратно» под профилем: видна, только пока админ её не скрыл */
+.track-reverse-note {
+  margin: 10px 0 0;
+  color: var(--stone);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Админский блок обратного пути: пояснение, кнопка действия и флажок пометки.
+   На узком экране кнопка занимает всю ширину и не ломает шапку страницы */
+.track-reverse-admin__text {
+  margin: 0 0 12px;
+  color: var(--stone);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.track-reverse-admin__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.track-reverse-admin__check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--night);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.track-reverse-admin__check input {
+  margin: 2px 0 0;
+  accent-color: var(--coral);
+}
+
+.track-reverse-admin__error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.track-reverse-admin__notice {
+  margin: 10px 0 0;
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 /* Обсуждение трека: та же встроенная панель комментариев, что в лайтбоксе.
    На десктопе высота ограничена и список прокручивается внутри, на узком
    экране панель растёт по содержимому и прокручивается вся страница */
@@ -1355,6 +1588,11 @@ useHead(() => ({
 
   .track-map-fallback {
     height: 300px;
+  }
+
+  /* Кнопка обратного пути на узком экране — во всю ширину блока */
+  .track-reverse-admin__button {
+    width: 100%;
   }
 }
 </style>
