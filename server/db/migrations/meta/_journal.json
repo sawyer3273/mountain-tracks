@@ -99,6 +99,13 @@
       "when": 1797670000000,
       "tag": "0013_auth_identities",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797680000000,
+      "tag": "0014_track_difficulty",
+      "breakpoints": true
     }
   ]
 }

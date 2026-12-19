@@ -2,10 +2,16 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { resolveCoverPhotoId } from '#shared/utils/trackCover'
+import {
+  applyTrackListFilters,
+  normalizeDifficultyTrackFields,
+  sortTracksByDifficulty
+} from '#shared/utils/trackDifficulty'
 import { trackDateMsOf, trackDateOf, trackYearOf } from '#shared/utils/trackDate'
 import { TRACK_PUBLIC, normalizeTrackVisibility } from '#shared/utils/trackVisibility'
 import { db, photos, trackParticipants, tracks, users } from './db'
 import { parseGpxTrack } from './gpxPoints'
+import { explainDifficulty } from './trackDifficulty'
 import { buildTrackGeometry } from './trackOverview'
 import { isValidBbox, isValidOverviewCoords } from './trackOverview'
 import { publicUserProfileFields } from './profilePublic'
@@ -46,6 +52,19 @@ const LIST_COLUMNS = {
   updatedAt: tracks.updatedAt,
   distanceKm: tracks.distanceKm,
   ascentM: tracks.ascentM,
+  difficultyStatus: tracks.difficultyStatus,
+  difficultyScore: tracks.difficultyScore,
+  difficultyLevel: tracks.difficultyLevel,
+  maxElevationM: tracks.maxElevationM,
+  minElevationM: tracks.minElevationM,
+  avgSlopePct: tracks.avgSlopePct,
+  maxSlopePct: tracks.maxSlopePct,
+  steepSharePct: tracks.steepSharePct,
+  steepShare35Pct: tracks.steepShare35Pct,
+  steepDescentSharePct: tracks.steepDescentSharePct,
+  estimatedTimeH: tracks.estimatedTimeH,
+  difficultyVersion: tracks.difficultyVersion,
+  difficultyUpdatedAt: tracks.difficultyUpdatedAt,
   movingTimeMin: tracks.movingTimeMin,
   visibility: tracks.visibility,
   // Выбранная владельцем обложка: если фото больше не в треке, ниже возьмём первое
@@ -109,6 +128,16 @@ function photoStatsForTracks(trackRows) {
 
 function decorateTrack(row, participation, owner, stats) {
   const stat = stats?.get(row.id)
+  const difficulty = normalizeDifficultyTrackFields(row)
+  if (difficulty.difficultyStatus === 'ok') {
+    difficulty.difficultyBreakdown = explainDifficulty({
+      distanceKm: Number(row.distanceKm) || 0,
+      ascentM: Number(row.ascentM) || 0,
+      maxElevationM: difficulty.maxElevationM,
+      steepSharePct: difficulty.steepSharePct,
+      steepDescentSharePct: difficulty.steepDescentSharePct
+    })
+  }
 
   return {
     id: row.id,
@@ -119,6 +148,7 @@ function decorateTrack(row, participation, owner, stats) {
     updatedAt: row.updatedAt,
     distanceKm: Number(row.distanceKm) || 0,
     ascentM: Number(row.ascentM) || 0,
+    ...difficulty,
     visibility: normalizeTrackVisibility(row.visibility),
     participation,
     ownerId: row.ownerId,
@@ -215,6 +245,8 @@ export function publicTrackCard(track) {
     createdAt: track.createdAt,
     distanceKm: track.distanceKm,
     ascentM: track.ascentM,
+    ...normalizeDifficultyTrackFields(track),
+    difficultyBreakdown: track.difficultyBreakdown ?? null,
     photoCount: track.photoCount,
     coverThumbUrl: track.coverPhotoId ? `/api/photos/${track.coverPhotoId}/thumb` : null,
     participation: track.participation,
@@ -259,19 +291,30 @@ export function filterTracksByYear(list, year) {
   return list.filter((track) => track.year === year)
 }
 
-export function listProfileTracks(target, { year, sort = 'date', cursor, includeHidden = false } = {}) {
+export function listProfileTracks(
+  target,
+  { year, sort = 'date', cursor, includeHidden = false, filters = {} } = {}
+) {
   const all = publicTracksOf(target)
-  const filtered = filterTracksByYear(all, year)
-  const sortMode = sort === 'length' ? 'length' : 'date'
-  const sorted = [...filtered].sort((a, b) => {
-    if (sortMode === 'length') {
-      const diff = b.distanceKm - a.distanceKm
-      if (diff) return diff
-    }
-    const dateDiff = b.sortDateMs - a.sortDateMs
-    if (dateDiff) return dateDiff
-    return String(b.createdAt).localeCompare(String(a.createdAt))
-  })
+  const byYear = filterTracksByYear(all, year)
+  // Фильтры сложности/диапазонов применяем до пагинации и сортировки
+  const filtered = applyTrackListFilters(byYear, { ...filters, sort: 'date' })
+  const sortMode =
+    sort === 'length' || sort === 'difficulty_asc' || sort === 'difficulty_desc'
+      ? sort
+      : 'date'
+  const sorted =
+    sortMode === 'difficulty_asc' || sortMode === 'difficulty_desc'
+      ? sortTracksByDifficulty(filtered, sortMode === 'difficulty_desc' ? 'desc' : 'asc')
+      : [...filtered].sort((a, b) => {
+          if (sortMode === 'length') {
+            const diff = b.distanceKm - a.distanceKm
+            if (diff) return diff
+          }
+          const dateDiff = b.sortDateMs - a.sortDateMs
+          if (dateDiff) return dateDiff
+          return String(b.createdAt).localeCompare(String(a.createdAt))
+        })
   const offset = decodeCursor(cursor)
   const limit = PROFILE_TRACKS_PAGE_SIZE
   const page = sorted.slice(offset, offset + limit)

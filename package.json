@@ -2,6 +2,9 @@
   "name": "mountain-tracks",
   "type": "module",
   "private": true,
+  "imports": {
+    "#shared/*": "./shared/*.js"
+  },
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",
@@ -12,6 +15,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:import": "node scripts/import-json-to-db.ts",
     "db:backfill-geometry": "node scripts/backfill-track-geometry.ts",
+    "difficulty:backfill": "node scripts/backfill-track-difficulty.ts",
     "test": "node --test"
   },
   "dependencies": {

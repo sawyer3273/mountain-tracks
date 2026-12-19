@@ -3,6 +3,10 @@ import { naismithMinutes } from '#shared/utils/trackCalories'
 import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { formatTrackDate } from '#shared/utils/trackDate'
 import {
+  difficultyGradationText,
+  normalizeDifficultyTrackFields
+} from '#shared/utils/trackDifficulty'
+import {
   TRACK_DESCRIPTION_MAX_LENGTH,
   validateTrackSlug
 } from '#shared/utils/trackSlug'
@@ -101,6 +105,118 @@ const movingTimeText = computed(() => {
 const kcalText = computed(() => {
   const kcal = Number(track.value?.kcal)
   return Number.isFinite(kcal) && kcal > 0 ? `≈ ${kcalFormat.format(kcal)} ккал` : ''
+})
+
+const decimalFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+function isFiniteNumber(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+}
+
+function formatMetersValue(value) {
+  return isFiniteNumber(value) ? `${metersFormat.format(Number(value))} м` : '—'
+}
+
+function formatPercentValue(value) {
+  return isFiniteNumber(value) ? `${decimalFormat.format(Number(value))}%` : '—'
+}
+
+function formatNumberValue(value) {
+  return isFiniteNumber(value) ? decimalFormat.format(Number(value)) : '—'
+}
+
+const difficultyInfo = computed(() => {
+  const current = track.value
+  if (!current) return null
+
+  return {
+    ...normalizeDifficultyTrackFields(current),
+    difficultyBreakdown: current.difficultyBreakdown ?? null
+  }
+})
+const difficultyStatus = computed(() => difficultyInfo.value?.difficultyStatus ?? null)
+const difficultyGradation = computed(() =>
+  difficultyStatus.value === 'ok' ? difficultyGradationText() : ''
+)
+const difficultyStateText = computed(() => {
+  switch (difficultyStatus.value) {
+    case 'no_elevation':
+      return 'В GPX нет данных о высоте, поэтому сложность не оценивается.'
+    case 'too_short':
+      return 'Трек короче 1 км — для него оценка сложности не считается.'
+    case 'no_relief':
+      return 'На треке нет заметного перепада высоты — сложность не оценивается.'
+    case 'error':
+      return 'Не удалось посчитать сложность по GPX-файлу.'
+    case null:
+      return 'Оценка сложности ещё не рассчитана.'
+    default:
+      return ''
+  }
+})
+const difficultyMetrics = computed(() => {
+  const info = difficultyInfo.value
+  if (!info || info.difficultyStatus !== 'ok') return []
+
+  return [
+    { label: 'Максимальная высота', value: formatMetersValue(info.maxElevationM) },
+    { label: 'Минимальная высота', value: formatMetersValue(info.minElevationM) },
+    { label: 'Перепад высот', value: formatMetersValue(info.elevationRangeM) },
+    { label: 'Средний уклон', value: formatPercentValue(info.avgSlopePct) },
+    { label: 'Максимальный уклон', value: formatPercentValue(info.maxSlopePct) },
+    { label: 'Круче 20%', value: formatPercentValue(info.steepSharePct) },
+    { label: 'Круче 35%', value: formatPercentValue(info.steepShare35Pct) },
+    { label: 'Крутой спуск (круче 30%)', value: formatPercentValue(info.steepDescentSharePct) },
+    { label: 'Набор на километр', value: `${formatNumberValue(info.ascentPerKm)} м/км` },
+    { label: 'Оценка времени', value: `${formatNumberValue(info.estimatedTimeH)} ч` }
+  ]
+})
+const difficultyBreakdownRows = computed(() => {
+  const current = track.value
+  const info = difficultyInfo.value
+  const breakdown = info?.difficultyBreakdown
+  if (!breakdown) return []
+
+  const ascentEffort = isFiniteNumber(current?.ascentM)
+    ? Number(current.ascentM) / 100
+    : null
+
+  return [
+    {
+      label: 'Километры-усилия',
+      value: `${formatNumberValue(breakdown.effortKm)} км`,
+      hint:
+        `Длина ${formatNumberValue(current?.distanceKm)} км + набор ` +
+        `${formatMetersValue(current?.ascentM)} / 100 = ` +
+        `${formatNumberValue(breakdown.effortKm)} км-усилий` +
+        (isFiniteNumber(ascentEffort)
+          ? ` (набор даёт ${formatNumberValue(ascentEffort)} км)`
+          : '') +
+        '. 100 м набора приравнены к 1 км горизонтали.'
+    },
+    {
+      label: 'Крутизна',
+      value: `+${formatNumberValue(breakdown.steepBonus)}`,
+      hint:
+        `Доля пути с уклоном круче 20% — ${formatPercentValue(info?.steepSharePct)}. ` +
+        'Каждые 10% такого пути дают +1 балл (максимум +10). ' +
+        'Уклон считается на скользящем окне около 100 м.'
+    },
+    {
+      label: 'Высота',
+      value: `+${formatNumberValue(breakdown.altitudeBonus)}`,
+      hint:
+        `Максимальная высота — ${formatMetersValue(info?.maxElevationM)}. ` +
+        'За каждые 500 м выше 2500 м начисляется +2 балла.'
+    },
+    {
+      label: 'Крутые спуски',
+      value: `+${formatNumberValue(breakdown.descentBonus)}`,
+      hint:
+        `Доля пути со спуском круче 30% — ${formatPercentValue(info?.steepDescentSharePct)}. ` +
+        'Каждые 10% такого пути дают +0,5 балла (максимум +5).'
+    }
+  ]
 })
 const trackDateText = computed(() =>
   formatTrackDate(track.value).replace(/ \(дата загрузки\)$/, '')
@@ -454,6 +570,51 @@ useHead(() => ({
         </div>
       </section>
 
+      <section v-if="difficultyInfo" class="track-panel track-difficulty" aria-labelledby="track-difficulty-title">
+        <div class="track-panel__head">
+          <h2 id="track-difficulty-title" class="track-panel__title">Сложность</h2>
+          <div v-if="difficultyStatus === 'ok'" class="track-difficulty__head">
+            <span class="track-difficulty__gradation">{{ difficultyGradation }}</span>
+            <DifficultyBadge :track="track" />
+          </div>
+        </div>
+
+        <template v-if="difficultyStatus === 'ok'">
+          <dl class="track-difficulty__metrics">
+            <div
+              v-for="metric in difficultyMetrics"
+              :key="metric.label"
+              class="track-difficulty__metric"
+            >
+              <dt>{{ metric.label }}</dt>
+              <dd>{{ metric.value }}</dd>
+            </div>
+          </dl>
+
+          <div v-if="difficultyBreakdownRows.length" class="track-difficulty__breakdown">
+            <h3 class="track-difficulty__subtitle">Из чего сложился балл</h3>
+            <ul class="track-difficulty__breakdown-list">
+              <li
+                v-for="row in difficultyBreakdownRows"
+                :key="row.label"
+                class="track-difficulty__breakdown-item"
+                :title="row.hint"
+              >
+                <span>{{ row.label }}</span>
+                <strong>{{ row.value }}</strong>
+              </li>
+            </ul>
+          </div>
+
+          <p class="track-difficulty__disclaimer">
+            Оценка по профилю трека, не категория сложности. Учитываются длина, набор высоты,
+            крутизна и доля крутых участков, высота над уровнем моря и крутые спуски. Точность
+            зависит от качества GPS-высот в GPX.
+          </p>
+        </template>
+
+        <p v-else class="track-panel__empty">{{ difficultyStateText }}</p>
+      </section>
 
       <section v-if="track.description || viewer.isOwner" class="track-panel">
         <div class="track-panel__head">
@@ -866,6 +1027,99 @@ useHead(() => ({
   line-height: 1.2;
 }
 
+.track-difficulty__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.track-difficulty__gradation {
+  color: var(--stone);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.track-difficulty__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.track-difficulty__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.track-difficulty__metric dt {
+  color: var(--stone);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.track-difficulty__metric dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.track-difficulty__breakdown {
+  margin-top: 14px;
+}
+
+.track-difficulty__subtitle {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.track-difficulty__breakdown-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track-difficulty__breakdown-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  cursor: help;
+}
+
+.track-difficulty__breakdown-item span {
+  color: var(--stone);
+  text-decoration: underline dotted var(--topo);
+  text-underline-offset: 3px;
+}
+
+.track-difficulty__breakdown-item strong {
+  font-weight: 800;
+}
+
+.track-difficulty__disclaimer {
+  margin: 12px 0 0;
+  color: var(--stone);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .track-panel {
   padding: 16px;
   border: 1px solid var(--line-soft);
@@ -1076,6 +1330,18 @@ useHead(() => ({
 
   .track-stat__value {
     font-size: 16px;
+  }
+
+  .track-difficulty__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .track-difficulty__metric {
+    padding: 9px 10px;
+  }
+
+  .track-difficulty__metric dd {
+    font-size: 14px;
   }
 
   .track-panel {

@@ -3,6 +3,10 @@
 // на вход подаются сегменты [lon, lat, ele], на выходе — готовые точки для графика.
 // Библиотек для графиков не нужно: SVG рисует app/components/ElevationProfile.vue.
 
+// Относительный путь: модуль импортируют и обычные Node-тесты, где алиас #shared
+// из Nuxt не разрешается
+import { DIFFICULTY_SLOPE } from '../../shared/utils/trackDifficulty.js'
+
 // Радиус Земли в километрах — как в app/utils/gpx.js: длина в списке и на графике
 // должна считаться одинаково
 const EARTH_RADIUS_KM = 6371.0088
@@ -39,8 +43,10 @@ function collectSeries(segments) {
   const series = []
   let distanceKm = 0
   let withElevation = 0
+  const list = Array.isArray(segments) ? segments : []
 
-  for (const segment of segments ?? []) {
+  for (let segmentIndex = 0; segmentIndex < list.length; segmentIndex++) {
+    const segment = list[segmentIndex]
     if (!Array.isArray(segment)) continue
 
     for (let i = 0; i < segment.length; i++) {
@@ -52,7 +58,13 @@ function collectSeries(segments) {
       const elevation = Number.isFinite(point[2]) ? point[2] : null
       if (elevation !== null) withElevation += 1
 
-      series.push({ distanceKm, elevationM: elevation, lat: point[1], lon: point[0] })
+      series.push({
+        distanceKm,
+        elevationM: elevation,
+        lat: point[1],
+        lon: point[0],
+        segmentIndex
+      })
     }
   }
 
@@ -187,6 +199,70 @@ export function elevationStats(points, noiseM = ELEVATION_NOISE_M) {
   }
 
   return { ascentM, descentM, maxM, minM }
+}
+
+// Участки профиля, где уклон круче порога сложности. Окно и порог берём из
+// общего DIFFICULTY_SLOPE, чтобы подсветка не расходилась с серверным баллом.
+// Возвращаем непрерывные цепочки точек профиля — по ним рисуется цветная линия
+export function steepProfileRuns(points, options = {}) {
+  const {
+    steepSlopePct = DIFFICULTY_SLOPE.steepPct,
+    maxWindowM = DIFFICULTY_SLOPE.windowM,
+    minWindowM = DIFFICULTY_SLOPE.minWindowM
+  } = options
+  const runs = []
+
+  if (!Array.isArray(points) || points.length < 2) return runs
+
+  const segmentOf = (point) => point?.segmentIndex ?? 0
+  let current = null
+
+  for (let i = 1; i < points.length; i++) {
+    const previous = points[i - 1]
+    const end = points[i]
+
+    if (
+      !Number.isFinite(previous?.elevationM) ||
+      !Number.isFinite(end?.elevationM) ||
+      segmentOf(previous) !== segmentOf(end)
+    ) {
+      current = null
+      continue
+    }
+
+    // Самая дальняя точка в пределах окна, но не дальше разрыва сегмента —
+    // тот же принцип, что в server/utils/trackDifficulty.js
+    const endDistanceM = end.distanceKm * 1000
+    let startIndex = i - 1
+
+    while (
+      startIndex > 0 &&
+      segmentOf(points[startIndex - 1]) === segmentOf(end) &&
+      endDistanceM - points[startIndex - 1].distanceKm * 1000 <= maxWindowM
+    ) {
+      startIndex -= 1
+    }
+
+    const windowM = endDistanceM - points[startIndex].distanceKm * 1000
+    if (!(windowM >= minWindowM)) {
+      current = null
+      continue
+    }
+
+    const slopePct = ((end.elevationM - points[startIndex].elevationM) / windowM) * 100
+
+    if (Math.abs(slopePct) > steepSlopePct) {
+      if (!current) {
+        current = [previous]
+        runs.push(current)
+      }
+      current.push(end)
+    } else {
+      current = null
+    }
+  }
+
+  return runs
 }
 
 // Профиль высоты целиком: available: false — высоты нет у большинства точек,

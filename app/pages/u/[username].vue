@@ -85,6 +85,7 @@ const statsLoading = ref(false)
 const activity = computed(() => pageData.value?.activity ?? null)
 const trackSort = ref('date')
 const trackYear = ref('all')
+const trackDifficulty = ref([])
 const tracksData = ref({ tracks: [], total: 0, years: [], nextCursor: null })
 const pendingTracks = ref([])
 const privateTracks = ref([])
@@ -99,6 +100,7 @@ function applyPageData(data) {
   statsYear.value = 'all'
   trackSort.value = 'date'
   trackYear.value = 'all'
+  trackDifficulty.value = []
   stats.value = data?.stats ?? null
   tracksData.value = data?.tracks ?? { tracks: [], total: 0, years: [], nextCursor: null }
   pendingTracks.value = tracksData.value.pendingTracks ?? []
@@ -123,10 +125,16 @@ async function loadStats() {
   statsLoading.value = false
 }
 
+function onTrackDifficultyChange(levels) {
+  trackDifficulty.value = Array.isArray(levels) ? levels : []
+  loadTracks()
+}
+
 async function loadTracks() {
   tracksLoading.value = true
   const query = new URLSearchParams({ profile: '1', sort: trackSort.value })
   if (trackYear.value !== 'all') query.set('year', trackYear.value)
+  if (trackDifficulty.value.length) query.set('difficulty', trackDifficulty.value.join(','))
   const data = await fetchJson(`${baseUrl.value}/tracks?${query.toString()}`)
   if (!data?.__failed) {
     tracksData.value = { ...data, tracks: Array.isArray(data.tracks) ? data.tracks : [] }
@@ -143,6 +151,7 @@ async function loadMoreTracks() {
     cursor: tracksData.value.nextCursor
   })
   if (trackYear.value !== 'all') query.set('year', trackYear.value)
+  if (trackDifficulty.value.length) query.set('difficulty', trackDifficulty.value.join(','))
   const data = await fetchJson(`${baseUrl.value}/tracks?${query.toString()}`)
   if (!data?.__failed) {
     tracksData.value = {
@@ -516,13 +525,26 @@ useHead(() => ({
               <select v-model="trackSort" :disabled="tracksLoading" @change="loadTracks">
                 <option value="date">По дате</option>
                 <option value="length">По длине</option>
+                <option value="difficulty_asc">Сложность: по возрастанию</option>
+                <option value="difficulty_desc">Сложность: по убыванию</option>
               </select>
             </label>
           </div>
         </div>
 
+        <div class="profile-difficulty">
+          <span class="profile-difficulty__label">Сложность</span>
+          <TrackFilters
+            :levels="trackDifficulty"
+            :show-sort="false"
+            @update:levels="onTrackDifficultyChange"
+          />
+        </div>
+
         <p v-if="tracksLoading" class="profile-panel__hint">Загружаем походы…</p>
-        <p v-else-if="!tracksData.tracks.length" class="profile-panel__empty">Пока нет походов</p>
+        <p v-else-if="!tracksData.tracks.length" class="profile-panel__empty">
+          {{ trackDifficulty.length ? 'Нет походов с выбранной сложностью' : 'Пока нет походов' }}
+        </p>
         <div v-else class="profile-track-grid">
           <ProfileTrackCard
             v-for="track in tracksData.tracks"
@@ -1037,6 +1059,19 @@ useHead(() => ({
   background: var(--surface);
   color: var(--night);
   font: 600 12px/1.2 var(--f);
+}
+
+.profile-difficulty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.profile-difficulty__label {
+  color: var(--stone);
+  font-size: 12px;
 }
 
 .profile-track-grid {

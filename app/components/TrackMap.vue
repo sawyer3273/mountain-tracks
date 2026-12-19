@@ -19,9 +19,11 @@ import {
   bboxFromLeafletBounds,
   trackLabelText
 } from '#shared/utils/trackView'
+import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useAllTracksMode } from '~/composables/useAllTracksMode'
 import { useMapHandoff } from '~/composables/useMapHandoff'
+import { useTrackListFilters } from '~/composables/useTrackListFilters'
 import { useTrackUpload } from '~/composables/useTrackUpload'
 import { useTracksInView } from '~/composables/useTracksInView'
 import { buildHeatPoints } from '~/utils/heatPoints'
@@ -326,6 +328,13 @@ const searchResults = ref([])
 const searchTotal = ref(0)
 const isSearching = ref(false)
 const searchError = ref('')
+// Фильтры списка: выбранные уровни сложности и сортировка. Работают и для
+// своих/чужих треков на карте, и для результатов поиска; живут в адресе
+const {
+  levels: difficultyFilter,
+  sort: listSort,
+  filters: listFilters
+} = useTrackListFilters()
 let searchTimer = null
 // Номер запроса: ответ на устаревший запрос не должен перебить свежий
 let searchRequestId = 0
@@ -334,16 +343,28 @@ const trimmedQuery = computed(() => searchQuery.value.trim())
 const isSearchActive = computed(() => Boolean(trimmedQuery.value))
 
 // Список в панели: найденное на сервере или то, что сейчас на карте
-const listedTracks = computed(() =>
+const rawListedTracks = computed(() =>
   isSearchActive.value ? searchResults.value : displayedTracks.value
 )
+const listedTracks = computed(() => applyTrackListFilters(rawListedTracks.value, listFilters.value))
 
-// Группы по годам: список уже отсортирован по дате, поэтому треки одного года идут
-// подряд, а треки без даты оказываются в группе с year: null в конце
-const listedTrackGroups = computed(() => groupTracksByYear(listedTracks.value))
+// Группы по годам: при сортировке по дате треки одного года идут подряд.
+// При сортировке по сложности годы перемешиваются, поэтому показываем один
+// плоский список без заголовков годов
+const listedTrackGroups = computed(() => {
+  if (listSort.value !== 'date') {
+    return listedTracks.value.length
+      ? [{ key: 'difficulty', year: null, tracks: listedTracks.value }]
+      : []
+  }
 
-// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
-const showListedTrackYears = computed(() => listedTrackGroups.value.length > 1)
+  return groupTracksByYear(listedTracks.value)
+})
+
+// Заголовки годов нужны, только когда групп больше одной и список по дате
+const showListedTrackYears = computed(
+  () => listSort.value === 'date' && listedTrackGroups.value.length > 1
+)
 
 // Заголовок панели: в результатах поиска видно сам запрос
 const listedTracksTitle = computed(() => {
@@ -366,6 +387,13 @@ const activeListId = computed(() => {
 const listedTracksEmptyText = computed(() => {
   if (searchError.value) return ''
   if (!isSearchActive.value) {
+    if (
+      difficultyFilter.value.length &&
+      rawListedTracks.value.length &&
+      !listedTracks.value.length
+    ) {
+      return 'Нет треков с выбранной сложностью'
+    }
     if (isAllTracksMode.value) {
       if (isAllZoomTooLow.value) return 'Приблизьте карту, чтобы увидеть треки всех пользователей'
       if (isAllTracksLoading.value) return 'Загружаем треки…'
@@ -2600,6 +2628,18 @@ onBeforeUnmount(() => {
                 <dt>Набор высоты</dt>
                 <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
               </div>
+              <div
+                v-if="
+                  selectedTrack.difficultyLevel ||
+                  selectedTrack.difficultyStatus === 'error' ||
+                  selectedTrack.difficultyStatus === null ||
+                  selectedTrack.difficultyStatus === undefined
+                "
+                class="track-map__stat"
+              >
+                <dt>Сложность</dt>
+                <dd><DifficultyBadge :track="selectedTrack" /></dd>
+              </div>
               <div class="track-map__stat">
                 <dt>Время в движении</dt>
                 <dd>{{ formatMovingTime(selectedTrack) }}</dd>
@@ -2678,6 +2718,10 @@ onBeforeUnmount(() => {
               >
               <p v-if="searchError" class="track-map__error" role="alert">{{ searchError }}</p>
             </template>
+            <TrackFilters
+              v-model:levels="difficultyFilter"
+              v-model:sort="listSort"
+            />
           </template>
   
           <template #footer>

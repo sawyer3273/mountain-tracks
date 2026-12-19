@@ -1,5 +1,6 @@
 <script setup>
-import { buildElevationProfile } from '~/utils/elevationProfile'
+import { DIFFICULTY_SLOPE } from '#shared/utils/trackDifficulty'
+import { buildElevationProfile, steepProfileRuns } from '~/utils/elevationProfile'
 
 // Профиль высоты трека на SVG: без сторонних библиотек для графиков.
 // Сам график рисуется и на сервере (данные — обычные числа), а к window и
@@ -122,6 +123,29 @@ const linePath = computed(() =>
     .map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)},${point.y.toFixed(1)}`)
     .join(' ')
 )
+
+// Крутые участки: те же окно и порог, что в оценке сложности. Отрезки идут
+// поверх линии другим цветом, поэтому подъём читается без наведения
+const steepPaths = computed(() => {
+  const runs = steepProfileRuns(profile.value.points)
+  if (!runs.length) return []
+
+  const { left, right, top, bottom } = plot.value
+  const { totalKm } = profile.value
+  const spanX = Math.max(totalKm, 1e-6)
+  const spanY = Math.max(domain.value.max - domain.value.min, 1e-6)
+
+  return runs.map((run) =>
+    run
+      .map((point, index) => {
+        const x = left + (point.distanceKm / spanX) * (right - left)
+        const y = bottom - ((point.elevationM - domain.value.min) / spanY) * (bottom - top)
+
+        return `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`
+      })
+      .join(' ')
+  )
+})
 
 // Заливка под линией: та же линия плюс подъём по низу графика
 const areaPath = computed(() => {
@@ -398,6 +422,12 @@ onBeforeUnmount(() => {
 
           <path class="elevation__area" :d="areaPath" />
           <path class="elevation__line" :d="linePath" />
+          <path
+            v-for="(path, index) in steepPaths"
+            :key="`steep-${index}`"
+            class="elevation__steep"
+            :d="path"
+          />
 
           <!-- Ось X: деления в километрах, единица измерения — у последнего -->
           <line
@@ -489,6 +519,11 @@ onBeforeUnmount(() => {
         </svg>
       </div>
 
+      <p v-if="steepPaths.length" class="elevation__legend">
+        <span class="elevation__legend-swatch" aria-hidden="true"></span>
+        Участки круче {{ DIFFICULTY_SLOPE.steepPct }}%
+      </p>
+
       <dl class="elevation__totals">
         <div class="elevation__total">
           <dt>Набор высоты</dt>
@@ -554,6 +589,36 @@ onBeforeUnmount(() => {
 .elevation__area {
   fill: var(--elevation-area, rgba(217, 72, 15, 0.16));
   stroke: none;
+}
+
+/* Крутые подъёмы и спуски: поверх основной линии, чтобы их было видно и на
+   оранжевом своём треке, и на синем чужом */
+.elevation__steep {
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.elevation__legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--stone);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.elevation__legend-swatch {
+  width: 18px;
+  height: 3px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--danger);
 }
 
 .elevation__grid {

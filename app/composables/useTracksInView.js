@@ -14,6 +14,7 @@ import {
   resolveMinZoom,
   viewRequestKey
 } from '../../shared/utils/trackView.js'
+import { normalizeDifficultyTrackFields } from '../../shared/utils/trackDifficulty.js'
 
 // Треки всех пользователей в видимой области карты: запрос по bbox с запасом по
 // краям, пауза при движении карты, отмена устаревших запросов и два кэша —
@@ -185,8 +186,24 @@ export function normalizeViewPayload(payload) {
       bbox: normalizeBbox(value.bbox, lines)
     }
 
-    // Добавочные поля владельца — только когда сервер их прислал, чтобы не
-    // менять форму старых ответов и тестов
+    // Добавочные поля владельца и сложности — только когда сервер их прислал,
+    // чтобы не менять форму старых ответов и тестов
+    if (
+      'difficultyStatus' in value ||
+      'difficultyLevel' in value ||
+      'difficultyScore' in value ||
+      'difficultyUpdatedAt' in value
+    ) {
+      Object.assign(
+        item,
+        normalizeDifficultyTrackFields({
+          ...value,
+          distanceKm: item.distanceKm,
+          ascentM: item.ascentM
+        }),
+        { difficultyBreakdown: value.difficultyBreakdown ?? null }
+      )
+    }
     if (typeof value.slug === 'string' && value.slug) item.slug = value.slug
     if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
       item.ownerUsername = value.ownerUsername

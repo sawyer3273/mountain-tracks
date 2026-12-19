@@ -16,6 +16,7 @@ import {
   bboxFromMaplibreBounds,
   trackLabelText
 } from '#shared/utils/trackView'
+import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
 import {
   COMMENT_POINT_SNAP_M,
   COMMENT_TARGET_POINT,
@@ -26,6 +27,7 @@ import {
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useAllTracksMode } from '~/composables/useAllTracksMode'
 import { useMapHandoff } from '~/composables/useMapHandoff'
+import { useTrackListFilters } from '~/composables/useTrackListFilters'
 import { useTrackUpload } from '~/composables/useTrackUpload'
 import { useTracksInView } from '~/composables/useTracksInView'
 import {
@@ -142,6 +144,13 @@ const isMapReady = ref(false)
 const tracks = ref([])
 const selectedId = ref(null)
 const search = ref('')
+// Фильтры списка: те же чипы сложности и сортировка, что на обычной карте;
+// хранятся в адресе страницы, поэтому переживают переключение 2D/3D
+const {
+  levels: difficultyFilter,
+  sort: listSort,
+  filters: listFilters
+} = useTrackListFilters()
 
 // Комментарии к точкам выбранного трека: сводка, маркеры и открытая панель
 const { summaries: commentSummaries, summaryOf, loadSummary } = useTrackComments()
@@ -295,7 +304,7 @@ const trackFeatures = computed(() => ({
 
 // Список под картой: поиск по названию виден всегда — короткий список он не портит,
 // а искать название проще полем, чем глазами
-const visibleTracks = computed(() => {
+const searchedTracks = computed(() => {
   const query = search.value.trim().toLowerCase()
 
   if (!query) return sortedTracks.value
@@ -307,12 +316,27 @@ const visibleTracks = computed(() => {
   )
 })
 
-// Список сбоку от карты: тот же блок, что и на обычной карте (components/TrackList.vue),
-// с той же группировкой по годам — в 3D список выглядит так же
-const trackGroups = computed(() => groupTracksByYear(visibleTracks.value))
+const visibleTracks = computed(() =>
+  applyTrackListFilters(searchedTracks.value, listFilters.value)
+)
 
-// Заголовки годов нужны, только когда групп больше одной: иначе это просто список
-const showGroupTitles = computed(() => trackGroups.value.length > 1)
+// Список сбоку от карты: тот же блок, что и на обычной карте (components/TrackList.vue),
+// с той же группировкой по годам — в 3D список выглядит так же. При сортировке
+// по сложности годы перемешиваются, поэтому список идёт без заголовков
+const trackGroups = computed(() => {
+  if (listSort.value !== 'date') {
+    return visibleTracks.value.length
+      ? [{ key: 'difficulty', year: null, tracks: visibleTracks.value }]
+      : []
+  }
+
+  return groupTracksByYear(visibleTracks.value)
+})
+
+// Заголовки годов нужны, только когда групп больше одной и список по дате
+const showGroupTitles = computed(
+  () => listSort.value === 'date' && trackGroups.value.length > 1
+)
 
 // «✎» правки названия есть только у своих треков: чужие не трогаем,
 // как и на обычной карте
@@ -329,6 +353,15 @@ const panelTitle = computed(() => {
 
 // Поиск не нашёл ничего: подсказка вместо пустого списка
 const emptyListText = computed(() => {
+  if (
+    difficultyFilter.value.length &&
+    !search.value.trim() &&
+    searchedTracks.value.length &&
+    !visibleTracks.value.length
+  ) {
+    return 'Нет треков с выбранной сложностью'
+  }
+
   if (isAllTracksMode.value) {
     if (isViewZoomTooLow.value) return 'Приблизьте карту, чтобы увидеть треки всех пользователей'
     if (isViewLoading.value) return 'Загружаем треки…'
@@ -2284,6 +2317,18 @@ onBeforeUnmount(() => {
               <dt>Набор</dt>
               <dd>{{ formatAscent(selectedTrack.ascentM) }}</dd>
             </div>
+            <div
+              v-if="
+                selectedTrack.difficultyLevel ||
+                selectedTrack.difficultyStatus === 'error' ||
+                selectedTrack.difficultyStatus === null ||
+                selectedTrack.difficultyStatus === undefined
+              "
+              class="all-tracks-3d__stat"
+            >
+              <dt>Сложность</dt>
+              <dd><DifficultyBadge :track="selectedTrack" /></dd>
+            </div>
             <!-- Калорий нет без веса в профиле: строку тогда не показываем -->
             <div v-if="selectedKcal" class="all-tracks-3d__stat">
               <dt>Калории</dt>
@@ -2359,6 +2404,10 @@ onBeforeUnmount(() => {
               placeholder="Поиск по названию (все пользователи)"
               aria-label="Поиск по названию трека"
             >
+            <TrackFilters
+              v-model:levels="difficultyFilter"
+              v-model:sort="listSort"
+            />
           </template>
 
           <!-- Калорий нет ни у одной строки: без веса в профиле их не посчитать -->

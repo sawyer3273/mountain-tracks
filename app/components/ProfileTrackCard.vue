@@ -23,6 +23,16 @@ const statusLabel = computed(() => {
   if (props.status === 'private') return 'Приватный'
   return ''
 })
+
+// Бейдж сложности не показываем для треков без высоты/коротких/плоских:
+// у них оценки нет, а причина видна на странице трека
+const showDifficulty = computed(() => {
+  const status = props.track?.difficultyStatus
+
+  return Boolean(
+    props.track?.difficultyLevel || status === 'error' || status === null || status === undefined
+  )
+})
 </script>
 
 <template>
@@ -70,6 +80,10 @@ const statusLabel = computed(() => {
         <div>
           <dt>Набор</dt>
           <dd>{{ metersFormat.format(Number(track.ascentM) || 0) }} м</dd>
+        </div>
+        <div v-if="showDifficulty" class="profile-track-card__difficulty">
+          <dt>Сложность</dt>
+          <dd><DifficultyBadge :track="track" compact /></dd>
         </div>
         <div>
           <dt>Фото</dt>
@@ -193,5 +207,13 @@ const statusLabel = computed(() => {
   margin: 0;
   font-size: 13px;
   font-weight: 700;
+}
+
+.profile-track-card__difficulty {
+  min-width: 0;
+}
+
+.profile-track-card__difficulty dd {
+  margin-top: 2px;
 }
 </style>

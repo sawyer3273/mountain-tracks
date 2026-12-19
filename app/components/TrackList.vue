@@ -55,6 +55,17 @@ function canManageTrack(track) {
   return Boolean(currentUserId.value) && track.ownerId === currentUserId.value
 }
 
+// Сложность в списке выносим отдельной строкой под метриками. Бейдж рисуем
+// только когда есть уровень или состояние «считается»/«ошибка»: у коротких
+// и плоских треков строки сложности нет, как и на странице трека
+function showDifficulty(track) {
+  const status = track?.difficultyStatus
+
+  return Boolean(
+    track?.difficultyLevel || status === 'error' || status === null || status === undefined
+  )
+}
+
 // Страница трека живёт по slug; старые строки без slug открываем на карте
 function trackPageLink(track) {
   const slug = String(track?.slug ?? '').trim()
@@ -285,6 +296,15 @@ watch(
                     <span v-if="formatKcal(track)" class="track-map__kcal" :title="KCAL_HINT">
                       · {{ formatKcal(track) }}
                     </span>
+                  </span>
+                  <!-- Сложность всегда с новой строки: карточка не сжимается, а бейдж
+                       с подсказкой доступен при наведении (клик по нему выбирает трек) -->
+                  <span
+                    v-if="showDifficulty(track)"
+                    class="track-map__item-difficulty"
+                    @click.stop="emit('select', track)"
+                  >
+                    <DifficultyBadge class="track-map__difficulty" :track="track" compact />
                   </span>
                   <span
                     v-if="track.participationStatus === 'pending'"
@@ -620,8 +640,28 @@ watch(
 }
 
 .track-map__item-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   color: var(--stone);
   font-size: 13px;
+}
+
+/* Бейдж сложности в строке: всегда отдельной строкой под метриками. Своя
+   область клика и наведения нужна, чтобы работала подсказка с метриками */
+.track-map__item-difficulty {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  min-width: 0;
+  margin-top: 2px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.track-map__difficulty {
+  margin-left: 0;
 }
 
 /* Дата похода в карточке: чуть темнее метрик, чтобы строку было проще читать */
@@ -632,6 +672,11 @@ watch(
 .track-map__item--active .track-map__item-meta,
 .track-map__item--active .track-map__item-date {
   color: color-mix(in srgb, var(--night) 78%, var(--paper));
+}
+
+/* На лаймовой активной строке бейдж остаётся читаемым */
+.track-map__item--active .track-map__difficulty {
+  border-color: color-mix(in srgb, var(--night) 30%, transparent);
 }
 
 /* Владелец трека в результатах поиска: имя выделено цветом, как ссылка на человека */

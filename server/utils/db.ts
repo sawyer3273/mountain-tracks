@@ -4,6 +4,8 @@ import { dirname, resolve } from 'node:path'
 import Database from 'better-sqlite3'
 import { and, eq, gt, lt, ne, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+// Алиас #shared работает и в Nuxt, и в обычных Node-скриптах
+// (import-json-to-db, бэкфиллы) благодаря карте imports в package.json
 import {
   isReservedUsername,
   normalizeUsername,

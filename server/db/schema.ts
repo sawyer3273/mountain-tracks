@@ -142,6 +142,23 @@ export const tracks = sqliteTable(
     distanceKm: real('distance_km').notNull().default(0),
     ascentM: real('ascent_m').notNull().default(0),
     descentM: real('descent_m').notNull().default(0),
+    // Оценка сложности по профилю трека (server/utils/trackDifficulty.js):
+    // статус ok | no_elevation | too_short | no_relief | error, балл и уровень
+    // easy | medium | hard | extreme. null — трек ещё не пересчитан
+    difficultyStatus: text('difficulty_status'),
+    difficultyScore: real('difficulty_score'),
+    difficultyLevel: text('difficulty_level'),
+    maxElevationM: real('max_elevation_m'),
+    minElevationM: real('min_elevation_m'),
+    avgSlopePct: real('avg_slope_pct'),
+    maxSlopePct: real('max_slope_pct'),
+    steepSharePct: real('steep_share_pct'),
+    steepShare35Pct: real('steep_share35_pct'),
+    steepDescentSharePct: real('steep_descent_share_pct'),
+    estimatedTimeH: real('estimated_time_h'),
+    // Версия формулы и время последнего пересчёта (ISO UTC)
+    difficultyVersion: integer('difficulty_version'),
+    difficultyUpdatedAt: text('difficulty_updated_at'),
     movingTimeMin: real('moving_time_min'),
     // kcal — «всего» (с обменом покоя), kcalActive — без него
     kcal: real('kcal'),
@@ -187,6 +204,7 @@ export const tracks = sqliteTable(
     uniqueIndex('tracks_slug_unique').on(table.slug),
     index('tracks_user_id_idx').on(table.userId),
     index('tracks_started_at_idx').on(table.startedAt),
+    index('tracks_difficulty_level_idx').on(table.difficultyLevel, table.difficultyScore),
     index('tracks_bbox_idx').on(table.minLat, table.maxLat, table.minLon, table.maxLon)
   ]
 )

@@ -22,6 +22,10 @@ import {
   normalizeTrackVisibility
 } from '#shared/utils/trackVisibility'
 import {
+  applyTrackListFilters,
+  normalizeDifficultyTrackFields
+} from '#shared/utils/trackDifficulty'
+import {
   BBOX_DEFAULT_LIMIT,
   BBOX_MAX_LIMIT,
   LOD_LOW,
@@ -47,6 +51,8 @@ import {
   uniqueTrackSlug
 } from './trackSlug'
 import { computeTrackMetrics } from './trackMetrics'
+import { explainDifficulty } from './trackDifficulty'
+import { difficultyColumnsFromGpx } from './trackDifficultyStore'
 import {
   buildTrackGeometry,
   geometryColumns,
@@ -93,6 +99,24 @@ function geometryFieldsFromGpx(gpx) {
   return geometryColumns(buildTrackGeometry(gpx))
 }
 
+// Поля сложности для ответа API. Разбивку балла считаем той же функцией, что и
+// расчёт, — интерфейсу не нужно повторять коэффициенты в браузере
+function difficultyFieldsOf(row) {
+  const fields = normalizeDifficultyTrackFields(row)
+
+  if (fields.difficultyStatus === 'ok') {
+    fields.difficultyBreakdown = explainDifficulty({
+      distanceKm: Number(row.distanceKm) || 0,
+      ascentM: Number(row.ascentM) || 0,
+      maxElevationM: fields.maxElevationM,
+      steepSharePct: fields.steepSharePct,
+      steepDescentSharePct: fields.steepDescentSharePct
+    })
+  }
+
+  return fields
+}
+
 // Строка таблицы -> метаданные трека в том виде, в котором их знает остальной код.
 // Даты у треков прошлой версии могут быть пустыми, метрики калорий — отсутствовать
 function rowToTrack(row) {
@@ -118,6 +142,7 @@ function rowToTrack(row) {
     kcal: finiteOrNull(row.kcal),
     kcalActive: finiteOrNull(row.kcalActive),
     timeEstimated: row.timeEstimated === true,
+    ...difficultyFieldsOf(row),
     // Упрощённая линия: у треков прошлой версии её нет — посчитаем при первом
     // запросе обзора и запишем в базу
     coords: isValidOverviewCoords(coords) ? coords : null,
@@ -272,13 +297,14 @@ export function withTrackOwner(tracks, owner) {
 // Список метаданных пользователя, новые треки — первыми: по дате похода, а у треков
 // без неё — по дате записи (см. shared/utils/trackDate.js). Сюда же попадают чужие
 // треки, куда человек подал заявку или уже принят участником
-export async function list(userId) {
+export async function list(userId, filters = {}) {
   const rows = db.select().from(tracksTable).where(eq(tracksTable.userId, userId)).all()
   const own = rows.map(rowToTrack)
   const ownIds = rows.map((row) => row.id)
   const shared = sharedTracksOf(userId, ownIds)
+  const sorted = sortTracksByDate([...own, ...shared])
 
-  return sortTracksByDate([...own, ...shared]).map(toPublicMeta)
+  return applyTrackListFilters(sorted, filters).map(toPublicMeta)
 }
 
 // Сколько найденных строк отдаём: поиск идёт по всей базе, а в панель списка должно
@@ -302,6 +328,19 @@ const SEARCH_COLUMNS = {
   dateSource: tracksTable.dateSource,
   distanceKm: tracksTable.distanceKm,
   ascentM: tracksTable.ascentM,
+  difficultyStatus: tracksTable.difficultyStatus,
+  difficultyScore: tracksTable.difficultyScore,
+  difficultyLevel: tracksTable.difficultyLevel,
+  maxElevationM: tracksTable.maxElevationM,
+  minElevationM: tracksTable.minElevationM,
+  avgSlopePct: tracksTable.avgSlopePct,
+  maxSlopePct: tracksTable.maxSlopePct,
+  steepSharePct: tracksTable.steepSharePct,
+  steepShare35Pct: tracksTable.steepShare35Pct,
+  steepDescentSharePct: tracksTable.steepDescentSharePct,
+  estimatedTimeH: tracksTable.estimatedTimeH,
+  difficultyVersion: tracksTable.difficultyVersion,
+  difficultyUpdatedAt: tracksTable.difficultyUpdatedAt,
   movingTimeMin: tracksTable.movingTimeMin,
   kcal: tracksTable.kcal,
   kcalActive: tracksTable.kcalActive,
@@ -431,6 +470,19 @@ export async function tracksInBbox({
       startedAt: tracksTable.startedAt,
       distanceKm: tracksTable.distanceKm,
       ascentM: tracksTable.ascentM,
+      difficultyStatus: tracksTable.difficultyStatus,
+      difficultyScore: tracksTable.difficultyScore,
+      difficultyLevel: tracksTable.difficultyLevel,
+      maxElevationM: tracksTable.maxElevationM,
+      minElevationM: tracksTable.minElevationM,
+      avgSlopePct: tracksTable.avgSlopePct,
+      maxSlopePct: tracksTable.maxSlopePct,
+      steepSharePct: tracksTable.steepSharePct,
+      steepShare35Pct: tracksTable.steepShare35Pct,
+      steepDescentSharePct: tracksTable.steepDescentSharePct,
+      estimatedTimeH: tracksTable.estimatedTimeH,
+      difficultyVersion: tracksTable.difficultyVersion,
+      difficultyUpdatedAt: tracksTable.difficultyUpdatedAt,
       coords: coordsColumn,
       bbox: tracksTable.bbox,
       gpxPath: tracksTable.gpxPath
@@ -477,6 +529,7 @@ export async function tracksInBbox({
       startedAt: trackDateIso(row.startedAt),
       distanceKm: finiteOrNull(row.distanceKm) ?? 0,
       ascentM: finiteOrNull(row.ascentM) ?? 0,
+      ...difficultyFieldsOf(row),
       coords,
       bbox: isValidBbox(bbox) ? bbox : null
     })
@@ -552,6 +605,7 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
       startedAt: track.startedAt,
       distanceKm: track.distanceKm,
       ascentM: track.ascentM,
+      ...difficultyFieldsOf(track),
       coords: track.coords ?? [],
       bbox: track.bbox,
       participationStatus: track.participationStatus ?? null
@@ -662,6 +716,7 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
   // Упрощённая линия, LOD-версии и bbox для обзора всех треков: считаем один раз
   // при загрузке, чтобы карта не разбирала GPX заново на каждый запрос
   const geometry = geometryFieldsFromGpx(gpx)
+  const difficulty = difficultyColumnsFromGpx(gpx)
   const trackName = normalizeName(name)
 
   const track = {
@@ -681,6 +736,7 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     kcalActive: normalizeKcal(metrics?.kcalActive),
     timeEstimated: metrics?.timeEstimated === true,
     ...geometry,
+    ...difficulty,
     gpxPath: gpxRelativePath(userId, id),
     uploadedAt,
     createdAt: uploadedAt,
@@ -918,7 +974,8 @@ function metricsFields(gpx, weightKg) {
     kcal: normalizeKcal(metrics.kcal),
     kcalActive: normalizeKcal(metrics.kcalActive),
     timeEstimated: metrics.timeEstimated === true,
-    ...geometryFieldsFromGpx(gpx)
+    ...geometryFieldsFromGpx(gpx),
+    ...difficultyColumnsFromGpx(gpx)
   }
 }
 

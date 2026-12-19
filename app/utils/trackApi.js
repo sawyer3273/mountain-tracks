@@ -4,6 +4,7 @@
 // не скачивается и не разбирается: карта сразу получает сегменты.
 import { isTrackDateSource } from '#shared/utils/trackDate'
 import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
+import { normalizeDifficultyTrackFields } from '#shared/utils/trackDifficulty'
 
 // Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
@@ -48,6 +49,9 @@ function numberOrNull(value) {
 // считает карточка по сохранённым длине и набору высоты. Даты похода там тоже нет:
 // карточка покажет дату записи (createdAt)
 export function trackFromMeta(meta) {
+  const distanceKm = numberOrNull(meta.distanceKm ?? meta.lengthKm) ?? 0
+  const ascentM = numberOrNull(meta.ascentM) ?? 0
+
   return {
     id: meta.id,
     name: meta.name,
@@ -55,8 +59,10 @@ export function trackFromMeta(meta) {
     createdAt: meta.createdAt,
     startedAt: typeof meta.startedAt === 'string' ? meta.startedAt : null,
     dateSource: isTrackDateSource(meta.dateSource) ? meta.dateSource : null,
-    distanceKm: numberOrNull(meta.distanceKm ?? meta.lengthKm) ?? 0,
-    ascentM: numberOrNull(meta.ascentM) ?? 0,
+    distanceKm,
+    ascentM,
+    ...normalizeDifficultyTrackFields({ ...meta, distanceKm, ascentM }),
+    difficultyBreakdown: meta.difficultyBreakdown ?? null,
     movingTimeMin: numberOrNull(meta.movingTimeMin),
     kcal: numberOrNull(meta.kcal),
     kcalActive: numberOrNull(meta.kcalActive),
@@ -194,6 +200,8 @@ function overviewFromServer(value, ownerId = '') {
   // выбранного пользователя владелец известен из запроса
   const rowOwnerId = typeof value.ownerId === 'string' && value.ownerId ? value.ownerId : ownerId
 
+  const distanceKm = numberOrNull(value.distanceKm) ?? 0
+  const ascentM = numberOrNull(value.ascentM) ?? 0
   const result = {
     id: value.id,
     name: value.name,
@@ -201,8 +209,10 @@ function overviewFromServer(value, ownerId = '') {
     ownerName: typeof value.ownerName === 'string' ? value.ownerName : '',
     participationStatus: normalizeParticipantStatus(value.participationStatus),
     startedAt: typeof value.startedAt === 'string' ? value.startedAt : null,
-    distanceKm: numberOrNull(value.distanceKm) ?? 0,
-    ascentM: numberOrNull(value.ascentM) ?? 0,
+    distanceKm,
+    ascentM,
+    ...normalizeDifficultyTrackFields({ ...value, distanceKm, ascentM }),
+    difficultyBreakdown: value.difficultyBreakdown ?? null,
     lines,
     bbox: normalizeBbox(value.bbox, lines)
   }
