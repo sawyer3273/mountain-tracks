@@ -25,6 +25,7 @@ import {
 } from './common'
 import { getOAuthProviderConfig } from './config'
 import { isOAuthStateFormat } from './pkce'
+import { vkProvider } from './vk'
 import { yandexProvider } from './yandex'
 
 // Серверный поток OAuth: старт (state + PKCE + редирект к провайдеру), возврат
@@ -33,6 +34,7 @@ import { yandexProvider } from './yandex'
 // подтвердить владение email паролем. Токены провайдера нигде не сохраняются.
 
 const PROVIDERS = {
+  vk: vkProvider,
   yandex: yandexProvider
 }
 
