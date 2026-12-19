@@ -5,7 +5,9 @@ export default defineNuxtConfig({
   // Общие цветовые токены (палитра Трекаем) и шрифт Inter с осью opsz.
   // Google Fonts отдаёт кириллицу отдельным блоком @font-face с unicode-range,
   // поэтому русский текст набирается тем же Inter, что и латиница
-  css: ['~/assets/css/tokens.css'],
+  // map-photos.css — общие стили маркеров фото и попапа для обеих карт Leaflet
+  // (/map и страницы трека)
+  css: ['~/assets/css/tokens.css', '~/assets/css/map-photos.css'],
   app: {
     head: {
       link: [

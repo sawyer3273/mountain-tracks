@@ -137,6 +137,9 @@ const placedPhotos = computed(() =>
   props.photos.filter((photo) => photo.lat !== null && photo.lng !== null)
 )
 
+// Свитчер «Фото» общий с картой: скрытые снимки не показываем и в 3D-виде
+const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
+
 // Снимок, открытый на весь экран: null — модалка закрыта
 const lightboxPhoto = ref(null)
 // Крестик модалки: на него же переводим фокус при открытии
@@ -318,6 +321,9 @@ function createPhotoMarkers() {
 
   destroyPhotoMarkers()
 
+  // Фото скрыли свитчером — маркеров нет
+  if (!photosVisible.value) return
+
   for (const photo of placedPhotos.value) {
     const element = document.createElement('button')
 
@@ -345,13 +351,10 @@ function createPhotoMarkers() {
   }
 }
 
-// Фото могли догрузиться, пока окно открыто
-watch(
-  () => props.photos,
-  () => {
-    if (viewPrepared) createPhotoMarkers()
-  }
-)
+// Фото могли догрузиться или свитчер «Фото» переключили, пока окно открыто
+watch([() => props.photos, photosVisible], () => {
+  if (viewPrepared) createPhotoMarkers()
+})
 
 // --- Комментарии к точкам трека ---------------------------------------------
 // Сводка по треку — существующие точки с числом комментариев и привязка нового
@@ -809,6 +812,8 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   lockScroll()
   closeButtonEl.value?.focus()
+  // Сохранённый выбор свитчера «Фото» — до создания маркеров
+  readStoredPhotoVisibility()
 
   if (!hasTrack.value) {
     isLoading.value = false

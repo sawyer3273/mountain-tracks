@@ -684,7 +684,13 @@ useHead(() => ({
           </h2>
         </div>
         <ClientOnly>
-          <TrackMap2D ref="trackMapEl" :segments="segments" :name="track.name" />
+          <TrackMap2D
+            ref="trackMapEl"
+            :segments="segments"
+            :name="track.name"
+            :photos="photos"
+            @open-3d="is3dOpen = true"
+          />
           <template #fallback>
             <p class="track-map-fallback">Загружаем карту…</p>
           </template>

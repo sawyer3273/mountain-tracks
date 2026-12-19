@@ -27,6 +27,10 @@ import { useTrackListFilters } from '~/composables/useTrackListFilters'
 import { useTrackUpload } from '~/composables/useTrackUpload'
 import { useTracksInView } from '~/composables/useTracksInView'
 import { buildHeatPoints } from '~/utils/heatPoints'
+import {
+  photoMarkerIcon as buildPhotoMarkerIcon,
+  photoPopupContent as buildPhotoPopupContent
+} from '~/utils/mapPhotoMarkers'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
 import { isUnauthorized, searchAllTracks, toMessage } from '~/utils/trackApi'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
@@ -732,78 +736,19 @@ function photoCommentCount(photo) {
   return Number(target?.count) || 0
 }
 
+// Иконка и попап — общие с картой трека (utils/mapPhotoMarkers.js), здесь только
+// бейдж комментариев и кнопка редактора своего фото
 function photoMarkerIcon(photo) {
-  const element = document.createElement('div')
-
-  element.className = 'track-photo-marker'
-
-  // Круг с превью — отдельный внутренний блок, чтобы бейдж комментариев
-  // мог выступать за его край и не обрезался скруглением
-  const circle = document.createElement('div')
-
-  circle.className = 'track-photo-marker__circle'
-
-  const image = document.createElement('img')
-
-  image.className = 'track-photo-marker__image'
-  image.src = photo.thumbUrl
-  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
-  image.loading = 'lazy'
-  circle.append(image)
-  element.append(circle)
-
-  const count = photoCommentCount(photo)
-
-  if (count > 0) {
-    const badge = document.createElement('span')
-
-    badge.className = 'track-photo-marker__badge'
-    badge.textContent = String(count)
-    badge.setAttribute('aria-label', `Комментариев к фото: ${count}`)
-    element.append(badge)
-  }
-
-  return leaflet.divIcon({
-    html: element,
-    className: 'track-photo-marker-wrapper',
-    iconSize: [46, 46],
-    iconAnchor: [23, 23]
-  })
+  return buildPhotoMarkerIcon(leaflet, photo, { commentCount: photoCommentCount(photo) })
 }
 
 function photoPopupContent(photo) {
-  const root = document.createElement('div')
-
-  root.className = 'track-photo-popup'
-
-  const image = document.createElement('img')
-
-  image.className = 'track-photo-popup__image'
-  image.src = photo.thumbUrl
-  image.alt = photo.caption ? `Фото: ${photo.caption}` : 'Фото'
-  image.loading = 'lazy'
-  image.title = 'Открыть фото и комментарии'
-  image.setAttribute('role', 'button')
-  image.tabIndex = 0
   // Клик по фото открывает существующий просмотр (большое фото) с панелью
   // комментариев: на десктопе она справа, на мобильном снизу
-  image.addEventListener('click', () => openPhotoComments(photo))
-  image.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return
-
-    event.preventDefault()
-    openPhotoComments(photo)
+  const root = buildPhotoPopupContent(photo, {
+    onOpen: openPhotoComments,
+    openTitle: 'Открыть фото и комментарии'
   })
-  root.append(image)
-
-  if (photo.caption) {
-    const caption = document.createElement('p')
-
-    caption.className = 'track-photo-popup__caption'
-    caption.textContent = photo.caption
-    root.append(caption)
-  }
-
 
   // Своё фото правится прямо с карты: кнопка открывает редактор, где меняются
   // подпись и место съёмки (components/PhotoEditor.vue). У чужого снимка кнопки
@@ -820,6 +765,12 @@ function photoPopupContent(photo) {
   } else {
     const link = document.createElement('a')
 
+    link.className = 'track-photo-popup__link'
+    link.href = photo.photoUrl
+    link.target = '_blank'
+    link.rel = 'noopener'
+    link.textContent = 'Открыть фото'
+    root.append(link)
   }
 
   return root
@@ -3310,58 +3261,7 @@ onBeforeUnmount(() => {
   display: block;
 }
 
-/* Маркер фото: круглое превью с белой рамкой (см. photoMarkerIcon).
-   Внешняя обёртка не обрезает содержимое — бейдж комментариев выступает за
-   край круга, а скругление держит внутренний .track-photo-marker__circle */
-.track-map__canvas :deep(.track-photo-marker-wrapper) {
-  overflow: visible;
-  border: none;
-  background: none;
-  box-shadow: none;
-}
-
-.track-map__canvas :deep(.track-photo-marker) {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.track-map__canvas :deep(.track-photo-marker__circle) {
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: #e2e8f0;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
-}
-
-.track-map__canvas :deep(.track-photo-marker__image) {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-/* Маленький бейдж с числом комментариев в углу маркера фото */
-.track-map__canvas :deep(.track-photo-marker__badge) {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  display: grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 2px solid var(--surface);
-  border-radius: 999px;
-  background: var(--coral);
-  color: var(--night);
-  font-family: var(--f);
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1;
-  pointer-events: none;
-}
+/* Маркеры фото и попап снимка — общие с картой трека: assets/css/map-photos.css */
 
 /* Маркер-«облачко» точки с комментариями: маленький коралловый кружок с
    хвостиком, не перехватывает клики по линии трека */
@@ -3466,135 +3366,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-/* Карточка попапа — то же стекло, что у попапов 3D-карты (Track3D, AllTracks3D):
-   полупрозрачный фон, светлый ободок, размытие карты под карточкой и мягкая тень.
-   Leaflet по умолчанию рисует непрозрачную белую карточку, а его поля вокруг
-   контента (13px 24px 13px 20px) при полупрозрачном фоне расплываются, поэтому
-   padding карточки — те же 5 px, что у 3D, а поля контента сняты */
-.track-map__canvas :deep(.leaflet-popup-content-wrapper) {
-  padding: 5px;
-  border: 1px solid color-mix(in srgb, var(--surface) 60%, transparent);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--paper) 70%, transparent);
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--night) 30%, transparent);
-  backdrop-filter: blur(8px);
-  color: var(--night);
-  font-family: var(--f);
-}
-
-.track-map__canvas :deep(.leaflet-popup-content) {
-  margin: 0;
-  line-height: 1.4;
-}
-
-/* Носик — того же стеклянного цвета, что и ободок карточки. Своя тень у него была бы
-   второй полосой под попапом, поэтому оставляем только заливку */
-.track-map__canvas :deep(.leaflet-popup-tip) {
-  background: color-mix(in srgb, var(--paper) 85%, transparent);
-  box-shadow: none;
-}
-
-/* Попап фото: превью, подпись и ссылка на большую версию */
-.track-map__canvas :deep(.track-photo-popup) {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 240px;
-}
-
-.track-map__canvas :deep(.track-photo-popup__image) {
-  width: 100%;
-  max-height: 180px;
-  border-radius: 8px;
-  object-fit: cover;
-  cursor: pointer;
-}
-
-.track-map__canvas :deep(.track-photo-popup__image:focus-visible) {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.track-map__canvas :deep(.track-photo-popup__caption),
-.track-map__canvas :deep(.track-photo-popup__title) {
-  margin: 0;
-  color: var(--night);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.track-map__canvas :deep(.track-photo-popup__link) {
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-/* Кнопка редактора в попапе: та же стеклянная карточка, что и вокруг, поэтому
-   кнопка полупрозрачная — иначе она вырезала бы из неё белый прямоугольник */
-.track-map__canvas :deep(.track-photo-popup__edit) {
-  padding: 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--night);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.track-map__canvas :deep(.track-photo-popup__edit:hover) {
-  border-color: color-mix(in srgb, var(--night) 35%, transparent);
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-}
-
-.track-map__canvas :deep(.track-photo-popup__edit:focus-visible) {
-  outline: var(--focus-ring);
-  outline-offset: 3px;
-}
-
-/* Кнопка комментариев в попапе фото — в одном стиле с редактором фото */
-.track-map__canvas :deep(.track-photo-popup__comments) {
-  padding: 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--night);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.track-map__canvas :deep(.track-photo-popup__comments:hover) {
-  border-color: color-mix(in srgb, var(--night) 35%, transparent);
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-}
-
-.track-map__canvas :deep(.track-photo-popup__comments:focus-visible) {
-  outline: var(--focus-ring);
-  outline-offset: 3px;
-}
-
-.track-map__canvas :deep(.track-photo-popup__list) {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-}
-
-.track-map__canvas :deep(.track-photo-popup__thumb img) {
-  display: block;
-  width: 100%;
-  height: 54px;
-  border-radius: 6px;
-  object-fit: cover;
 }
 
 .track-map__error {

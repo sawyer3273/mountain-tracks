@@ -1,0 +1,187 @@
+/* Маркеры фото и попап снимка на картах Leaflet — общие для /map
+   (components/TrackMap.vue) и страницы трека (components/TrackMap2D.vue).
+   Правила привязаны к контейнерам карт, поэтому другие попапы Leaflet не задеты */
+
+/* Маркер фото: круглое превью с белой рамкой (см. utils/mapPhotoMarkers.js).
+   Внешняя обёртка не обрезает содержимое — бейдж комментариев выступает за
+   край круга, а скругление держит внутренний .track-photo-marker__circle */
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker-wrapper {
+  overflow: visible;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker__circle {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #e2e8f0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker__image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Маленький бейдж с числом комментариев в углу маркера фото */
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker__badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: var(--coral);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Карточка попапа — то же стекло, что у попапов 3D-карты (Track3D, AllTracks3D):
+   полупрозрачный фон, светлый ободок, размытие карты под карточкой и мягкая тень.
+   Leaflet по умолчанию рисует непрозрачную белую карточку, а его поля вокруг
+   контента (13px 24px 13px 20px) при полупрозрачном фоне расплываются, поэтому
+   padding карточки — те же 5 px, что у 3D, а поля контента сняты */
+:is(.track-map__canvas, .track-map2d__canvas) .leaflet-popup-content-wrapper {
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--surface) 60%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--night) 30%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--night);
+  font-family: var(--f);
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .leaflet-popup-content {
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* Носик — того же стеклянного цвета, что и ободок карточки. Своя тень у него была бы
+   второй полосой под попапом, поэтому оставляем только заливку */
+:is(.track-map__canvas, .track-map2d__canvas) .leaflet-popup-tip {
+  background: color-mix(in srgb, var(--paper) 85%, transparent);
+  box-shadow: none;
+}
+
+/* Попап фото: превью, подпись и ссылка на большую версию.
+   Ширина задана явно: Leaflet меряет ширину контента до загрузки картинки
+   (у неё loading="lazy" и width: 100%), и без неё попап сжимается до minWidth */
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 240px;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__image {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: cover;
+  cursor: pointer;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__image:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__caption,
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__title {
+  margin: 0;
+  color: var(--night);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__link {
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Кнопка редактора в попапе: та же стеклянная карточка, что и вокруг, поэтому
+   кнопка полупрозрачная — иначе она вырезала бы из неё белый прямоугольник */
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__edit {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__edit:hover {
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__edit:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* Кнопка комментариев в попапе фото — в одном стиле с редактором фото */
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__comments {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__comments:hover {
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__comments:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+:is(.track-map__canvas, .track-map2d__canvas) .track-photo-popup__thumb img {
+  display: block;
+  width: 100%;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
+}
