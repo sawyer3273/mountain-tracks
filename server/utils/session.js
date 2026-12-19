@@ -5,6 +5,7 @@ import { profileWeightKg } from '#shared/utils/profile'
 import { normalizeProfileVisibility, normalizeUsername, parseProfileLinks } from '#shared/utils/publicProfile'
 import { privacySettingsFromUser } from '#shared/utils/friends'
 import { isAdminUser } from './admins'
+import { listUserAuthIdentities, userHasPassword } from './authIdentities'
 import { db, deleteSession, findActiveSession, findUserById, insertSession, usernameHistory } from './db'
 import { friendsCounts } from './friends'
 import { avatarUrlFor, displayNameOf } from './profilePublic'
@@ -148,6 +149,15 @@ export function toOwnUser(user) {
   return {
     ...publicUser,
     email: user.email ?? null,
+    // Пароль у соцаккаунтов пустой: hasPassword считается по хешу, а не по флагу
+    hasPassword: userHasPassword(user),
+    // Привязанные способы входа для раздела «Способы входа» в настройках
+    authProviders: listUserAuthIdentities(user.id).map((identity) => ({
+      provider: identity.provider,
+      email: identity.email ?? null,
+      createdAt: identity.createdAt,
+      lastLoginAt: identity.lastLoginAt
+    })),
     // Вес необязателен: без него калории в карточках треков не считаются
     weightKg: profileWeightKg(user.weightKg),
     plan: plan.plan,

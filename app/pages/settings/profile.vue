@@ -8,7 +8,22 @@ import {
   normalizeUsername,
   validateUsername
 } from '#shared/utils/publicProfile'
-import { normalizeEmail, validateEmail } from '~/utils/authRules'
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_RULE,
+  isPasswordComplete,
+  normalizeEmail,
+  validateEmail,
+  validatePassword,
+  validatePasswordRepeat
+} from '~/utils/authRules'
+import {
+  OAUTH_PROVIDERS,
+  OAUTH_PROVIDER_NAMES,
+  isOAuthProvider,
+  oauthErrorMessage
+} from '#shared/utils/oauth'
 import {
   FRIEND_PRIVACIES,
   FRIEND_PRIVACY_LABELS
@@ -21,6 +36,29 @@ usePageSeo({
 
 const { data: sessionData, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 const user = computed(() => sessionData.value?.user ?? null)
+
+// Доступность провайдеров на сервере: без ключей в окружении кнопки привязки
+// отключаются, а секреты и client_id в клиент не попадают
+const { data: oauthData } = await useFetch('/api/auth/providers', { key: 'oauth-providers' })
+const oauthAvailability = computed(() => oauthData.value?.providers ?? {})
+const route = useRoute()
+
+const queryAuthProvider = computed(() =>
+  isOAuthProvider(route.query.provider) ? route.query.provider : ''
+)
+const queryAuthError = computed(() =>
+  typeof route.query.auth_error === 'string' ? route.query.auth_error : ''
+)
+const queryAuthLinked = computed(() =>
+  isOAuthProvider(route.query.auth_linked) ? route.query.auth_linked : ''
+)
+const queryAuthMessage = computed(() => {
+  if (queryAuthError.value) return oauthErrorMessage(queryAuthError.value, queryAuthProvider.value)
+  if (queryAuthLinked.value) return `${OAUTH_PROVIDER_NAMES[queryAuthLinked.value]} привязан к профилю`
+
+  return ''
+})
+const queryAuthSoft = computed(() => queryAuthError.value === 'cancelled')
 
 const form = reactive({
   name: '',
@@ -391,6 +429,101 @@ async function saveWeight() {
   }
 }
 
+// Способы входа: привязанные провайдеры, отвязка и установка первого пароля
+function authIdentity(provider) {
+  return (Array.isArray(user.value?.authProviders) ? user.value.authProviders : []).find(
+    (item) => item.provider === provider
+  ) ?? null
+}
+
+function providerAvailable(provider) {
+  return Boolean(oauthAvailability.value?.[provider])
+}
+
+const unlinkingProvider = ref('')
+const authActionError = ref('')
+const authActionMessage = ref('')
+
+async function unlinkProvider(provider) {
+  if (unlinkingProvider.value) return
+
+  unlinkingProvider.value = provider
+  authActionError.value = ''
+  authActionMessage.value = ''
+
+  try {
+    await $fetch(`/api/auth/${provider}/link`, { method: 'DELETE' })
+    await refresh()
+    authActionMessage.value = `${OAUTH_PROVIDER_NAMES[provider]} отвязан от профиля`
+  } catch (error) {
+    authActionError.value =
+      error?.data?.message || `Не удалось отвязать ${OAUTH_PROVIDER_NAMES[provider]}`
+  } finally {
+    unlinkingProvider.value = ''
+  }
+}
+
+const passwordFormOpen = ref(false)
+const newPassword = ref('')
+const newPasswordRepeat = ref('')
+const passwordSaveError = ref('')
+const passwordSaveMessage = ref('')
+const isSavingPassword = ref(false)
+
+const newPasswordError = computed(() =>
+  newPassword.value ? validatePassword(newPassword.value) : ''
+)
+const newPasswordRepeatError = computed(() =>
+  newPasswordRepeat.value ? validatePasswordRepeat(newPassword.value, newPasswordRepeat.value) : ''
+)
+const canSavePassword = computed(
+  () =>
+    !isSavingPassword.value &&
+    isPasswordComplete(newPassword.value) &&
+    Boolean(newPasswordRepeat.value) &&
+    !newPasswordError.value &&
+    !newPasswordRepeatError.value
+)
+
+function openPasswordForm() {
+  passwordSaveError.value = ''
+  passwordSaveMessage.value = ''
+  passwordFormOpen.value = true
+}
+
+function closePasswordForm() {
+  if (isSavingPassword.value) return
+
+  passwordFormOpen.value = false
+  newPassword.value = ''
+  newPasswordRepeat.value = ''
+  passwordSaveError.value = ''
+}
+
+async function savePassword() {
+  if (!canSavePassword.value) return
+
+  isSavingPassword.value = true
+  passwordSaveError.value = ''
+  passwordSaveMessage.value = ''
+
+  try {
+    await $fetch('/api/profile/password', {
+      method: 'POST',
+      body: { password: newPassword.value }
+    })
+    await refresh()
+    passwordFormOpen.value = false
+    newPassword.value = ''
+    newPasswordRepeat.value = ''
+    passwordSaveMessage.value = 'Пароль задан — теперь можно входить по логину и паролю'
+  } catch (error) {
+    passwordSaveError.value = error?.data?.message || 'Не удалось сохранить пароль, попробуйте ещё раз'
+  } finally {
+    isSavingPassword.value = false
+  }
+}
+
 const publicProfileLink = computed(() =>
   user.value?.username ? `/u/${encodeURIComponent(user.value.username)}` : '/u'
 )
@@ -504,6 +637,162 @@ onBeforeUnmount(() => {
         />
         <p v-if="avatarError" class="settings-error" role="alert">{{ avatarError }}</p>
         <p v-if="avatarMessage" class="settings-success" role="status">{{ avatarMessage }}</p>
+      </section>
+
+      <section class="settings-card" aria-labelledby="settings-auth-title">
+        <h2 id="settings-auth-title" class="settings-card__title">Способы входа</h2>
+        <p class="settings-hint">
+          Привяжите VK ID или Яндекс ID, чтобы входить в один клик. Нельзя отвязать
+          последний способ входа — сначала задайте пароль или привяжите второй.
+        </p>
+
+        <p
+          v-if="queryAuthMessage"
+          :class="queryAuthError && !queryAuthSoft ? 'settings-error' : 'settings-success'"
+          :role="queryAuthError && !queryAuthSoft ? 'alert' : 'status'"
+        >
+          {{ queryAuthMessage }}
+        </p>
+
+        <ul class="settings-auth-list">
+          <li class="settings-auth-row">
+            <div class="settings-auth-info">
+              <strong class="settings-auth-name">Пароль</strong>
+              <span
+                class="settings-auth-status"
+                :class="user.hasPassword ? 'settings-auth-status--ok' : 'settings-auth-status--warn'"
+              >
+                {{ user.hasPassword ? 'Пароль задан' : 'Пароль не задан' }}
+              </span>
+            </div>
+            <div v-if="!user.hasPassword && !passwordFormOpen" class="settings-auth-actions">
+              <button
+                type="button"
+                class="settings-button settings-button--ghost"
+                @click="openPasswordForm"
+              >
+                Задать пароль
+              </button>
+            </div>
+          </li>
+
+          <li v-for="provider in OAUTH_PROVIDERS" :key="provider" class="settings-auth-row">
+            <div class="settings-auth-info">
+              <strong class="settings-auth-name">{{ OAUTH_PROVIDER_NAMES[provider] }}</strong>
+              <span
+                class="settings-auth-status"
+                :class="authIdentity(provider) ? 'settings-auth-status--ok' : ''"
+              >
+                {{ authIdentity(provider) ? 'Привязан' : 'Не привязан' }}
+              </span>
+              <span
+                v-if="!authIdentity(provider) && !providerAvailable(provider)"
+                class="settings-rule"
+              >
+                вход пока не настроен на сервере
+              </span>
+            </div>
+
+            <div class="settings-auth-actions">
+              <form
+                v-if="!authIdentity(provider)"
+                method="post"
+                :action="`/api/auth/${provider}/link`"
+              >
+                <input type="hidden" name="next" value="/settings/profile" />
+                <button
+                  type="submit"
+                  class="settings-button settings-button--ghost"
+                  :disabled="!providerAvailable(provider)"
+                  :aria-label="`Привязать ${OAUTH_PROVIDER_NAMES[provider]}`"
+                >
+                  Привязать
+                </button>
+              </form>
+              <button
+                v-else
+                type="button"
+                class="settings-button settings-button--ghost"
+                :disabled="unlinkingProvider === provider"
+                :aria-label="`Отвязать ${OAUTH_PROVIDER_NAMES[provider]}`"
+                @click="unlinkProvider(provider)"
+              >
+                {{ unlinkingProvider === provider ? 'Отвязываем…' : 'Отвязать' }}
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <form
+          v-if="passwordFormOpen && !user.hasPassword"
+          class="settings-form settings-password-form"
+          novalidate
+          @submit.prevent="savePassword"
+        >
+          <label class="settings-field">
+            <span class="settings-label">Новый пароль</span>
+            <input
+              v-model="newPassword"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': newPasswordError }"
+              type="password"
+              name="new-password"
+              autocomplete="new-password"
+              :minlength="PASSWORD_MIN_LENGTH"
+              :maxlength="PASSWORD_MAX_LENGTH"
+              :aria-invalid="Boolean(newPasswordError)"
+              aria-describedby="settings-password-rule"
+              :disabled="isSavingPassword"
+            />
+            <span id="settings-password-rule" class="settings-rule">{{ PASSWORD_RULE }}</span>
+            <span v-if="newPasswordError" class="settings-error" role="alert">
+              {{ newPasswordError }}
+            </span>
+          </label>
+
+          <label class="settings-field">
+            <span class="settings-label">Повторите пароль</span>
+            <input
+              v-model="newPasswordRepeat"
+              class="settings-input"
+              :class="{ 'settings-input--invalid': newPasswordRepeatError }"
+              type="password"
+              name="new-password-repeat"
+              autocomplete="new-password"
+              :minlength="PASSWORD_MIN_LENGTH"
+              :maxlength="PASSWORD_MAX_LENGTH"
+              :aria-invalid="Boolean(newPasswordRepeatError)"
+              :disabled="isSavingPassword"
+            />
+            <span v-if="newPasswordRepeatError" class="settings-error" role="alert">
+              {{ newPasswordRepeatError }}
+            </span>
+          </label>
+
+          <p v-if="passwordSaveError" class="settings-error" role="alert">{{ passwordSaveError }}</p>
+
+          <div class="settings-actions">
+            <button type="submit" class="settings-button" :disabled="!canSavePassword">
+              {{ isSavingPassword ? 'Сохраняем…' : 'Сохранить пароль' }}
+            </button>
+            <button
+              type="button"
+              class="settings-button settings-button--ghost"
+              :disabled="isSavingPassword"
+              @click="closePasswordForm"
+            >
+              Отмена
+            </button>
+          </div>
+        </form>
+
+        <p v-if="passwordSaveMessage" class="settings-success" role="status">
+          {{ passwordSaveMessage }}
+        </p>
+        <p v-if="authActionError" class="settings-error" role="alert">{{ authActionError }}</p>
+        <p v-if="authActionMessage" class="settings-success" role="status">
+          {{ authActionMessage }}
+        </p>
       </section>
 
       <form class="settings-form" novalidate @submit.prevent="save">
@@ -1169,6 +1458,66 @@ onBeforeUnmount(() => {
 .settings-button--approve:hover {
   background: var(--lime);
   filter: brightness(0.96);
+}
+
+.settings-auth-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-auth-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.settings-auth-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.settings-auth-name {
+  font-size: 14px;
+}
+
+.settings-auth-status {
+  color: var(--stone);
+  font-size: 12px;
+}
+
+.settings-auth-status--ok {
+  color: color-mix(in srgb, var(--night) 70%, var(--lime));
+  font-weight: 600;
+}
+
+.settings-auth-status--warn {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.settings-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-password-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 
 @media (max-width: 600px) {

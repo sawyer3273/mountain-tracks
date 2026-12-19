@@ -1,8 +1,10 @@
 import { defineEventHandler, readBody } from 'h3'
 import { fail } from '../../utils/apiResponse'
 import { findUserByLogin } from '../../utils/db'
+import { attachPendingOAuthIdentity } from '../../utils/oauth/flow'
 import { verifyPassword } from '../../utils/passwords'
 import { startSession, toOwnUser } from '../../utils/session'
+import { isUserBlocked } from '../../utils/userBlocks'
 
 // Задержка на неудачный вход: перебор пароля становится заметно дороже
 const FAILED_LOGIN_DELAY_MS = 300
@@ -27,7 +29,19 @@ export default defineEventHandler(async (event) => {
     return fail(event, 401, 'Неверный логин или пароль')
   }
 
+  if (isUserBlocked(user.id)) {
+    return fail(event, 403, 'Аккаунт заблокирован')
+  }
+
+  // Если до входа была попытка соцсети с тем же подтверждённым email —
+  // привязываем её к аккаунту после успешного входа паролем
+  const linkedProvider = attachPendingOAuthIdentity(event, user)
+
   startSession(event, user)
 
-  return { ok: true, user: toOwnUser(user) }
+  return {
+    ok: true,
+    user: toOwnUser(user),
+    ...(linkedProvider ? { linkedProvider } : {})
+  }
 })

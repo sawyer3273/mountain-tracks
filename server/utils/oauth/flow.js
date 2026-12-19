@@ -8,11 +8,13 @@ import {
   touchAuthIdentity
 } from '../authIdentities'
 import { findUserByEmail, findUserById } from '../db'
+import { normalizeEmail } from '../email'
 import { getSessionUser, startSession } from '../session'
 import { isUserBlocked } from '../userBlocks'
 import { saveProviderAvatar } from './avatar'
 import {
   consumeOAuthState,
+  consumePendingOAuthLink,
   createOAuthFlow,
   logOAuth,
   oauthRateLimit,
@@ -352,3 +354,39 @@ export function beginOAuth(event, provider, { mode = 'login', next, userId = nul
 
   return { ok: true, url }
 }
+
+// После успешного входа паролем: если оставалась отложенная привязка
+// (провайдер подтвердил тот же email), добавляем identity к этому аккаунту.
+// Кука одноразовая и живёт 10 минут; без совпадения email ничего не делаем
+export function attachPendingOAuthIdentity(event, user) {
+  const pending = consumePendingOAuthLink(event)
+  if (!pending) return null
+
+  const userEmail = normalizeEmail(user?.email)
+  if (!userEmail || normalizeEmail(pending.email) !== userEmail) return null
+
+  const existing = findAuthIdentity(pending.provider, pending.providerUserId)
+
+  if (existing) {
+    if (existing.userId !== user.id) return null
+
+    touchAuthIdentity(existing.id, pending.email)
+    return pending.provider
+  }
+
+  if (findUserAuthIdentity(user.id, pending.provider)) return null
+
+  const created = createAuthIdentity({
+    userId: user.id,
+    provider: pending.provider,
+    providerUserId: pending.providerUserId,
+    email: pending.email
+  })
+
+  if (created.conflict) return null
+
+  logOAuth(pending.provider, 'linked_after_password', user.id)
+
+  return pending.provider
+}
+
