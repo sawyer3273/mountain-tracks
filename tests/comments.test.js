@@ -5,6 +5,7 @@ import {
   COMMENT_MAX_LENGTH,
   COMMENT_TARGET_PHOTO,
   COMMENT_TARGET_POINT,
+  COMMENT_TARGET_TRACK,
   canDeleteComment,
   canPinComment,
   commentPointKey,
@@ -12,6 +13,7 @@ import {
   commentTextSegments,
   commentTimeAgo,
   isCommentEditable,
+  isCommentTarget,
   nearestCommentPoint,
   nearestTrackPoint,
   parseCommentPointKey,
@@ -56,7 +58,7 @@ test('ключ точки из координат и обратно разбир
   assert.equal(parseCommentPointKey('43.1,200'), null)
 })
 
-test('ключ цели для закрепления: фото и точка', () => {
+test('ключ цели для закрепления: трек, фото и точка', () => {
   assert.equal(
     commentTargetKey({ targetType: COMMENT_TARGET_PHOTO, photoId: 'p1' }),
     'photo:p1'
@@ -65,7 +67,10 @@ test('ключ цели для закрепления: фото и точка', 
     commentTargetKey({ targetType: COMMENT_TARGET_POINT, lat: 43.5, lon: 42.25 }),
     'point:43.5,42.25'
   )
+  assert.equal(commentTargetKey({ targetType: COMMENT_TARGET_TRACK }), 'track')
   assert.equal(commentTargetKey({ targetType: 'unknown' }), '')
+  assert.equal(isCommentTarget(COMMENT_TARGET_TRACK), true)
+  assert.equal(isCommentTarget('unknown'), false)
 })
 
 test('редактировать можно 15 минут, потом только удалить', () => {

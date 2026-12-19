@@ -580,6 +580,10 @@ useHead(() => ({
           @open-owner="openOwnerTracks"
         />
       </section>
+
+      <section class="track-comments" aria-label="Комментарии к треку">
+        <CommentPanel embedded :track-id="track.id" target-type="track" />
+      </section>
     </article>
 
     <ClientOnly>
@@ -885,6 +889,28 @@ useHead(() => ({
   font-size: 14px;
 }
 
+/* Обсуждение трека: та же встроенная панель комментариев, что в лайтбоксе.
+   На десктопе высота ограничена и список прокручивается внутри, на узком
+   экране панель растёт по содержимому и прокручивается вся страница */
+.track-comments {
+  height: min(72dvh, 640px);
+  min-height: 360px;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.track-comments :deep(.comment-panel-overlay--embedded) {
+  height: 100%;
+}
+
+.track-comments :deep(.comment-panel.comment-panel--embedded) {
+  border: 0;
+  border-radius: inherit;
+}
+
 .track-map-fallback {
   display: flex;
   align-items: center;
@@ -1034,6 +1060,11 @@ useHead(() => ({
 
   .track-panel {
     padding: 12px;
+  }
+
+  .track-comments {
+    height: auto;
+    min-height: 320px;
   }
 
   .track-map-fallback {

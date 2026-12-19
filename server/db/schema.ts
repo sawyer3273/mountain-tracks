@@ -373,7 +373,8 @@ export const waitlist = sqliteTable(
 
 export type WaitlistEntry = typeof waitlist.$inferSelect
 
-// Комментарии к фото и точкам трека. У цели два вида:
+// Комментарии к треку, фото и точкам трека. У цели три вида:
+// track — комментарий к самому треку (photo_id, lat, lon и distance_m пустые),
 // photo — комментарий висит на фото (photo_id заполнен), point — на точке трека
 // (заполнены lat, lon и distance_m — расстояние от начала трека в метрах).
 // Ответы только одним уровнем: parent_id ссылается на корневой комментарий.
@@ -419,8 +420,9 @@ export const comments = sqliteTable(
 export type Comment = typeof comments.$inferSelect
 
 // Закреплённый комментарий: владелец трека закрепляет один корневой комментарий
-// на цель (фото или точку). Цель — строка target_key: `photo:<id>` или
-// `point:<lat>,<lon>`; уникальный индекс не даёт закрепить два на одну цель
+// на цель (трек, фото или точку). Цель — строка target_key: `track`,
+// `photo:<id>` или `point:<lat>,<lon>`; уникальный индекс не даёт закрепить
+// два на одну цель
 export const commentPins = sqliteTable(
   'comment_pins',
   {

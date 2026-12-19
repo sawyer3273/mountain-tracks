@@ -1,10 +1,15 @@
-// Общие правила комментариев к фото и точкам трека: и сервер, и клиент
+// Общие правила комментариев к треку, фото и точкам трека: и сервер, и клиент
 // проверяют длину текста, считают ключ точки, показывают срок редактирования
 // и раскладывают ссылки. Держим здесь, чтобы правила не разъехались.
 
 export const COMMENT_TARGET_PHOTO = 'photo'
 export const COMMENT_TARGET_POINT = 'point'
-export const COMMENT_TARGETS = [COMMENT_TARGET_PHOTO, COMMENT_TARGET_POINT]
+export const COMMENT_TARGET_TRACK = 'track'
+export const COMMENT_TARGETS = [
+  COMMENT_TARGET_PHOTO,
+  COMMENT_TARGET_POINT,
+  COMMENT_TARGET_TRACK
+]
 
 // Текст комментария: от 1 до 1000 символов после очистки от разметки
 export const COMMENT_MAX_LENGTH = 1000
@@ -59,7 +64,8 @@ export function parseCommentPointKey(key) {
   return { lat, lon }
 }
 
-// Ключ цели для закрепления: photo:<id> или point:<lat>,<lon>
+// Ключ цели для закрепления: photo:<id>, point:<lat>,<lon> или track
+// (у трека ключ один на весь трек — уникальность даёт пара track_id + target_key)
 export function commentTargetKey({ targetType, photoId, lat, lon }) {
   if (targetType === COMMENT_TARGET_PHOTO) {
     return photoId ? `${COMMENT_TARGET_PHOTO}:${photoId}` : ''
@@ -68,6 +74,8 @@ export function commentTargetKey({ targetType, photoId, lat, lon }) {
   if (targetType === COMMENT_TARGET_POINT) {
     return `${COMMENT_TARGET_POINT}:${commentPointKey(lat, lon)}`
   }
+
+  if (targetType === COMMENT_TARGET_TRACK) return COMMENT_TARGET_TRACK
 
   return ''
 }

@@ -3,12 +3,14 @@ import {
   COMMENT_MAX_LENGTH,
   COMMENT_REPLIES_PAGE_SIZE,
   COMMENT_TARGET_PHOTO,
+  COMMENT_TARGET_TRACK,
   validateCommentText
 } from '#shared/utils/comments'
 import { toMessage } from '~/utils/trackApi'
 
 // Панель обсуждения: справа от фото на десктопе, снизу на мобильном; у точки —
-// боковая панель. Форма, ветки с «Показать ещё», фокус-ловушка и aria-live
+// боковая панель; у трека — встроенный блок на странице трека. Форма, ветки с
+// «Показать ещё», фокус-ловушка и aria-live
 const props = defineProps({
   trackId: { type: String, required: true },
   targetType: { type: String, required: true },
@@ -29,7 +31,8 @@ const emit = defineEmits(['close', 'changed'])
 const route = useRoute()
 const { data: session } = useFetch('/api/auth/me', { key: 'auth-session' })
 const currentUser = computed(() => session.value?.user ?? null)
-const { fetchPhotoComments, fetchPointComments, createComment } = useTrackComments()
+const { fetchPhotoComments, fetchPointComments, fetchTrackTargetComments, createComment } =
+  useTrackComments()
 
 const comments = ref([])
 const target = ref(null)
@@ -50,13 +53,19 @@ let previousOverflow = ''
 let previousFocus = null
 
 const isPhoto = computed(() => props.targetType === COMMENT_TARGET_PHOTO)
+const isTrack = computed(() => props.targetType === COMMENT_TARGET_TRACK)
+const isPoint = computed(() => !isPhoto.value && !isTrack.value)
 const photo = computed(() => props.photo)
 const titleText = computed(() => {
   if (props.title) return props.title
+  if (isTrack.value) return 'Комментарии к треку'
   if (!isPhoto.value) return 'Обсуждение точки'
 
   return props.embedded ? 'Комментарии' : 'Комментарии к фото'
 })
+const loginHint = computed(() =>
+  isTrack.value ? 'чтобы оставить комментарий' : 'чтобы задать вопрос'
+)
 const charCount = computed(() => formText.value.length)
 const submitDisabled = computed(
   () =>
@@ -104,9 +113,11 @@ async function loadComments() {
   loadError.value = ''
 
   try {
-    const data = isPhoto.value
-      ? await fetchPhotoComments(props.photoId || props.photo?.id)
-      : await fetchPointComments(props.trackId, props.pointKey)
+    const data = isTrack.value
+      ? await fetchTrackTargetComments(props.trackId)
+      : isPhoto.value
+        ? await fetchPhotoComments(props.photoId || props.photo?.id)
+        : await fetchPointComments(props.trackId, props.pointKey)
 
     if (seq !== loadSeq) return
 
@@ -154,6 +165,8 @@ async function submit() {
 
   if (replyTo.value?.rootId) {
     payload.parentId = replyTo.value.rootId
+  } else if (isTrack.value) {
+    payload.targetType = COMMENT_TARGET_TRACK
   } else if (isPhoto.value) {
     payload.targetType = COMMENT_TARGET_PHOTO
     payload.photoId = props.photoId || props.photo?.id
@@ -278,7 +291,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [props.photoId, props.pointKey, props.targetType],
+  () => [props.trackId, props.photoId, props.pointKey, props.targetType],
   () => {
     // Переключили снимок стрелкой — не отправляем черновик ответа к прошлому фото
     replyTo.value = null
@@ -305,7 +318,8 @@ watch(
         class="comment-panel"
         :class="{
           'comment-panel--photo': isPhoto && !embedded,
-          'comment-panel--point': !isPhoto && !embedded,
+          'comment-panel--point': isPoint && !embedded,
+          'comment-panel--track': isTrack && !embedded,
           'comment-panel--embedded': embedded
         }"
         :role="embedded ? undefined : 'dialog'"
@@ -330,7 +344,7 @@ watch(
           </header>
 
           <p
-            v-if="!isPhoto && Number.isFinite(pointDistanceM)"
+            v-if="isPoint && Number.isFinite(pointDistanceM)"
             class="comment-panel__point-meta"
           >
             Точка на треке · {{ formatDistanceM(pointDistanceM) }} от начала
@@ -347,7 +361,11 @@ watch(
             </div>
 
             <p v-else-if="isEmpty" class="comment-panel__empty">
-              Коментариев пока нет
+              {{
+                isTrack
+                  ? 'Комментариев к треку пока нет. Оставьте первый.'
+                  : 'Комментариев пока нет'
+              }}
             </p>
 
             <template v-else>
@@ -379,7 +397,7 @@ watch(
 
             <p v-if="!currentUser" class="comment-panel__login">
               <NuxtLink class="comment-panel__login-link" :to="loginLink">Войдите</NuxtLink>,
-              чтобы задать вопрос
+              {{ loginHint }}
             </p>
 
             <form v-else class="comment-panel__form" @submit.prevent="submit">
@@ -399,7 +417,13 @@ watch(
                   rows="3"
                   :maxlength="COMMENT_MAX_LENGTH"
                   :disabled="isSending"
-                  :placeholder="replyTo ? 'Ваш ответ…' : 'Оставить коментарий…'"
+                  :placeholder="
+                    replyTo
+                      ? 'Ваш ответ…'
+                      : isTrack
+                        ? 'Оставить комментарий к треку…'
+                        : 'Оставить комментарий…'
+                  "
                   @keydown.ctrl.enter.prevent="submit"
                   @keydown.meta.enter.prevent="submit"
                   @focus="ensureFormVisible"
@@ -457,7 +481,8 @@ watch(
   color: var(--night);
 }
 
-.comment-panel--point {
+.comment-panel--point,
+.comment-panel--track {
   width: min(460px, 100%);
   max-height: min(86dvh, 720px);
   margin-left: auto;
@@ -535,7 +560,8 @@ watch(
   background: var(--surface);
 }
 
-.comment-panel--point .comment-panel__side {
+.comment-panel--point .comment-panel__side,
+.comment-panel--track .comment-panel__side {
   flex: 1 1 auto;
 }
 
@@ -775,7 +801,8 @@ watch(
 
   .comment-panel,
   .comment-panel--photo,
-  .comment-panel--point {
+  .comment-panel--point,
+  .comment-panel--track {
     flex-direction: column;
     width: 100%;
     max-height: 92dvh;

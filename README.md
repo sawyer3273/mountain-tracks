@@ -625,15 +625,17 @@ JSON-LD `TouristTrip`; `robots: noindex, nofollow` для закрытых тр�
   крестик рядом со статусом; имя владельца в окне участников, как и имя автора в списках
   и карточках, открывает все треки этого пользователя.
 
-### Комментарии к фото и точкам трека
+### Комментарии к треку, фото и точкам трека
 
-Обсуждения привязаны к двум целям: фото трека (`targetType: "photo"`, заполнен
-`photoId`) или точке на линии (`targetType: "point"`, заполнены `lat`, `lon` и
-`distanceM` — расстояние от начала трека в метрах, по нему маркер встаёт на профиль
-высоты). Отдельной сущности «точка» нет: точка живёт, пока у неё есть хотя бы один
-живой комментарий. Схема и миграция — `server/db/migrations/0008_white_scorpion.sql`
+Обсуждения привязаны к трём целям: сам трек (`targetType: "track"`, поля
+`photoId`, `lat`, `lon`, `distanceM` пустые), фото трека (`targetType: "photo"`,
+заполнен `photoId`) или точке на линии (`targetType: "point"`, заполнены `lat`,
+`lon` и `distanceM` — расстояние от начала трека в метрах, по нему маркер встаёт на
+профиль высоты). Отдельной сущности «точка» нет: точка живёт, пока у неё есть хотя
+бы один живой комментарий. Схема и миграция — `server/db/migrations/0008_white_scorpion.sql`
 (обратный откат лежит рядом в `0008_white_scorpion.down.sql`), существующие таблицы
-не менялись.
+не менялись. Для цели `track` миграция не нужна: CHECK-ограничения проверяют только
+`photo` и `point`, а у комментария к треку эти поля пустые.
 
 Таблицы:
 
@@ -644,8 +646,8 @@ JSON-LD `TouristTrip`; `robots: noindex, nofollow` для закрытых тр�
   `deleted_at`. Индексы по `track_id`, `photo_id`, `parent_id`; CHECK-ограничения
   требуют `photo_id` для `photo` и `lat`/`lon`/`distance_m` для `point`;
 - `comment_pins` — закреплённый комментарий на цель (`track_id`, `target_key`
-  вида `photo:<id>` или `point:<lat>,<lon>`, `comment_id`); уникальная пара
-  `track_id + target_key` разрешает один закреп на цель;
+  вида `track`, `photo:<id>` или `point:<lat>,<lon>`, `comment_id`); уникальная
+  пара `track_id + target_key` разрешает один закреп на цель;
 - `comment_reports` — жалобы (`comment_id`, `reporter_id`, `reason`), по одной
   жалобе от человека на комментарий;
 - `notifications` — запись уведомлений (`user_id`, `type` — `comment` или `reply`,
@@ -690,10 +692,11 @@ API:
 
 | Метод  | Путь                                            | Назначение |
 | ------ | ----------------------------------------------- | ---------- |
-| GET    | `/api/tracks/:id/comments?cursor=`              | сводка по фото и точкам (`targets.photos`, `targets.points`: количество, последний комментарий, закрепление) и лента корней с ответами; курсор — `createdAt + id` |
+| GET    | `/api/tracks/:id/comments?cursor=`              | сводка по фото и точкам (`targets.photos`, `targets.points`: количество, последний комментарий, закрепление) и лента корней с ответами; курсор — `createdAt + id` (комментарии к треку входят в ленту, но не в `targets`) |
+| GET    | `/api/tracks/:id/comments/track`                | полная ветка комментариев к самому треку |
 | GET    | `/api/photos/:id/comments`                      | полная ветка комментариев к фото |
 | GET    | `/api/tracks/:id/points/:key/comments`          | полная ветка к точке, `key` — `lat,lon` с 5 знаками |
-| POST   | `/api/tracks/:id/comments`                      | создать: `{ targetType, photoId }` или `{ targetType, lat, lon, distanceM }`, плюс `text` и `parentId` для ответа |
+| POST   | `/api/tracks/:id/comments`                      | создать: `{ targetType: "track" }`, `{ targetType, photoId }` или `{ targetType, lat, lon, distanceM }`, плюс `text` и `parentId` для ответа |
 | PATCH  | `/api/comments/:id`                             | изменить текст (автор, 15 минут) |
 | DELETE | `/api/comments/:id`                             | мягко удалить (автор, владелец трека, админ) |
 | POST   | `/api/comments/:id/report`                      | жалоба (`{ reason? }`) |
@@ -727,6 +730,12 @@ API:
   маркеры точек с комментариями в 3D — коралловые облачка с числом (`MapLibre`
   `Marker`), видны у открытого трека и открывают ту же боковую панель;
 - клик по маркеру точки открывает боковую панель обсуждения этой точки;
+- на странице трека (`/track/<slug>`) под участниками встроена панель «Комментарии
+  к треку» (`CommentPanel` с `embedded` и `target-type="track"`): те же ветки,
+  ответы, правка, жалобы и закрепление; на десктопе высота панели ограничена и
+  список прокручивается внутри, на узком экране панель растёт по содержимому и
+  прокручивается страница; уведомления о комментарии к треку ведут на страницу
+  трека;
 - на профиле высот (`ElevationProfile.vue`) комментарии показаны коралловыми
   маркерами с числом, клик или Enter открывает ту же панель;
 - форма: многострочное поле, счётчик `N / 1000`, блокировка кнопки на время
@@ -747,7 +756,7 @@ API:
 Общие чистые правила (очистка текста, ссылки, ключи точек, окно правки, время,
 проекция на линию) лежат в `shared/utils/comments.js` и покрыты `tests/comments.test.js`.
 Серверная часть — `server/utils/comments.js`, `server/utils/userBlocks.js` и новые
-эндпоинты `server/api/{tracks/[id]/comments,photos/[id]/comments,tracks/[id]/points/[key]/comments,comments,notifications}`.
+эндпоинты `server/api/{tracks/[id]/comments,tracks/[id]/comments/track,photos/[id]/comments,tracks/[id]/points/[key]/comments,comments,notifications}`.
 Дополнительно проверено сквозным сценарием на ролях владелец / автор / посторонний /
 гость: создание, ответ, правка в окне и после, удаление, жалоба, закрепление,
 приватный трек, блокировка, лимит, каскады и XSS-очистка.

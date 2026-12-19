@@ -7,6 +7,7 @@ import {
   COMMENT_RATE_WINDOW_MS,
   COMMENT_TARGET_PHOTO,
   COMMENT_TARGET_POINT,
+  COMMENT_TARGET_TRACK,
   DELETED_USER_NAME,
   canDeleteComment,
   canPinComment,
@@ -36,7 +37,7 @@ import { hitLimit } from './rateLimit'
 import { findTrackById } from './trackStorage'
 import { isUserBlocked } from './userBlocks'
 
-// Комментарии к фото и точкам трека. Здесь собраны все проверки прав и
+// Комментарии к треку, фото и точкам трека. Здесь собраны все проверки прав и
 // видимости: эндпоинты только передают пользователя из сессии и тело запроса.
 // Трек ищется по id без проверки владельца (обсуждение общее), а доступ к
 // скрытым/приватным трекам решает trackForComments.
@@ -329,6 +330,39 @@ export function listPointComments(viewer, trackId, key) {
 }
 
 
+// Полная ветка комментариев к самому треку (targetType = track): корни с
+// ответами, закреплённый на трек комментарий и общий счётчик
+export function listTrackTargetComments(viewer, trackId) {
+  const track = trackForComments(trackId, viewer)
+  const rows = commentRowSelect()
+    .where(
+      and(
+        eq(commentsTable.trackId, track.id),
+        eq(commentsTable.targetType, COMMENT_TARGET_TRACK)
+      )
+    )
+    .all()
+  const pins = loadPins(track.id)
+  const threads = buildThreads(rows, { viewer, trackOwner: track.ownerId, pins })
+  const targetKey = commentTargetKey({ targetType: COMMENT_TARGET_TRACK })
+
+  threads.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : compareAsc(a, b)))
+
+  return {
+    trackId: track.id,
+    trackOwnerId: track.ownerId,
+    target: {
+      targetType: COMMENT_TARGET_TRACK,
+      photoId: null,
+      pointKey: null,
+      pinnedCommentId: pins.byTarget.get(targetKey) ?? null
+    },
+    comments: threads,
+    total: liveCount(rows)
+  }
+}
+
+
 function encodeCursor(root) {
   return Buffer.from(JSON.stringify({ createdAt: root.createdAt, id: root.id })).toString(
     'base64url'
@@ -430,7 +464,7 @@ export function listTrackComments(viewer, trackId, { cursor = '', limit = COMMEN
 
     if (group.targetType === COMMENT_TARGET_PHOTO) {
       photoTargets.push({ photoId: group.photoId, ...common })
-    } else {
+    } else if (group.targetType === COMMENT_TARGET_POINT) {
       pointTargets.push({
         pointKey: group.pointKey,
         lat: group.lat,
@@ -479,6 +513,10 @@ function resolveTarget(trackId, body) {
 
   if (!isCommentTarget(targetType)) {
     throw commentError(400, 'Неизвестный тип цели комментария')
+  }
+
+  if (targetType === COMMENT_TARGET_TRACK) {
+    return { targetType, photoId: null, lat: null, lon: null, distanceM: null }
   }
 
   if (targetType === COMMENT_TARGET_PHOTO) {
@@ -610,7 +648,9 @@ export function createComment(viewer, trackId, body) {
   const since = new Date(Date.now() - COMMENT_DUPLICATE_WINDOW_MS).toISOString()
   const targetCondition = target.targetType === COMMENT_TARGET_PHOTO
     ? eq(commentsTable.photoId, target.photoId)
-    : and(eq(commentsTable.lat, target.lat), eq(commentsTable.lon, target.lon))
+    : target.targetType === COMMENT_TARGET_TRACK
+      ? isNull(commentsTable.photoId)
+      : and(eq(commentsTable.lat, target.lat), eq(commentsTable.lon, target.lon))
   const duplicate = db
     .select({ id: commentsTable.id })
     .from(commentsTable)

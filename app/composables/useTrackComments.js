@@ -47,6 +47,10 @@ export function useTrackComments() {
     )
   }
 
+  function fetchTrackTargetComments(trackId) {
+    return $fetch(`/api/tracks/${encodeURIComponent(trackId)}/comments/track`)
+  }
+
   async function createComment(trackId, payload) {
     const data = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/comments`, {
       method: 'POST',
@@ -111,6 +115,7 @@ export function useTrackComments() {
     clearSummary,
     fetchPhotoComments,
     fetchPointComments,
+    fetchTrackTargetComments,
     createComment,
     updateComment,
     deleteComment,
