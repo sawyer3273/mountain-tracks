@@ -761,6 +761,9 @@ useHead(() => ({
 
 <style scoped>
 .profile-page {
+  /* Блоки профиля — тот же кремовый фон #f8f7f3, что и карточки на странице трека;
+     фон самой страницы остаётся бумажным */
+  --surface: var(--tm-card);
   box-sizing: border-box;
   min-height: 100dvh;
   display: flex;
@@ -782,6 +785,8 @@ useHead(() => ({
 }
 
 .profile-page :deep(.auth-bar) {
+  /* Общая верхняя панель остаётся белой, как на остальных страницах */
+  --surface: #ffffff;
   width: 100%;
 }
 
