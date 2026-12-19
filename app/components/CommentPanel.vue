@@ -923,7 +923,7 @@ watch(
 }
 
 /* Заголовок встроенного блока на странице трека — тем же шрифтом, что
-   у остальных блоков страницы (.track-panel__title, .track-gallery__title) */
+   у остальных блоков страницы (.track-panel__title, .tm-card__title) */
 .comment-panel.comment-panel--track-page .comment-panel__title {
   font-size: 18px;
   font-weight: 700;

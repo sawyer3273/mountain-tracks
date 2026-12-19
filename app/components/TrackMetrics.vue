@@ -1,4 +1,5 @@
 <script setup>
+import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import {
   DIFFICULTY_LEVELS,
   DIFFICULTY_SLOPE,
@@ -6,7 +7,6 @@ import {
   difficultyLevelInfo,
   normalizeDifficultyTrackFields
 } from '#shared/utils/trackDifficulty'
-import { buildElevationProfile } from '~/utils/elevationProfile'
 import {
   buildDifficultyScale,
   difficultyMarkerPercent,
@@ -17,14 +17,16 @@ import {
   formatScoreWord
 } from '~/utils/trackMetricCards'
 
-// Блок показателей трека: сложность, профиль высот, рельеф, уклоны и нагрузка.
+// Блок показателей трека: сложность, коллаж фото, рельеф, уклоны и нагрузка.
 // Все числа берутся из уже посчитанных метрик трека и профиля высоты — своих
 // формул здесь нет, меняется только представление.
 
 const props = defineProps({
   track: { type: Object, default: null },
   // Сегменты трека [lon, lat, ele] — те же точки, что пришли на карту
-  segments: { type: Array, default: () => [] }
+  segments: { type: Array, default: () => [] },
+  // Фото трека: до десяти первых показываются коллажем в карточке «Фотографии»
+  photos: { type: Array, default: () => [] }
 })
 
 function isFiniteNumber(value) {
@@ -32,8 +34,6 @@ function isFiniteNumber(value) {
 }
 
 const tipId = useId()
-const gradientId = useId()
-const areaFill = `url(#${gradientId})`
 
 const ICONS = {
   difficulty: [
@@ -41,7 +41,6 @@ const ICONS = {
     'M4 19l6-11 4 6 2-3 4 8',
     'M10 8V3h5l-1.5 2.5L15 8h-5'
   ],
-  elevation: ['M4 4v15h16', 'M6 15l4-4 3 2 5-6'],
   relief: ['M3 19l6-11 4 6 2-3 6 8H3z'],
   slopes: ['M3 19h18', 'M4 19L18 7', 'M13 7h5v5'],
   load: ['M4 9v6', 'M7 7v10', 'M17 7v10', 'M20 9v6', 'M7 12h10']
@@ -286,130 +285,65 @@ const smallCards = computed(() => [
   { key: 'load', title: 'Нагрузка', icon: 'load', rows: loadRows.value }
 ])
 
-const profile = computed(() => buildElevationProfile(props.segments))
-const profilePoints = computed(() =>
-  Array.isArray(profile.value?.points) ? profile.value.points : []
+// Коллаж вместо карточки «Профиль высот»: первые десять фото трека,
+// крупное — первое; клик открывает общий лайтбокс страницы
+const collagePhotos = computed(() => props.photos.slice(0, 10))
+const coverId = computed(() =>
+  resolveCoverPhotoId(props.photos, props.track?.coverPhotoId || null)
 )
-const hasProfileChart = computed(
-  () => profile.value?.available === true && profilePoints.value.length > 1
-)
+const activePhoto = ref(null)
 
-// Итоги профиля: серверные метрики сложности, а если их нет — те же итоги,
-// что посчитаны для графика профиля
-const profileSummary = computed(() => {
-  const data = info.value
-  const stats = profile.value?.stats ?? null
-  const serverMax = isFiniteNumber(data.maxElevationM) ? data.maxElevationM : null
-  const serverMin = isFiniteNumber(data.minElevationM) ? data.minElevationM : null
-  const maxM = serverMax ?? stats?.maxM ?? null
-  const minM = serverMin ?? stats?.minM ?? null
-  const rangeM =
-    serverMax !== null && serverMin !== null
-      ? data.elevationRangeM
-      : maxM !== null && minM !== null
-        ? Math.max(0, maxM - minM)
-        : null
+function openPhoto(photo) {
+  activePhoto.value = photo
+}
 
-  return {
-    max: formatMetricValue(maxM, 'м', { whole: true }),
-    min: formatMetricValue(minM, 'м', { whole: true }),
-    range: formatMetricValue(rangeM, 'м', { whole: true })
-  }
-})
-
-
-const profileStats = computed(() => {
-  const summary = profileSummary.value
-
-  return [
-    { key: 'max', label: 'Максимум', value: summary.max },
-    { key: 'min', label: 'Минимум', value: summary.min },
-    { key: 'range', label: 'Перепад', value: summary.range }
-  ].filter((item) => item.value !== null)
-})
-
-const chartAriaLabel = computed(() => {
-  const summary = profileSummary.value
-  const parts = []
-  if (summary.min) parts.push(`минимум ${summary.min}`)
-  if (summary.max) parts.push(`максимум ${summary.max}`)
-  if (summary.range) parts.push(`перепад ${summary.range}`)
-
-  return parts.length ? `Профиль высот: ${parts.join(', ')}` : 'Профиль высот трека'
-})
-
-// Статичный график профиля высот на viewBox: без ResizeObserver и сторонних
-// библиотек, чтобы карточка одинаково рисовалась на сервере и в браузере
-const CHART = { width: 360, height: 150, left: 56, right: 10, top: 10, bottom: 12 }
-
-const chart = computed(() => {
-  if (!hasProfileChart.value) return null
-
-  const points = profilePoints.value
-  const elevations = points.map((point) => Number(point.elevationM)).filter(Number.isFinite)
-  if (elevations.length < 2) return null
-
-  const dataMin = Math.min(...elevations)
-  const dataMax = Math.max(...elevations)
-  const flat = !(dataMax > dataMin)
-  const min = flat ? dataMin - 1 : dataMin
-  const max = flat ? dataMax + 1 : dataMax
-  const span = max - min
-  const { width, left, right, top } = CHART
-  const plotWidth = width - left - right
-  const plotHeight = CHART.height - top - CHART.bottom
-  const plotBottom = top + plotHeight
-  const totalKm = Number(profile.value?.totalKm) > 0 ? Number(profile.value.totalKm) : 0
-
-  const coords = points.map((point, index) => {
-    const ratio =
-      totalKm > 0 ? Number(point.distanceKm) / totalKm : index / (points.length - 1)
-    const clamped = Math.min(1, Math.max(0, ratio))
-    const elevation = Number(point.elevationM)
-
-    return {
-      x: Number((left + clamped * plotWidth).toFixed(2)),
-      y: Number((top + ((max - elevation) / span) * plotHeight).toFixed(2))
-    }
-  })
-
-  const line = coords
-    .map((point, index) => `${index ? 'L' : 'M'}${point.x} ${point.y}`)
-    .join(' ')
-  const area = `${line} L${coords[coords.length - 1].x} ${plotBottom} L${coords[0].x} ${plotBottom} Z`
-
-  const grid = [0, 1, 2, 3].map((index) => {
-    const ratio = index / 3
-    const y = Number((top + plotHeight * ratio).toFixed(2))
-
-    return {
-      key: index,
-      y,
-      textY: Number((y + 3.5).toFixed(2)),
-      label: formatMetricNumber(max - span * ratio, { whole: true }) ?? ''
-    }
-  })
-
-  const maxIndex = points.reduce(
-    (best, point, index) =>
-      Number(point.elevationM) > Number(points[best].elevationM) ? index : best,
-    0
-  )
-
-  return {
-    line,
-    area,
-    grid,
-    start: coords[0],
-    finish: coords[coords.length - 1],
-    peak: coords[maxIndex]
-  }
-})
 </script>
 
 
 <template>
-  <section class="tm-grid" :class="{ 'tm-grid--single': !hasDifficulty }" aria-label="Показатели трека">
+  <section
+    class="tm-grid"
+    :class="{ 'tm-grid--single': !hasDifficulty || !collagePhotos.length }"
+    aria-label="Показатели трека"
+  >
+        <article v-if="collagePhotos.length" class="tm-card tm-card--photos">
+        <header class="tm-card__head">
+          <h2 class="tm-card__title">
+            <TrackBlockIcon name="photos" />
+            <span>Фотографии</span>
+            <span class="tm-card__count">{{ props.photos.length }}</span>
+          </h2>
+        </header>
+
+        <div class="tm-collage" :class="`tm-collage--${collagePhotos.length}`">
+          <button
+            v-for="photo in collagePhotos"
+            :key="photo.id"
+            type="button"
+            class="tm-collage__item"
+            :aria-label="`Открыть фото${photo.caption ? `: ${photo.caption}` : ''}`"
+            @click="openPhoto(photo)"
+          >
+            <img
+              class="tm-collage__image"
+              :src="photo.thumbUrl"
+              :alt="photo.caption || 'Фото из трека'"
+              loading="lazy"
+              decoding="async"
+            />
+            <span v-if="photo.id === coverId" class="tm-collage__cover">Обложка</span>
+          </button>
+        </div>
+
+        <PhotoLightbox
+          v-if="activePhoto"
+          v-model:photo="activePhoto"
+          :photos="props.photos"
+          @close="activePhoto = null"
+        />
+      </article> 
+
+      
       <article v-if="hasDifficulty" class="tm-card tm-card--difficulty">
         <header class="tm-card__head tm-card__head--difficulty">
           <div class="tm-card__title-wrap">
@@ -504,87 +438,7 @@ const chart = computed(() => {
         </p>
       </article>
 
-      <article class="tm-card tm-card--elevation">
-        <header class="tm-card__head">
-          <h2 class="tm-card__title">
-            <svg class="tm-card__icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="(d, index) in ICONS.elevation" :key="index" :d="d" />
-            </svg>
-            <span>Профиль высот</span>
-          </h2>
-          <a v-if="hasProfileChart" class="tm-card__more" href="#track-elevation">
-            Подробнее
-          </a>
-        </header>
-
-
-        <div class="tm-profile__body">
-          <div v-if="hasProfileChart && chart" class="tm-chart">
-            <svg
-              class="tm-chart__svg"
-              :viewBox="`0 0 ${CHART.width} ${CHART.height}`"
-              preserveAspectRatio="xMidYMid meet"
-              role="img"
-              :aria-label="chartAriaLabel"
-            >
-              <defs>
-                <linearGradient :id="gradientId" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" class="tm-chart__stop-top" />
-                  <stop offset="100%" class="tm-chart__stop-bottom" />
-                </linearGradient>
-              </defs>
-              <g class="tm-chart__grid" aria-hidden="true">
-                <template v-for="line in chart.grid" :key="line.key">
-                  <line
-                    :x1="CHART.left"
-                    :x2="CHART.width - CHART.right"
-                    :y1="line.y"
-                    :y2="line.y"
-                  />
-                  <text
-                    class="tm-chart__label"
-                    :x="CHART.left - 6"
-                    :y="line.textY"
-                    text-anchor="end"
-                  >
-                    {{ line.label }}
-                  </text>
-                </template>
-              </g>
-              <path class="tm-chart__area" :d="chart.area" :fill="areaFill" />
-              <path class="tm-chart__line" :d="chart.line" />
-              <g class="tm-chart__markers" aria-hidden="true">
-                <circle
-                  class="tm-chart__marker tm-chart__marker--peak"
-                  :cx="chart.peak.x"
-                  :cy="chart.peak.y"
-                  r="6"
-                />
-                <circle
-                  class="tm-chart__marker tm-chart__marker--start"
-                  :cx="chart.start.x"
-                  :cy="chart.start.y"
-                  r="4.2"
-                />
-                <circle
-                  class="tm-chart__marker tm-chart__marker--finish"
-                  :cx="chart.finish.x"
-                  :cy="chart.finish.y"
-                  r="4.2"
-                />
-              </g>
-            </svg>
-          </div>
-          <p v-else class="tm-profile__empty">Профиль высот недоступен</p>
-
-          <dl v-if="profileStats.length" class="tm-profile__stats">
-            <div v-for="stat in profileStats" :key="stat.key" class="tm-profile__stat">
-              <dt>{{ stat.label }}</dt>
-              <dd>{{ stat.value }}</dd>
-            </div>
-          </dl>
-        </div>
-      </article>
+    
 
       <article
         v-for="card in smallCards"
@@ -658,11 +512,12 @@ const chart = computed(() => {
 }
 
 .tm-card--difficulty,
-.tm-card--elevation {
+.tm-card--photos {
   grid-column: span 3;
 }
 
-.tm-grid--single .tm-card--elevation {
+.tm-grid--single .tm-card--difficulty,
+.tm-grid--single .tm-card--photos {
   grid-column: 1 / -1;
 }
 
@@ -734,26 +589,16 @@ const chart = computed(() => {
   stroke-linejoin: round;
 }
 
-.tm-card__more {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  min-height: 28px;
-  padding: 0 2px;
+.tm-card__count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tm-lime);
   color: var(--tm-forest);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--tm-forest) 35%, transparent);
-  text-underline-offset: 3px;
-  white-space: nowrap;
+  line-height: 1.4;
 }
 
-.tm-card__more:hover {
-  text-decoration-color: var(--tm-forest);
-}
-
-.tm-card__more:focus-visible,
 .tm-info__button:focus-visible,
 .tm-breakdown__summary:focus-visible {
   outline: 3px solid var(--tm-forest);
@@ -1063,109 +908,126 @@ const chart = computed(() => {
 }
 
 
-.tm-profile__body {
+.tm-card--photos {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.tm-chart {
-  overflow: hidden;
-  border-radius: var(--tm-radius-sm);
-  background: linear-gradient(180deg, #fffdf7, var(--tm-card));
-}
-
-.tm-chart__svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.tm-chart__grid line {
-  stroke: var(--tm-grid);
-  stroke-width: 1;
-}
-
-.tm-chart__label {
-  fill: var(--tm-ink-muted);
-  font-family: var(--f);
-  font-size: 9.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.tm-chart__line {
-  fill: none;
-  stroke: var(--tm-forest);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.tm-chart__stop-top {
-  stop-color: var(--tm-lime);
-  stop-opacity: 0.55;
-}
-
-.tm-chart__stop-bottom {
-  stop-color: var(--tm-lime);
-  stop-opacity: 0.04;
-}
-
-.tm-chart__marker--peak {
-  fill: var(--tm-lime);
-  stroke: var(--tm-forest);
-  stroke-width: 2;
-}
-
-.tm-chart__marker--start {
-  fill: var(--tm-forest);
-  stroke: var(--tm-card);
-  stroke-width: 2;
-}
-
-.tm-chart__marker--finish {
-  fill: var(--tm-coral);
-  stroke: var(--tm-forest);
-  stroke-width: 2;
-}
-
-.tm-profile__empty {
-  margin: 0;
-  padding: 28px 12px;
-  border: 1px dashed var(--tm-border);
-  border-radius: var(--tm-radius-sm);
-  color: var(--tm-ink-muted);
-  font-size: 13px;
-  text-align: center;
-}
-
-.tm-profile__stats {
+.tm-collage {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-height: 190px;
 }
 
-.tm-profile__stat {
+/* Сетка подстраивается под число фото: первое крупнее остальных, остальные
+   добивают прямоугольник без пустых ячеек */
+.tm-collage--1 {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.tm-collage--2 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.tm-collage--2 .tm-collage__item:first-child {
+  grid-column: span 2;
+}
+
+.tm-collage--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.tm-collage--6 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.tm-collage--4,
+.tm-collage--5 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.tm-collage--7,
+.tm-collage--8,
+.tm-collage--9 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.tm-collage--10 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.tm-collage--3 .tm-collage__item:first-child,
+.tm-collage--4 .tm-collage__item:first-child,
+.tm-collage--5 .tm-collage__item:first-child,
+.tm-collage--6 .tm-collage__item:first-child,
+.tm-collage--7 .tm-collage__item:first-child,
+.tm-collage--8 .tm-collage__item:first-child,
+.tm-collage--9 .tm-collage__item:first-child,
+.tm-collage--10 .tm-collage__item:first-child {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.tm-collage--4 .tm-collage__item:nth-child(2),
+.tm-collage--7 .tm-collage__item:nth-child(2),
+.tm-collage--8 .tm-collage__item:nth-child(2),
+.tm-collage--7 .tm-collage__item:nth-child(5),
+.tm-collage--10 .tm-collage__item:nth-child(8),
+.tm-collage--10 .tm-collage__item:nth-child(9) {
+  grid-column: span 2;
+}
+
+.tm-collage__item {
+  position: relative;
+  display: block;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--tm-border);
   border-radius: 12px;
   background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+  cursor: zoom-in;
 }
 
-.tm-profile__stat dt {
-  color: var(--tm-ink-muted);
-  font-size: 11px;
-  line-height: 1.25;
+.tm-collage__item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
-.tm-profile__stat dd {
-  margin: 2px 0 0;
-  font-size: 14px;
+.tm-collage__image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s ease;
+}
+
+.tm-collage__item:hover .tm-collage__image {
+  transform: scale(1.03);
+}
+
+.tm-collage__cover {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--tm-lime);
+  color: var(--tm-forest);
+  font-size: 10px;
   font-weight: 700;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.35;
+  pointer-events: none;
 }
 
 
@@ -1321,8 +1183,9 @@ const chart = computed(() => {
   }
 
   .tm-card--difficulty,
-  .tm-card--elevation,
-  .tm-grid--single .tm-card--elevation,
+  .tm-card--photos,
+  .tm-grid--single .tm-card--difficulty,
+  .tm-grid--single .tm-card--photos,
   .tm-card--small {
     grid-column: auto;
   }
@@ -1359,16 +1222,15 @@ const chart = computed(() => {
     font-size: 10px;
   }
 
-  .tm-profile__stats {
-    gap: 6px;
+  .tm-collage {
+    gap: 3px;
+    min-height: 160px;
   }
+}
 
-  .tm-profile__stat {
-    padding: 8px 7px;
-  }
-
-  .tm-profile__stat dd {
-    font-size: 13px;
+@media (min-width: 901px) {
+  .tm-grid--single .tm-collage {
+    min-height: 280px;
   }
 }
 

@@ -507,7 +507,7 @@ useHead(() => ({
         <p v-if="deleteError" class="track-header__error" role="alert">{{ deleteError }}</p>
       </header>
 
-      <TrackMetrics :track="track" :segments="segments" />
+      <TrackMetrics :track="track" :segments="segments" :photos="photos" />
 
       <section v-if="track.description || viewer.isOwner" class="track-panel">
         <div class="track-panel__head">
@@ -705,8 +705,6 @@ useHead(() => ({
           @leave="clearProfileHover"
         />
       </section>
-
-      <TrackGallery :photos="photos" :cover-photo-id="track.coverPhotoId || ''" />
 
       <section v-if="showParticipants && participantTrack" class="track-panel">
         <div class="track-panel__head">
@@ -965,9 +963,10 @@ useHead(() => ({
 }
 
 .track-header__actions .track-button {
-  width: 132px;
-  padding-right: 10px;
-  padding-left: 10px;
+  width: 100px;
+  min-height: 20px;
+  padding: 4px 6px;
+  font-size: 12px;
 }
 
 .track-header__error {
