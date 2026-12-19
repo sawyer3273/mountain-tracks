@@ -364,7 +364,10 @@ watch(
 
         <div class="comment-panel__side">
           <header class="comment-panel__head">
-            <h2 class="comment-panel__title">{{ titleText }}</h2>
+            <h2 class="comment-panel__title">
+              <TrackBlockIcon v-if="trackCard" name="comments" />
+              <span>{{ titleText }}</span>
+            </h2>
             <span v-if="trackCard" class="comment-panel__count">{{ total }}</span>
             <div
               v-if="trackCard"
@@ -662,6 +665,9 @@ watch(
 }
 
 .comment-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
@@ -914,6 +920,14 @@ watch(
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.01em;
+}
+
+/* Заголовок встроенного блока на странице трека — тем же шрифтом, что
+   у остальных блоков страницы (.track-panel__title, .track-gallery__title) */
+.comment-panel.comment-panel--track-page .comment-panel__title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: normal;
 }
 
 .comment-panel .comment-panel__count {

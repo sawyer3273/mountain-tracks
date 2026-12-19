@@ -11,8 +11,6 @@ const props = defineProps({
   segments: { type: Array, default: () => [] },
   // Высота графика вместе с подписями осей, px
   height: { type: Number, default: 176 },
-  // Цвет линии графика: у своего трека оранжевый, у чужого — синий, как линия на карте
-  accent: { type: String, default: '#d9480f' },
   // Точки с комментариями: distanceM от начала трека и число комментариев.
   // По клику открывается панель обсуждения этой точки
   commentMarkers: { type: Array, default: () => [] }
@@ -35,21 +33,11 @@ const TOOLTIP_HEIGHT = 22
 const TOOLTIP_PADDING = 8
 // Средняя ширина символа в подписях: нужна, чтобы плашка подсказки не вылезла за график
 const CHAR_WIDTH = 6.8
-// Цвет заливки по умолчанию — тот же оранжевый, что у линии своего трека
-const DEFAULT_ACCENT = '#d9480f'
 
-// #rrggbb → rgba(...): заливка под линией — это тот же цвет линии с прозрачностью,
-// поэтому цвет графика задаётся одним параметром
-function withAlpha(hex, alpha) {
-  const value = String(hex ?? '').replace('#', '')
-  const full = value.length === 3 ? value.split('').map((char) => char + char).join('') : value
-
-  if (!/^[0-9a-f]{6}$/i.test(full)) return `rgba(217, 72, 15, ${alpha})`
-
-  const int = Number.parseInt(full, 16)
-
-  return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`
-}
+// Идентификатор градиента заливки уникален для каждого экземпляра графика:
+// на странице может быть открыто несколько профилей
+const areaGradientId = useId()
+const areaFill = `url(#${areaGradientId})`
 
 const distanceFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const heightFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
@@ -64,18 +52,6 @@ const hoverIndex = ref(null)
 let resizeObserver = null
 
 const profile = computed(() => buildElevationProfile(props.segments))
-
-// Цвета графика: линия и точка — accent, заливка под линией — он же с прозрачностью.
-// Передаём их CSS-переменными на корень компонента, чтобы scoped-стили остались
-// в одном месте, а чужой трек рисовался своим синим цветом
-const chartStyle = computed(() => {
-  const accent = props.accent || DEFAULT_ACCENT
-
-  return {
-    '--elevation-accent': accent,
-    '--elevation-area': withAlpha(accent, 0.16)
-  }
-})
 
 function formatMeters(value) {
   return Number.isFinite(value) ? `${heightFormat.format(Math.round(value))} м` : '—'
@@ -389,7 +365,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="elevation" :style="chartStyle" aria-label="Профиль высоты трека">
+  <section class="elevation" aria-label="Профиль высоты трека">
     <p v-if="!profile.available" class="elevation__empty">В треке нет данных о высоте</p>
 
     <template v-else>
@@ -409,6 +385,14 @@ onBeforeUnmount(() => {
           @touchend="onPointerLeave"
           @touchcancel="onPointerLeave"
         >
+          <!-- Заливка под линией — лаймовый градиент, как на карточке «Профиль высот» -->
+          <defs>
+            <linearGradient :id="areaGradientId" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" class="elevation__stop-top" />
+              <stop offset="100%" class="elevation__stop-bottom" />
+            </linearGradient>
+          </defs>
+
           <!-- Сетка по делениям высоты: по ней проще оценить подъём на глаз -->
           <line
             v-for="tick in yTicks"
@@ -420,7 +404,7 @@ onBeforeUnmount(() => {
             :y2="tick.y"
           />
 
-          <path class="elevation__area" :d="areaPath" />
+          <path class="elevation__area" :d="areaPath" :fill="areaFill" />
           <path class="elevation__line" :d="linePath" />
           <path
             v-for="(path, index) in steepPaths"
@@ -547,14 +531,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Профиль высоты стоит под картой: ширина — по контейнеру, высота графика задана в px */
+/* Профиль высоты стоит под картой: ширина — по контейнеру, высота графика задана в px.
+   Цвета блока — как у карточки «Профиль высот» на странице трека: кремовый фон
+   (--tm-card), лесной текст и лаймовая заливка под линией */
 .elevation {
+  /* Линия трека на профиле чёрная, а крутые участки поверх неё — цветом --danger */
+  --elevation-track: #000;
   display: flex;
   flex-direction: column;
   gap: 6px;
   /* Высота задана графиком: в колонке карты блок не должен сжиматься */
   flex: none;
   min-width: 0;
+  color: var(--tm-forest);
   font-family: var(--f);
   -webkit-font-smoothing: antialiased;
 }
@@ -562,9 +551,9 @@ onBeforeUnmount(() => {
 .elevation__chart {
   min-width: 0;
   padding: 4px 4px 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--tm-border);
   border-radius: var(--r);
-  background: var(--surface);
+  background: linear-gradient(180deg, #fffdf7, var(--tm-card));
 }
 
 .elevation__svg {
@@ -576,23 +565,32 @@ onBeforeUnmount(() => {
   touch-action: pan-y;
 }
 
-/* Линия трека того же цвета, что и на карте, заливка под ней — полупрозрачная.
-   Цвет приходит из карты: свой трек — оранжевый, чужой — синий */
+/* Линия трека чёрная, заливка под ней — лаймовый градиент, как на карточке
+   «Профиль высот». Цвет крутых участков остаётся предупреждающим — --danger */
 .elevation__line {
   fill: none;
-  stroke: var(--elevation-accent, #d9480f);
-  stroke-width: 2;
+  stroke: var(--elevation-track, #000);
+  stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .elevation__area {
-  fill: var(--elevation-area, rgba(217, 72, 15, 0.16));
   stroke: none;
 }
 
-/* Крутые подъёмы и спуски: поверх основной линии, чтобы их было видно и на
-   оранжевом своём треке, и на синем чужом */
+.elevation__stop-top {
+  stop-color: var(--tm-lime);
+  stop-opacity: 0.55;
+}
+
+.elevation__stop-bottom {
+  stop-color: var(--tm-lime);
+  stop-opacity: 0.04;
+}
+
+/* Крутые подъёмы и спуски: поверх основной линии своим цветом, чтобы их было видно
+   и на чёрной линии профиля */
 .elevation__steep {
   fill: none;
   stroke: var(--danger);
@@ -608,7 +606,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 0;
   padding: 0 4px;
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 11px;
   line-height: 1.3;
 }
@@ -622,40 +620,40 @@ onBeforeUnmount(() => {
 }
 
 .elevation__grid {
-  stroke: var(--line-soft);
+  stroke: var(--tm-grid);
   stroke-width: 1;
 }
 
 .elevation__axis {
-  stroke: var(--topo);
+  stroke: var(--tm-grid);
   stroke-width: 1;
 }
 
 .elevation__tick,
 .elevation__unit {
-  fill: var(--stone);
+  fill: var(--tm-ink-muted);
   font-size: 11px;
 }
 
 /* Курсор на графике: вертикальная линия и точка на профиле */
 .elevation__cursor {
-  stroke: var(--stone);
+  stroke: var(--tm-ink-muted);
   stroke-width: 1;
   stroke-dasharray: 3 3;
 }
 
 .elevation__point {
-  fill: var(--surface);
-  stroke: var(--elevation-accent, #d9480f);
+  fill: var(--tm-card);
+  stroke: var(--elevation-track, #000);
   stroke-width: 2.5;
 }
 
 .elevation__tooltip-bg {
-  fill: color-mix(in srgb, var(--night) 90%, transparent);
+  fill: var(--tm-forest);
 }
 
 .elevation__tooltip-text {
-  fill: var(--paper);
+  fill: var(--tm-cream);
   font-size: 12px;
   font-weight: 700;
 }
@@ -666,26 +664,26 @@ onBeforeUnmount(() => {
 }
 
 .elevation__comment-line {
-  stroke: var(--topo);
+  stroke: var(--tm-grid);
   stroke-width: 1;
   stroke-dasharray: 3 3;
 }
 
 .elevation__comment-dot {
   fill: var(--coral);
-  stroke: var(--surface);
+  stroke: var(--tm-card);
   stroke-width: 1.5;
 }
 
 .elevation__comment-text {
-  fill: var(--night);
+  fill: var(--tm-forest);
   font-size: 10px;
   font-weight: 800;
   pointer-events: none;
 }
 
 .elevation__comment:hover .elevation__comment-dot {
-  fill: var(--lime);
+  fill: var(--tm-lime);
 }
 
 .elevation__comment:focus-visible {
@@ -693,17 +691,17 @@ onBeforeUnmount(() => {
 }
 
 .elevation__comment:focus-visible .elevation__comment-dot {
-  stroke: var(--night);
+  stroke: var(--tm-forest);
   stroke-width: 2.5;
 }
 
 .elevation__empty {
   margin: 0;
   padding: 12px 14px;
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--tm-border);
   border-radius: var(--r);
-  background: var(--surface-soft);
-  color: var(--stone);
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+  color: var(--tm-ink-muted);
   font-size: 13px;
 }
 
@@ -713,9 +711,9 @@ onBeforeUnmount(() => {
   gap: 6px 20px;
   margin: 0;
   padding: 12px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--tm-border);
   border-radius: var(--r);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
 }
 
 .elevation__total {
@@ -726,13 +724,13 @@ onBeforeUnmount(() => {
 }
 
 .elevation__total dt {
-  color: var(--stone);
+  color: var(--tm-ink-muted);
   font-size: 13px;
 }
 
 .elevation__total dd {
   margin: 0;
-  color: var(--night);
+  color: var(--tm-forest);
   font-size: 16px;
   font-weight: 700;
 }

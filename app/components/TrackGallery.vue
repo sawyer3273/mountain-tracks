@@ -29,7 +29,9 @@ function formatPhotoDate(value) {
   <section v-if="props.photos.length" class="track-gallery" aria-labelledby="track-gallery-title">
     <div class="track-gallery__head">
       <h2 id="track-gallery-title" class="track-gallery__title">
-        Фотографии <span class="track-gallery__count">{{ props.photos.length }}</span>
+        <TrackBlockIcon name="photos" />
+        <span>Фотографии</span>
+        <span class="track-gallery__count">{{ props.photos.length }}</span>
       </h2>
     </div>
 
@@ -85,13 +87,15 @@ function formatPhotoDate(value) {
 }
 
 .track-gallery__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 18px;
   font-weight: 700;
 }
 
 .track-gallery__count {
-  margin-left: 6px;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--tm-lime);

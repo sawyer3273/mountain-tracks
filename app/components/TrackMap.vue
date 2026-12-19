@@ -501,7 +501,7 @@ const profileTrack = computed(() => {
   return activeTracks.value.find((track) => track.id === otherTrackId.value) ?? null
 })
 
-// Цвет графика и маркера на карте — тот же, что у линии трека
+// Цвет маркера на карте при наведении на профиль — тот же, что у линии трека
 const profileAccent = computed(() => {
   if (isAllTracksMode.value) {
     return allSelectedTrack.value ? authorColor(allSelectedTrack.value.ownerId) : TRACK_STYLE.color
@@ -2585,7 +2585,6 @@ onBeforeUnmount(() => {
             ref="profileEl"
             :key="profileTrack.id"
             :segments="profileTrack.segments"
-            :accent="profileAccent"
             :comment-markers="openPointMarkers"
             @hover="onProfileHover"
             @leave="clearProfileMarker"

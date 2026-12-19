@@ -511,7 +511,10 @@ useHead(() => ({
 
       <section v-if="track.description || viewer.isOwner" class="track-panel">
         <div class="track-panel__head">
-          <h2 class="track-panel__title">Описание</h2>
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="description" />
+            <span>Описание</span>
+          </h2>
           <button
             v-if="viewer.isOwner && !isEditing"
             type="button"
@@ -630,7 +633,10 @@ useHead(() => ({
         aria-labelledby="track-reverse-admin-title"
       >
         <div class="track-panel__head">
-          <h2 id="track-reverse-admin-title" class="track-panel__title">Обратный путь</h2>
+          <h2 id="track-reverse-admin-title" class="track-panel__title">
+            <TrackBlockIcon name="reverse" />
+            <span>Обратный путь</span>
+          </h2>
           <span class="track-chip">
             {{ track.reverseAppended ? 'Добавлен' : 'Не добавлен' }}
           </span>
@@ -672,7 +678,10 @@ useHead(() => ({
 
       <section class="track-panel">
         <div class="track-panel__head">
-          <h2 class="track-panel__title">Карта трека</h2>
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="map" />
+            <span>Карта трека</span>
+          </h2>
         </div>
         <ClientOnly>
           <TrackMap2D ref="trackMapEl" :segments="segments" :name="track.name" />
@@ -684,12 +693,14 @@ useHead(() => ({
 
       <section id="track-elevation" class="track-panel">
         <div class="track-panel__head">
-          <h2 class="track-panel__title">Профиль высоты</h2>
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="elevation" />
+            <span>Профиль высоты</span>
+          </h2>
         </div>
         <ElevationProfile
           :segments="segments"
           :height="220"
-          accent="#d9480f"
           @hover="onProfileHover"
           @leave="clearProfileHover"
         />
@@ -699,7 +710,10 @@ useHead(() => ({
 
       <section v-if="showParticipants && participantTrack" class="track-panel">
         <div class="track-panel__head">
-          <h2 class="track-panel__title">Участники</h2>
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="participants" />
+            <span>Участники</span>
+          </h2>
         </div>
         <TrackParticipants
           :track="participantTrack"
@@ -982,7 +996,11 @@ useHead(() => ({
   margin-bottom: 12px;
 }
 
+/* Заголовок блока с иконкой в стиле карточек показателей */
 .track-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 18px;
   font-weight: 700;
@@ -1056,11 +1074,6 @@ useHead(() => ({
 .track-comments :deep(.comment-panel.comment-panel--embedded) {
   border: 0;
   border-radius: inherit;
-}
-
-.track-panel :deep(.elevation__chart),
-.track-panel :deep(.elevation__totals) {
-  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
 }
 
 .track-map-fallback {
