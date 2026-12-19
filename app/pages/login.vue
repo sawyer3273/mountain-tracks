@@ -116,7 +116,10 @@ async function submit() {
 <template>
   <main class="login">
     <section class="login__card">
-      <h1 class="login__title">Трекаем.ру</h1>
+      <h1 class="login__title">
+        <img class="login__logo" src="/brand/mark-dark.svg" alt="" width="34" height="28" />
+        Трекаем.ру
+      </h1>
       <p class="login__subtitle">
         {{ mode === 'register' ? 'Создайте аккаунт' : 'Вход в аккаунт' }}
       </p>
@@ -259,9 +262,10 @@ async function submit() {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: #f7fafc;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #1a202c;
+  background: var(--paper);
+  font-family: var(--f);
+  color: var(--night);
+  -webkit-font-smoothing: antialiased;
 }
 
 .login__card {
@@ -269,51 +273,76 @@ async function submit() {
   width: 100%;
   max-width: 380px;
   padding: 24px;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 10px 30px rgba(26, 32, 44, 0.12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
 }
 
 .login__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* Знак бренда рядом с названием: горы с треком и солнце из общего логотипа */
+.login__logo {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 28px;
 }
 
 .login__subtitle {
   margin: 6px 0 18px;
   font-size: 14px;
-  color: #4a5568;
+  color: var(--stone);
 }
 
-/* Переключатель «Регистрация / Вход» — по образцу переключателя режимов карты */
+/* Переключатель «Регистрация / Вход» — та же «таблетка», что у переключателя видов карты */
 .login__tabs {
   display: flex;
   gap: 2px;
   padding: 3px;
   margin-bottom: 16px;
-  border-radius: 10px;
-  background: #edf2f7;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
 }
 
 .login__tab {
   flex: 1;
   padding: 8px 12px;
   border: none;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
-  color: #4a5568;
+  color: var(--stone);
   font: inherit;
   font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
+.login__tab:hover:not(.login__tab--active) {
+  background: var(--surface-soft);
+  color: var(--night);
+}
+
 .login__tab--active {
-  background: #fff;
-  color: #2b6cb0;
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(26, 32, 44, 0.12);
+  background: var(--lime);
+  color: var(--night);
+  font-weight: 700;
+}
+
+.login__tab:focus-visible,
+.login__submit:focus-visible,
+.login__link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .login__form {
@@ -325,97 +354,100 @@ async function submit() {
 .login__field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .login__label {
   font-size: 13px;
-  color: #4a5568;
+  font-weight: 700;
+  color: var(--night);
 }
 
 .login__input {
+  box-sizing: border-box;
+  width: 100%;
   padding: 9px 12px;
-  border: 1px solid #cbd5e0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 15px;
-  color: #1a202c;
-  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: 400 15px/1.4 var(--f);
+  color: var(--night);
+  background: var(--surface);
 }
 
 .login__input:focus-visible {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 1px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .login__input:disabled {
-  background: #f7fafc;
-  color: #a0aec0;
+  background: var(--surface-soft);
+  color: var(--stone);
+  opacity: 0.6;
 }
 
 /* Поле с ошибкой подсвечиваем, но текст ошибки всё равно пишем словами */
 .login__input--invalid {
-  border-color: #e53e3e;
-}
-
-.login__input--invalid:focus-visible {
-  outline-color: #e53e3e;
+  border-color: var(--danger);
 }
 
 .login__rule {
   font-size: 12px;
   line-height: 1.4;
-  color: #718096;
+  color: var(--stone);
 }
 
 .login__field-error {
   font-size: 12px;
   line-height: 1.4;
-  color: #c53030;
+  color: var(--danger);
 }
 
 .login__error {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 8px;
-  background: #fff5f5;
-  color: #c53030;
+  border: 1px solid color-mix(in srgb, var(--coral) 45%, var(--paper));
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 13px;
 }
 
 .login__submit {
-  padding: 10px 16px;
-  border: none;
-  border-radius: 8px;
-  background: #2b6cb0;
-  color: #fff;
+  padding: 10px 18px;
+  border: 2px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 15px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, transform 0.2s ease;
 }
 
 .login__submit:hover:not(:disabled) {
-  background: #2c5282;
+  background: var(--coral-soft);
+  transform: translateY(-2px);
 }
 
 .login__submit:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .login__hint {
   margin: 16px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #718096;
+  color: var(--stone);
 }
 
 .login__link {
   display: inline-block;
   margin-top: 10px;
   font-size: 13px;
-  color: #2b6cb0;
+  font-weight: 700;
+  color: var(--accent-ink);
   text-decoration: none;
 }
 

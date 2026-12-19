@@ -15,6 +15,11 @@ const MODE_QUERY_3D = '3d'
 
 const route = useRoute()
 const router = useRouter()
+// Открытая нижняя шторка (список треков или пользователи) живёт в общем состоянии:
+// при уходе со страницы закрываем её, чтобы при возврате карта открывалась без шторки.
+// На широком экране сохранённое состояние блока пользователей восстановит он сам
+const { closeMobileSheet } = useMapMobileSheet()
+onBeforeUnmount(() => closeMobileSheet())
 
 // Значение параметра из адреса страницы; пустая строка — параметра нет
 function routeParam(key) {
@@ -130,6 +135,12 @@ watch(
 
 <style scoped>
 .page {
+  /* Нижняя строка кнопок «Треки» и «Пользователи» на узких экранах: кнопки стоят
+     вровень с нижним краем с учётом «подбородка» телефона, а шторки всплывают
+     над строкой. Значения читают TrackMap, AllTracks3D и UsersPanel */
+  --map-dock-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  --map-dock-height: 46px;
+  --map-sheet-bottom: calc(var(--map-dock-bottom) + var(--map-dock-height) + 8px);
   box-sizing: border-box;
   height: 100dvh;
   display: flex;
@@ -174,13 +185,13 @@ watch(
 }
 
 @media (max-width: 860px) {
-  /* На узких экранах блок пользователей уходит под карту, а страница прокручивается
-     целиком: карта, список треков и пользователи идут друг за другом и берут высоту
-     по содержимому. Иначе все три блока делили один экран, и от выбора пользователя
-     или трека списки сжимались до полоски в пару строк */
+  /* На узких экранах страница прокручивается целиком, а список треков и пользователи
+     больше не идут под картой — это шторки над закреплённой нижней строкой кнопок.
+     Место под эту строку оставляем отступом, чтобы последний блок не уходил под неё */
   .page {
     height: auto;
     min-height: 100dvh;
+    padding-bottom: calc(var(--map-dock-bottom) + var(--map-dock-height) + 16px);
   }
 
   .page__body {
@@ -196,7 +207,7 @@ watch(
 @media (max-width: 600px) {
   .page {
     gap: 8px;
-    padding: 8px;
+    padding: 8px 8px calc(var(--map-dock-bottom) + var(--map-dock-height) + 16px);
   }
 
   .page__body {

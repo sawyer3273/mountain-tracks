@@ -64,9 +64,10 @@ defineProps({
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: #f7fafc;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #1a202c;
+  background: var(--paper);
+  font-family: var(--f);
+  color: var(--night);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Страница с общей шапкой сайта: контент сверху, карточки под хедером */
@@ -92,15 +93,16 @@ defineProps({
 
 .auth__page-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .auth__page-subtitle {
   max-width: 620px;
   margin: 6px 0 0;
   font-size: 14px;
-  color: #4a5568;
+  color: var(--stone);
 }
 
 .auth__page-header .auth__back {
@@ -129,33 +131,41 @@ defineProps({
   width: 100%;
   max-width: 380px;
   padding: 24px;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 10px 30px rgba(26, 32, 44, 0.12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
 }
 
 .auth__title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .auth__subtitle {
   margin: 6px 0 18px;
   font-size: 14px;
-  color: #4a5568;
+  color: var(--stone);
 }
 
 .auth__back {
   display: inline-block;
   margin-top: 10px;
   font-size: 13px;
-  color: #2b6cb0;
+  font-weight: 700;
+  color: var(--accent-ink);
   text-decoration: none;
 }
 
 .auth__back:hover {
   text-decoration: underline;
+}
+
+.auth__back:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Классы формы: разметку пишут страницы, стили держим в одном месте */
@@ -168,99 +178,104 @@ defineProps({
 .auth__card :deep(.auth-form__field) {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .auth__card :deep(.auth-form__label) {
   font-size: 13px;
-  color: #4a5568;
+  font-weight: 700;
+  color: var(--night);
 }
 
 .auth__card :deep(.auth-form__input) {
+  box-sizing: border-box;
+  width: 100%;
   padding: 9px 12px;
-  border: 1px solid #cbd5e0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 15px;
-  color: #1a202c;
-  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: 400 15px/1.4 var(--f);
+  color: var(--night);
+  background: var(--surface);
 }
 
-.auth__card :deep(.auth-form__input:focus-visible) {
-  outline: 2px solid #2b6cb0;
-  outline-offset: 1px;
+.auth__card :deep(.auth-form__input:focus-visible),
+.auth__card :deep(.auth-form__submit:focus-visible),
+.auth__card :deep(.auth-form__link:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .auth__card :deep(.auth-form__input:disabled) {
-  background: #f7fafc;
-  color: #a0aec0;
+  background: var(--surface-soft);
+  color: var(--stone);
+  opacity: 0.6;
 }
 
 /* Поле с ошибкой подсвечиваем, но текст ошибки всё равно пишем словами */
 .auth__card :deep(.auth-form__input--invalid) {
-  border-color: #e53e3e;
-}
-
-.auth__card :deep(.auth-form__input--invalid:focus-visible) {
-  outline-color: #e53e3e;
+  border-color: var(--danger);
 }
 
 .auth__card :deep(.auth-form__rule) {
   font-size: 12px;
   line-height: 1.4;
-  color: #718096;
+  color: var(--stone);
 }
 
 .auth__card :deep(.auth-form__error) {
   margin: 0;
   font-size: 12px;
   line-height: 1.4;
-  color: #c53030;
+  color: var(--danger);
 }
 
 .auth__card :deep(.auth-form__message) {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 8px;
-  background: #f0fff4;
-  color: #276749;
+  border: 1px solid var(--lime);
+  border-radius: 12px;
+  background: var(--lime-soft);
+  color: var(--night);
   font-size: 13px;
   line-height: 1.4;
 }
 
 .auth__card :deep(.auth-form__submit) {
-  padding: 10px 16px;
-  border: none;
-  border-radius: 8px;
-  background: #2b6cb0;
-  color: #fff;
+  padding: 10px 18px;
+  border: 2px solid var(--coral);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
   font: inherit;
   font-size: 15px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, transform 0.2s ease;
 }
 
 .auth__card :deep(.auth-form__submit:hover:not(:disabled)) {
-  background: #2c5282;
+  background: var(--coral-soft);
+  transform: translateY(-2px);
 }
 
 .auth__card :deep(.auth-form__submit:disabled) {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.55;
 }
 
 .auth__card :deep(.auth-form__hint) {
   margin: 14px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #718096;
+  color: var(--stone);
 }
 
 .auth__card :deep(.auth-form__link) {
   display: inline-block;
   margin-top: 10px;
   font-size: 13px;
-  color: #2b6cb0;
+  font-weight: 700;
+  color: var(--accent-ink);
   text-decoration: none;
 }
 

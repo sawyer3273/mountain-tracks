@@ -3,7 +3,8 @@
 // Клик по имени загружает все треки этого человека на карту, повторный клик — убирает.
 // Вверху блока — кнопка «Все треки»: возвращает обзор публичных треков видимой области.
 // Блок занимает много места, поэтому его можно свернуть в узкий «корешок» у края:
-// состояние запоминается в localStorage, чтобы не разворачивать список каждый раз
+// состояние запоминается в localStorage, чтобы не разворачивать список каждый раз.
+// На телефоне это нижняя шторка, а «корешок» — кнопка в нижней строке экрана
 const USERS_PANEL_STORAGE_KEY = 'mountain-tracks.users-panel'
 
 const {
@@ -38,12 +39,20 @@ const sortedUsers = computed(() => {
   return self ? [self, ...others] : others
 })
 
-// Развёрнут ли блок. По умолчанию он свёрнут: карта и список треков шире
-const isCollapsed = ref(true)
+// Ширина та же, что у медиазапроса в стилях ниже: раскладку переключает CSS,
+// а состояние шторок общее с картой и 3D-обзором (composables/useMapMobileSheet.js)
+const NARROW_LAYOUT_QUERY = '(max-width: 860px)'
+const { openSheet, openMobileSheet, closeMobileSheet } = useMapMobileSheet()
+
+// Развёрнут ли блок. По умолчанию он свёрнут: карта и список треков шире.
+// На телефоне развёрнутый блок — нижняя шторка, и открытой может быть только одна
+// шторка: открытие списка треков само сворачивает пользователей
+const isCollapsed = computed(() => openSheet.value !== 'users')
 
 // Приватный режим или отключённое хранилище: просто не запомнится
 function setCollapsed(value) {
-  isCollapsed.value = value
+  if (value) closeMobileSheet('users')
+  else openMobileSheet('users')
 
   try {
     window.localStorage.setItem(USERS_PANEL_STORAGE_KEY, value ? 'collapsed' : 'open')
@@ -52,10 +61,13 @@ function setCollapsed(value) {
   }
 }
 
-// Сохранённое состояние читаем только на клиенте: localStorage недоступен на сервере
+// Сохранённое состояние читаем только на клиенте: localStorage недоступен на сервере.
+// На телефоне шторка всегда стартует закрытой — карта должна быть видна сразу
 onMounted(() => {
+  if (window.matchMedia(NARROW_LAYOUT_QUERY).matches) return
+
   try {
-    if (window.localStorage.getItem(USERS_PANEL_STORAGE_KEY) === 'open') isCollapsed.value = false
+    if (window.localStorage.getItem(USERS_PANEL_STORAGE_KEY) === 'open') openMobileSheet('users')
   } catch {
     // Приватный режим — остаёмся на свёрнутом виде
   }
@@ -95,21 +107,22 @@ function selectAllTracks() {
     :class="{ 'users-panel--collapsed': isCollapsed }"
     aria-label="Пользователи"
   >
-    <!-- Свёрнутый вид: узкий «корешок» у правого края, по клику панель раскрывается -->
+    <!-- Свёрнутый вид: узкий «корешок» у правого края, по клику панель раскрывается.
+         На телефоне он всегда виден как кнопка «Пользователи» в нижней строке,
+         а раскрытый список всплывает шторкой снизу -->
     <button
-      v-if="isCollapsed"
       type="button"
       class="users-panel__rail"
-      aria-expanded="false"
-      aria-label="Показать список пользователей"
-      title="Показать пользователей"
-      @click="setCollapsed(false)"
+      :aria-expanded="!isCollapsed"
+      :aria-label="isCollapsed ? 'Показать список пользователей' : 'Скрыть список пользователей'"
+      :title="isCollapsed ? 'Показать пользователей' : 'Скрыть'"
+      @click="setCollapsed(!isCollapsed)"
     >
       <span class="users-panel__rail-title">Пользователи</span>
       <span v-if="users.length" class="users-panel__rail-count">{{ users.length }}</span>
     </button>
 
-    <template v-else>
+    <div v-if="!isCollapsed" class="users-panel__content">
       <!-- Шапка тоже сворачивает блок: на телефоне попасть по всей полосе с названием
            проще, чем по маленькому «×». Кнопка «×» остаётся для клавиатуры и
            скринридеров — она видима, доступна и делает то же самое -->
@@ -119,9 +132,9 @@ function selectAllTracks() {
           type="button"
           class="users-panel__collapse"
           aria-expanded="true"
-          aria-label="Скрыть список пользователей"
-          title="Скрыть"
-          @click="setCollapsed(true)"
+          aria-label="Закрыть список пользователей"
+          title="Закрыть"
+          @click.stop="setCollapsed(true)"
         >
           ×
         </button>
@@ -229,7 +242,7 @@ function selectAllTracks() {
       <p v-if="activeTracksError" class="users-panel__error" role="alert">
         {{ activeTracksError }}
       </p>
-    </template>
+    </div>
   </aside>
 </template>
 
@@ -256,6 +269,16 @@ function selectAllTracks() {
 .users-panel--collapsed {
   width: 50px;
   padding: 0;
+}
+
+/* Раскрытый блок: шапка, список и подсказка идут колонкой, а список забирает
+   оставшуюся высоту и прокручивается сам */
+.users-panel__content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
 }
 
 .users-panel__rail {
@@ -300,6 +323,7 @@ function selectAllTracks() {
 }
 
 .users-panel__rail-count {
+  flex: 0 0 auto;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--lime);
@@ -308,8 +332,17 @@ function selectAllTracks() {
   font-weight: 700;
 }
 
+/* Развёрнутый блок на широком экране показывает список, а не «корешок»: кнопка
+   остаётся в разметке ради мобильной нижней строки, но здесь скрыта */
+@media (min-width: 861px) {
+  .users-panel:not(.users-panel--collapsed) .users-panel__rail {
+    display: none;
+  }
+}
+
 .users-panel__head {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -494,6 +527,7 @@ function selectAllTracks() {
 /* Что сейчас показано на карте */
 .users-panel__active {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
@@ -558,35 +592,108 @@ function selectAllTracks() {
 }
 
 @media (max-width: 860px) {
-  /* На узких экранах блок уходит под карту во всю ширину, а высоту ему даёт
-     содержимое: страница прокручивается целиком (см. pages/index.vue) */
+  /* На узких экранах блок не занимает места в колонке: кнопка «Пользователи» стоит
+     в общей нижней строке с кнопкой «Треки», а раскрытый список всплывает шторкой
+     снизу над этой строкой */
   .users-panel {
-    width: 100%;
-    max-height: none;
+    display: contents;
   }
 
-  /* Свёрнутый вид — обычная кнопка во всю ширину: вертикальная надпись тут не нужна */
-  .users-panel--collapsed {
-    width: 100%;
-  }
-
+  /* Кнопка «Пользователи» в нижней строке: правая половина экрана. Высота и отступ
+     снизу те же, что у кнопки «Треки» (track-map__list-toggle, all-tracks-3d__panel-toggle),
+     и приходят из переменных страницы карты */
   .users-panel__rail {
+    position: fixed;
+    right: 8px;
+    bottom: var(--map-dock-bottom, calc(8px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1001;
     flex: 0 0 auto;
     flex-direction: row;
+    justify-content: center;
     gap: 8px;
-    padding: 12px;
+    box-sizing: border-box;
+    width: calc(50% - 12px);
+    min-height: 0;
+    height: var(--map-dock-height, 46px);
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--surface-soft);
+    box-shadow: var(--shadow-floating);
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  /* Открытая шторка подсвечена так же, как открытая кнопка «Треки» */
+  .users-panel:not(.users-panel--collapsed) .users-panel__rail,
+  .users-panel:not(.users-panel--collapsed) .users-panel__rail:hover {
+    border-color: var(--lime);
+    background: var(--lime);
+    color: var(--night);
+  }
+
+  .users-panel:not(.users-panel--collapsed) .users-panel__rail-count {
+    background: var(--surface);
   }
 
   .users-panel__rail-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     writing-mode: horizontal-tb;
     transform: none;
   }
 
-  /* Длинный список листается внутри блока, и его высота не зависит от того, выбран
-     пользователь или нет: пояснение «На карте: …» просто добавляется снизу */
+  /* Раскрытый список — шторка снизу над строкой кнопок: высота по содержимому,
+     но не выше 70% экрана, длинный список листается внутри */
+  .users-panel__content {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: var(--map-sheet-bottom, calc(62px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1000;
+    box-sizing: border-box;
+    max-height: min(70dvh, 560px);
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--surface-soft);
+    box-shadow: var(--shadow-floating);
+    animation: users-panel-sheet-in 0.18s ease-out;
+  }
+
+  /* Шапка шторки: заголовок и заметная кнопка закрытия справа */
+  .users-panel__head {
+    min-height: 32px;
+  }
+
+  .users-panel__title {
+    font-size: 12px;
+  }
+
+  .users-panel__collapse {
+    width: 32px;
+    height: 32px;
+    font-size: 20px;
+  }
+
+  /* Список забирает оставшуюся высоту шторки и прокручивается сам; overscroll-behavior
+     не даёт докрутке утащить за собой страницу или карту */
   .users-panel__list {
-    flex: 0 0 auto;
-    max-height: 45vh;
+    flex: 1 1 auto;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  @keyframes users-panel-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 }
 </style>

@@ -28,10 +28,13 @@ const props = defineProps({
   // в результатах поиска и обзоре всех треков — по строке видно, чей она
   showOwners: { type: Boolean, default: false },
   // Подсказка вместо пустого списка (например, «Ничего не найдено»)
-  emptyText: { type: String, default: '' }
+  emptyText: { type: String, default: '' },
+  // Кнопка закрытия в шапке — для мобильной шторки: заголовок и «×» остаются
+  // на месте, пока список прокручивается внутри панели
+  closable: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['select', 'rename', 'download', 'open-owner'])
+const emit = defineEmits(['select', 'rename', 'download', 'open-owner', 'close'])
 
 const { formatKcal } = useTrackKcal()
 
@@ -137,7 +140,20 @@ watch(
 
 <template>
   <section class="track-map__tracks" :aria-label="title">
-    <h2 v-if="title" class="track-map__tracks-title">{{ title }}</h2>
+    <!-- Шапка списка: название панели и кнопка закрытия для мобильной шторки -->
+    <div v-if="title || closable" class="track-map__tracks-head">
+      <h2 v-if="title" class="track-map__tracks-title">{{ title }}</h2>
+      <button
+        v-if="closable"
+        type="button"
+        class="track-map__tracks-close"
+        aria-label="Закрыть список треков"
+        title="Закрыть"
+        @click="emit('close')"
+      >
+        ×
+      </button>
+    </div>
 
     <!-- Дополнительный блок над списком: поиск в 3D-обзоре -->
     <slot name="top" />
@@ -398,6 +414,14 @@ watch(
   -webkit-font-smoothing: antialiased;
 }
 
+.track-map__tracks-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .track-map__tracks-title {
   margin: 0;
   color: var(--stone);
@@ -405,6 +429,35 @@ watch(
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+/* Кнопка закрытия нужна только в мобильной шторке: на широком экране список всегда открыт */
+.track-map__tracks-close {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--stone);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.track-map__tracks-close:hover {
+  background: var(--lime-soft);
+  color: var(--night);
+}
+
+.track-map__tracks-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* Группы по годам: прокручивается весь список целиком, а не каждая группа отдельно.
@@ -810,11 +863,14 @@ watch(
     overscroll-behavior: contain;
   }
 
-  /* Название панели на телефоне лишнее: те же слова со счётчиком уже написаны на
-     кнопке-строке, в которую сворачивается список (track-map__list-toggle на карте
-     и all-tracks-3d__panel-toggle в 3D-обзоре) */
+  /* В мобильной шторке у списка остаётся своя шапка: название и кнопка закрытия,
+     чтобы шторку можно было закрыть не только той же кнопкой в нижней строке */
   .track-map__tracks-title {
-    display: none;
+    font-size: 12px;
+  }
+
+  .track-map__tracks-close {
+    display: inline-flex;
   }
 }
 </style>

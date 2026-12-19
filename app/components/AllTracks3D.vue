@@ -175,8 +175,15 @@ const {
   schedule: scheduleView,
   retry: retryView
 } = useTracksInView()
-// На мобильных список свёрнут: карта и карточка важнее
-const isPanelOpen = ref(false)
+// На мобильных список — нижняя шторка над общей строкой кнопок «Треки» и
+// «Пользователи»: по умолчанию она закрыта, карта и карточка важнее. Состояние общее
+// с блоком пользователей и обычной картой (composables/useMapMobileSheet.js)
+const { openSheet, closeMobileSheet, toggleMobileSheet } = useMapMobileSheet()
+const isPanelOpen = computed(() => openSheet.value === 'tracks')
+
+function togglePanel() {
+  toggleMobileSheet('tracks')
+}
 // Полный экран: 3D-обзор растягивается на всё окно, а список треков убирается —
 // карта занимает всё место. Выход — кнопка на самой карте или Escape
 const isFullscreen = ref(false)
@@ -487,9 +494,9 @@ function fitAll(duration = 0) {
 function focusTrack(track) {
   selectTrack(track.id)
 
-  // На телефоне список после выбора трека убирается — ровно как по тогглу
-  // «Список треков»: остаются карта и карточка трека
-  if (isNarrowLayout()) isPanelOpen.value = false
+  // На телефоне шторка списка после выбора трека убирается — ровно как по кнопке
+  // «Треки» в нижней строке: остаются карта и карточка трека
+  if (isNarrowLayout()) closeMobileSheet('tracks')
 
   flyToTrack(track)
 }
@@ -2313,10 +2320,12 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="all-tracks-3d__panel-toggle"
+          :class="{ 'all-tracks-3d__panel-toggle--active': isPanelOpen }"
           :aria-expanded="isPanelOpen"
-          @click="isPanelOpen = !isPanelOpen"
+          title="Список треков"
+          @click="togglePanel"
         >
-          <span class="all-tracks-3d__panel-toggle-title">Список треков</span>
+          <span class="all-tracks-3d__panel-toggle-title">Треки</span>
           <span class="all-tracks-3d__panel-toggle-count">{{ tracks.length }}</span>
         </button>
 
@@ -2334,6 +2343,8 @@ onBeforeUnmount(() => {
           :renaming-id="renamingId"
           :downloadable="true"
           :empty-text="emptyListText"
+          closable
+          @close="closeMobileSheet('tracks')"
           @select="focusTrack"
           @rename="onRenameTrack"
           @download="onDownloadTrack"
@@ -3338,18 +3349,57 @@ onBeforeUnmount(() => {
     min-height: 280px;
   }
 
+  /* На телефоне обёртка не занимает места в колонке: кнопка списка встаёт в общую
+     нижнюю строку с кнопкой «Пользователи» (UsersPanel), а раскрытый список
+     всплывает шторкой над этой строкой */
   .all-tracks-3d__panel {
-    flex: 0 0 auto;
-    max-height: 46vh;
+    display: contents;
   }
 
-  /* На телефоне список — кнопка-строка: раскрывается по клику, а после выбора трека
-     сворачивается сама. Подпись со счётчиком стоит по центру — так же, как в свёрнутом
-     блоке пользователей и у кнопки списка на обычной карте */
+  /* Кнопка «Треки» в нижней строке: левая половина экрана. Высота и отступ снизу
+     те же, что у кнопки «Пользователи», и приходят из переменных страницы карты */
   .all-tracks-3d__panel-toggle {
+    position: fixed;
+    left: 8px;
+    bottom: var(--map-dock-bottom, calc(8px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1001;
     display: flex;
     justify-content: center;
+    box-sizing: border-box;
+    width: calc(50% - 12px);
+    height: var(--map-dock-height, 46px);
+    padding: 0 12px;
+    border-radius: var(--r);
+    background: var(--surface-soft);
+    box-shadow: var(--shadow-floating);
     text-align: center;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .all-tracks-3d__panel-toggle--active,
+  .all-tracks-3d__panel-toggle--active:hover {
+    border-color: var(--lime);
+    background: var(--lime);
+    color: var(--night);
+  }
+
+  .all-tracks-3d__panel-toggle--active .all-tracks-3d__panel-toggle-count {
+    background: var(--surface);
+  }
+
+  /* Раскрытый список — шторка снизу над строкой кнопок: высота по содержимому,
+     но не выше 70% экрана, длинный список листается внутри */
+  .all-tracks-3d__panel-list {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: var(--map-sheet-bottom, calc(62px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1000;
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    max-height: min(70dvh, 560px);
+    animation: all-tracks-3d-sheet-in 0.18s ease-out;
   }
 
   /* Список свёрнут: остаётся только кнопка со счётчиком треков */
@@ -3359,6 +3409,18 @@ onBeforeUnmount(() => {
 
   .all-tracks-3d__panel--open .all-tracks-3d__panel-list {
     display: flex;
+  }
+
+  @keyframes all-tracks-3d-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
   .all-tracks-3d__card {

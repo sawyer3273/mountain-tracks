@@ -207,6 +207,12 @@ const mapEl = ref(null)
 const fileInputEl = ref(null)
 // График высоты: его методы нужны, чтобы подсвечивать точку при наведении на линию
 const profileEl = ref(null)
+// Полный экран карты (2D и Heatmap): тот же приём, что и в 3D-обзоре — компонент
+// растягивается на всё окно, а страница под ним не прокручивается
+const isFullscreen = ref(false)
+const fsOpenEl = ref(null)
+const fsExitEl = ref(null)
+let previousFullscreenOverflow = ''
 // Загрузка GPX общая с 3D-обзором: выбор файлов, разбор, черновики и отправка —
 // в composables/useTrackUpload.js, здесь только разметка и переход к загруженному
 // треку. isUploading и authRequired уже пришли из useTracks — они те же
@@ -386,14 +392,20 @@ const isSearchTruncated = computed(
 const canSearchTracks = computed(() => !authRequired.value)
 const isPanelVisible = computed(() => true)
 
-// На телефоне список треков сворачивается в кнопку-строку: после выбора трека нужен
-// вид на карту и график высоты, а не строки списка. Ширина та же, что у медиазапроса
-// в стилях ниже: раскладку переключает CSS, а состояние живёт здесь
+// На телефоне список треков — нижняя шторка над общей строкой кнопок «Треки» и
+// «Пользователи»: после выбора трека нужен вид на карту и график высоты, а не строки
+// списка. Ширина та же, что у медиазапроса в стилях ниже: раскладку переключает CSS,
+// а состояние шторок общее с блоком пользователей и 3D-обзором
 const NARROW_LAYOUT_QUERY = '(max-width: 860px)'
-const isTrackListCollapsed = ref(false)
+const { openSheet, closeMobileSheet, toggleMobileSheet } = useMapMobileSheet()
+const isTrackListCollapsed = computed(() => openSheet.value !== 'tracks')
 
 function isNarrowLayout() {
   return typeof window !== 'undefined' && window.matchMedia(NARROW_LAYOUT_QUERY).matches
+}
+
+function toggleTrackList() {
+  toggleMobileSheet('tracks')
 }
 
 function clearSearchResults() {
@@ -1937,13 +1949,13 @@ function onTrackClick(track) {
   if (alreadySelected) fitToTrack(track)
 }
 
-// Клик по строке списка: трек открывается и — на телефоне — список сворачивается
-// в кнопку-строку, ровно как по тогглу «Список треков» в 3D-обзоре: остаются карта
+// Клик по строке списка: трек открывается и — на телефоне — шторка списка
+// сворачивается, ровно как по кнопке «Треки» в нижней строке: остаются карта
 // и график высоты. Вернуть список можно той же кнопкой
 function onListedTrackClick(track) {
   openListedTrack(track)
 
-  if (isNarrowLayout()) isTrackListCollapsed.value = true
+  if (isNarrowLayout()) closeMobileSheet('tracks')
 }
 
 // Клик по строке панели: без поиска — обычный выбор трека, в результатах поиска —
@@ -2077,7 +2089,43 @@ async function onMigrateLegacyTracks() {
   syncRoute()
 }
 
+// Полный экран карты в режимах «Треки» и «Heatmap»: как и в 3D-обзоре, это
+// position: fixed, а не Fullscreen API. Карта занимает всё окно, нижние шторки
+// и панели скрываются, а страница под картой не прокручивается
+function setFullscreen(value) {
+  const next = Boolean(value)
+
+  if (next === isFullscreen.value) return
+
+  if (next) {
+    previousFullscreenOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeMobileSheet()
+  } else {
+    document.body.style.overflow = previousFullscreenOverflow
+  }
+
+  isFullscreen.value = next
+
+  // Площадь карты изменилась, и фокус переезжает на кнопку нового режима
+  nextTick(() => {
+    map?.invalidateSize()
+    ;(next ? fsExitEl.value : fsOpenEl.value)?.focus({ preventScroll: true })
+  })
+}
+
+// Escape выходит из полного экрана. Открытые поверх редакторы и панели
+// закрываются первыми, поэтому им Escape не перехватываем
+function onFullscreenKeydown(event) {
+  if (event.key !== 'Escape' || !isFullscreen.value) return
+  if (photoEditorPhoto.value || commentPanel.value || editorTrack.value || is3dOpen.value) return
+
+  setFullscreen(false)
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onFullscreenKeydown)
+
   // Сохранённые режимы читаем до инициализации карты, чтобы сразу показать нужный слой
   readViewMode()
   readStoredPhotoVisibility()
@@ -2195,6 +2243,10 @@ onBeforeUnmount(() => {
   clearPhotoMarkers()
   clearCommentMarkers()
   closeLineCommentPopup()
+  window.removeEventListener('keydown', onFullscreenKeydown)
+
+  // Полный экран могли закрыть не мы: страница не должна остаться заблокированной
+  if (isFullscreen.value) document.body.style.overflow = previousFullscreenOverflow
 
   if (searchTimer) {
     clearTimeout(searchTimer)
@@ -2215,7 +2267,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="track-map">
+  <div class="track-map" :class="{ 'track-map--fullscreen': isFullscreen }">
     <div class="track-map__toolbar">
       <button
         type="button"
@@ -2245,12 +2297,38 @@ onBeforeUnmount(() => {
       >
         Создать трек
       </button>
-      <!-- Вид карты: линии треков, тепловая карта или обзор всех треков в 3D -->
-      <MapViewModes
-        class="track-map__modes"
-        :mode="switcherMode"
-        @change="onViewModeChange"
-      />
+      <!-- Переключатель видов и полный экран прижаты вправо одной группой -->
+      <div class="track-map__toolbar-right">
+        <!-- Вид карты: линии треков, тепловая карта или обзор всех треков в 3D -->
+        <MapViewModes
+          class="track-map__modes"
+          :mode="switcherMode"
+          @change="onViewModeChange"
+        />
+
+        <!-- Карта во весь экран: 2D и Heatmap растягиваются на всё окно, как 3D-обзор.
+             Выход — кнопка на самой карте и Escape, поэтому здесь её нет -->
+        <button
+          v-if="!isFullscreen"
+          ref="fsOpenEl"
+          type="button"
+          class="track-map__icon-button"
+          title="Открыть карту во весь экран"
+          aria-label="Открыть карту во весь экран"
+          @click="setFullscreen(true)"
+        >
+          <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <!-- Гость: подсказка стоит над картой, под кнопками. Под картой её не видно —
@@ -2289,6 +2367,29 @@ onBeforeUnmount(() => {
           <!-- Фото скрывают и показывают одним свитчером: он же действует в 3D-обзоре.
                Свитчер виден всегда, даже когда снимков сейчас нет: выбор общий для карт -->
           <PhotoVisibilitySwitch variant="floating" />
+
+          <!-- Выход из полного экрана — на самой карте, справа сверху -->
+          <button
+            v-if="isFullscreen"
+            ref="fsExitEl"
+            type="button"
+            class="track-map__fs-exit"
+            title="Выйти из полного экрана (Esc)"
+            aria-label="Выйти из полного экрана"
+            @click="setFullscreen(false)"
+          >
+            <svg class="track-map__icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="track-map__fs-exit-label">Выйти из полного экрана</span>
+          </button>
         </div>
 
         <!-- Состояние обзора всех треков: загрузка, ошибка с повтором, подсказка
@@ -2536,10 +2637,12 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="track-map__list-toggle"
+          :class="{ 'track-map__list-toggle--active': !isTrackListCollapsed }"
           :aria-expanded="!isTrackListCollapsed"
-          @click="isTrackListCollapsed = !isTrackListCollapsed"
+          :title="listedTracksTitle"
+          @click="toggleTrackList"
         >
-          <span class="track-map__list-toggle-title">{{ listedTracksTitle }}</span>
+          <span class="track-map__list-toggle-title">Треки</span>
           <span class="track-map__list-toggle-count">{{ listedTracks.length }}</span>
         </button>
 
@@ -2554,10 +2657,12 @@ onBeforeUnmount(() => {
           :renaming-id="renamingId"
           :downloadable="true"
           :empty-text="listedTracksEmptyText"
+          closable
           @select="onListedTrackClick"
           @rename="onRenameTrack"
           @download="downloadTrack"
           @open-owner="openOwnerTracks"
+          @close="closeMobileSheet('tracks')"
         >
           <!-- Поиск по названию среди треков всех пользователей: поле видно всегда,
                найденное показывается вместо своего списка, у чужих строк — имя владельца.
@@ -2673,7 +2778,17 @@ onBeforeUnmount(() => {
 .track-map__toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+/* Переключатель видов и кнопка полного экрана прижаты вправо одной группой */
+.track-map__toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .track-map__all-status {
@@ -3071,7 +3186,7 @@ onBeforeUnmount(() => {
 /* Переключатель видов над картой: треки, тепловая карта, все треки в 3D.
    Сам вид переключателя — в components/MapViewModes.vue, здесь только его место */
 .track-map__modes {
-  margin-left: auto;
+  margin-left: 0;
 }
 
 /* Карта со свитчером фото: свитчер лежит поверх карты, но вне контейнера
@@ -3672,43 +3787,93 @@ onBeforeUnmount(() => {
     overflow: visible;
   }
 
+  /* Сама карта занимает большую часть экрана, как 3D-карта в обзоре */
   .track-map__canvas-wrap {
     flex: 0 0 auto;
-    height: 300px;
+    height: 60vh;
+    min-height: 280px;
   }
 
+  /* На телефоне обёртка не занимает места в колонке: кнопка списка встаёт в общую
+     нижнюю строку с кнопкой «Пользователи» (UsersPanel), а раскрытый список
+     всплывает шторкой над этой строкой */
   .track-map__list-shell {
-    flex: 0 0 auto;
-    max-width: none;
+    display: contents;
   }
 
-  /* На телефоне список — кнопка-строка: раскрывается по клику, а после выбора трека
-     сворачивается сама, оставляя карту и график высоты на виду. Подпись со счётчиком
-     стоит по центру — так же, как в свёрнутом блоке пользователей (users-panel__rail) */
+  /* Кнопка «Треки» в нижней строке: левая половина экрана. Высота и отступ снизу
+     те же, что у кнопки «Пользователи», и приходят из переменных страницы карты */
   .track-map__list-toggle {
+    position: fixed;
+    left: 8px;
+    bottom: var(--map-dock-bottom, calc(8px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1001;
     display: flex;
     justify-content: center;
+    box-sizing: border-box;
+    width: calc(50% - 12px);
+    height: var(--map-dock-height, 46px);
+    padding: 0 12px;
+    border-radius: var(--r);
+    background: var(--surface-soft);
+    box-shadow: var(--shadow-floating);
     text-align: center;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   }
 
+  .track-map__list-toggle--active,
+  .track-map__list-toggle--active:hover {
+    border-color: var(--lime);
+    background: var(--lime);
+    color: var(--night);
+  }
+
+  .track-map__list-toggle--active .track-map__list-toggle-count {
+    background: var(--surface);
+  }
+
+  /* Раскрытый список — шторка снизу над строкой кнопок: высота по содержимому,
+     но не выше 70% экрана, длинный список листается внутри */
   .track-map__tracks-side {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: var(--map-sheet-bottom, calc(62px + env(safe-area-inset-bottom, 0px)));
+    z-index: 1000;
     flex: 0 0 auto;
-    /* Почти половина экрана под список: заголовок, поиск и строки видны сразу,
-       а листается сам список, а не страница */
-    height: 45vh;
-    min-height: 240px;
+    height: auto;
+    min-height: 0;
+    max-height: min(70dvh, 560px);
+    animation: track-map-sheet-in 0.18s ease-out;
   }
 
   .track-map__list-shell--collapsed .track-map__tracks-side {
     display: none;
   }
+
+  @keyframes track-map-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 }
 
 @media (max-width: 600px) {
-  /* Переключатель видов занимает отдельную строку во всю ширину */
-  .track-map__modes {
+  /* Переключатель видов занимает отдельную строку во всю ширину, кнопка
+     полного экрана остаётся справа в той же строке */
+  .track-map__toolbar-right {
     flex: 1 1 100%;
     margin-left: 0;
+  }
+
+  .track-map__modes {
+    flex: 1 1 auto;
   }
 
   .track-map__stats {
@@ -3720,12 +3885,142 @@ onBeforeUnmount(() => {
     font-size: 15px;
   }
 
-  .track-map__canvas-wrap {
-    height: 260px;
-  }
-
   .track-map__toolbar {
     padding-top: 8px;
+  }
+}
+
+/* --- Полный экран ----------------------------------------------------------
+   Карта в режимах «Треки» и «Heatmap» растягивается на всё окно, как и 3D-обзор:
+   остаётся только карта — без тулбара, подробностей под ней и шторок. Выход —
+   кнопка на самой карте справа сверху и Escape. Это position: fixed, а не
+   Fullscreen API: браузер не спрашивает разрешений, и на телефонах работает так же.
+   z-index ниже редактора трека (2000) и модалки фото (2600) */
+.track-map--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  height: auto;
+  min-height: 0;
+  gap: 0;
+  background: var(--paper);
+}
+
+.track-map--fullscreen .track-map__toolbar,
+.track-map--fullscreen .track-map__notice,
+.track-map--fullscreen .track-map__error,
+.track-map--fullscreen .track-map__all-status,
+.track-map--fullscreen .track-map__details,
+.track-map--fullscreen .track-map__list-shell,
+.track-map--fullscreen :deep(.drafts) {
+  display: none;
+}
+
+/* Свитчер фото в полном экране прячем вместе с остальными элементами над картой:
+   маркеры снимков на самой карте остаются */
+.track-map--fullscreen :deep(.photo-switch--floating) {
+  display: none;
+}
+
+.track-map--fullscreen .track-map__body,
+.track-map--fullscreen .track-map__main {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.track-map--fullscreen .track-map__canvas-wrap {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* Карта во весь экран — без отступов и скруглений: это уже не карточка в
+   раскладке, а сам экран */
+.track-map--fullscreen .track-map__canvas {
+  min-height: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Кнопка-иконка в тулбаре: та же светлая кнопка, что и в 3D-обзоре, только
+   квадратная — подпись у неё в title и aria-label */
+.track-map__icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.track-map__icon-button:hover {
+  border-color: color-mix(in srgb, var(--night) 35%, transparent);
+  background: color-mix(in srgb, var(--night) 7%, transparent);
+}
+
+.track-map__icon-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.track-map__icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+/* Выход из полного экрана — на самой карте, справа сверху. Светлая «пилюля»
+   с подписью: заметна на любом рельефе */
+.track-map__fs-exit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--shadow-floating);
+  color: var(--night);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.track-map__fs-exit:hover {
+  background: var(--surface);
+}
+
+.track-map__fs-exit:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* На узких экранах остаётся только иконка, как и у кнопки выхода в 3D-обзоре */
+@media (max-width: 860px) {
+  .track-map__fs-exit-label {
+    display: none;
+  }
+
+  .track-map__fs-exit {
+    width: 36px;
+    height: 36px;
+    padding: 0;
   }
 }
 </style>
