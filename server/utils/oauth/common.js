@@ -130,7 +130,7 @@ export function consumeOAuthState(event) {
 
   const payload = unpackSigned(raw)
   if (!validateStatePayload(payload)) return { status: 'invalid', payload: null }
-  if (payload.expiresAt <= Date.now()) return { status: 'expired', payload: null }
+  if (payload.expiresAt <= Date.now()) return { status: 'expired', payload }
 
   return { status: 'ok', payload }
 }
