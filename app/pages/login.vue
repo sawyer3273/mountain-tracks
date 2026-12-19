@@ -9,6 +9,12 @@ import {
   validatePassword,
   validatePasswordRepeat
 } from '~/utils/authRules'
+import {
+  OAUTH_PROVIDER_NAMES,
+  isOAuthProvider,
+  normalizeNextPath,
+  oauthErrorMessage
+} from '#shared/utils/oauth'
 
 usePageSeo({
   title: 'Вход — Трекаем',
@@ -18,7 +24,16 @@ usePageSeo({
 // Ключ кэша общий с AuthBar, поэтому после входа/выхода обновляем одни и те же данные
 const { data, refresh } = await useFetch('/api/auth/me', { key: 'auth-session' })
 
+// Какие соцсети настроены на сервере: без ключей кнопки скрыты. Ключ кэша общий
+// со страницей настроек профиля
+const { data: providersData } = await useFetch('/api/auth/providers', {
+  key: 'oauth-providers',
+  default: () => ({ providers: { vk: false, yandex: false } })
+})
+const oauthProviders = computed(() => providersData.value?.providers ?? {})
+
 const route = useRoute()
+const router = useRouter()
 
 // Регистрация открыта всегда, но большинство приходит уже со своим аккаунтом
 const mode = ref('login')
@@ -57,17 +72,85 @@ const canSubmit = computed(() => {
   )
 })
 
-// Адрес карты сохраняет параметры: открытый трек (?track=<id> или
-// ?user=<id>&track=<id> у чужого) должен открыться и после входа —
-// ссылку на трек можно дать и незалогиненному
-function homeRoute() {
-  return { path: '/map', query: { ...route.query } }
+const OAUTH_QUERY_KEYS = ['auth', 'auth_error', 'provider', 'merge', 'next']
+
+// Адрес карты сохраняет параметры открытого трека, но не служебные query
+// OAuth-возврата. Если сервер передал next — возвращаемся на этот внутренний путь
+function mapRouteWithoutOAuth() {
+  const query = { ...route.query }
+  for (const key of OAUTH_QUERY_KEYS) delete query[key]
+
+  return router.resolve({ path: '/map', query }).fullPath
 }
 
-// Уже авторизованы — форма не нужна
-if (data.value?.user) {
+function nextPath() {
+  const requested = typeof route.query.next === 'string' ? route.query.next : ''
+
+  return normalizeNextPath(requested, mapRouteWithoutOAuth())
+}
+
+const oauthNextPath = computed(() => nextPath())
+const oauthReturn = computed(() => route.query.auth === 'success')
+const oauthErrorCode = computed(() =>
+  typeof route.query.auth_error === 'string' ? route.query.auth_error : ''
+)
+const oauthErrorProvider = computed(() =>
+  isOAuthProvider(route.query.provider) ? route.query.provider : ''
+)
+const oauthErrorMessageText = computed(() =>
+  oauthErrorCode.value
+    ? oauthErrorMessage(oauthErrorCode.value, oauthErrorProvider.value)
+    : ''
+)
+const oauthErrorSoft = computed(() => oauthErrorCode.value === 'cancelled')
+const canRetryOAuth = computed(
+  () =>
+    Boolean(oauthErrorProvider.value) &&
+    Boolean(oauthProviders.value?.[oauthErrorProvider.value]) &&
+    !['blocked', 'too_many', 'not_configured'].includes(oauthErrorCode.value)
+)
+const mergeProvider = computed(() => (isOAuthProvider(route.query.merge) ? route.query.merge : ''))
+const mergeProviderName = computed(() =>
+  mergeProvider.value ? OAUTH_PROVIDER_NAMES[mergeProvider.value] : ''
+)
+const oauthReturnError = ref('')
+const oauthReturnProvider = computed(() =>
+  isOAuthProvider(route.query.provider) ? route.query.provider : ''
+)
+const oauthReturnProviderName = computed(() =>
+  oauthReturnProvider.value ? OAUTH_PROVIDER_NAMES[oauthReturnProvider.value] : ''
+)
+
+function startOAuthUrl(provider) {
+  return `/api/auth/${provider}/start?next=${encodeURIComponent(oauthNextPath.value)}`
+}
+
+function homeRoute() {
+  return oauthNextPath.value
+}
+
+// Уже авторизованы — форма не нужна. После возврата от провайдера сначала
+// показываем «Входим…», обновляем сессию и только потом уходим на next
+if (data.value?.user && !oauthReturn.value) {
   await navigateTo(homeRoute())
 }
+
+onMounted(async () => {
+  if (!oauthReturn.value) return
+
+  try {
+    await refresh()
+  } catch {
+    // ниже покажем понятное сообщение и ссылки на повтор / вход по паролю
+  }
+
+  if (data.value?.user) {
+    await navigateTo(homeRoute())
+    return
+  }
+
+  oauthReturnError.value = 'Не удалось войти. Попробуйте снова или войдите по паролю.'
+})
 
 function switchMode(nextMode) {
   if (mode.value === nextMode) return
@@ -114,7 +197,24 @@ async function submit() {
 </script>
 
 <template>
-  <main class="login">
+  <main v-if="oauthReturn" class="login login--loading">
+    <section class="login__card login__card--loading" aria-live="polite" :aria-busy="!oauthReturnError">
+      <span v-if="!oauthReturnError" class="login__spinner" aria-hidden="true"></span>
+      <h1 class="login__title">{{ oauthReturnError ? 'Вход не завершён' : 'Входим…' }}</h1>
+      <p v-if="!oauthReturnError" class="login__subtitle">
+        Завершаем вход{{ oauthReturnProviderName ? ` через ${oauthReturnProviderName}` : '' }}
+      </p>
+      <template v-if="oauthReturnError">
+        <p class="login__error" role="alert">{{ oauthReturnError }}</p>
+        <NuxtLink class="login__link" to="/login">Попробовать снова</NuxtLink>
+        <NuxtLink class="login__link" :to="`/login?next=${encodeURIComponent(oauthNextPath)}`">
+          Войти по паролю
+        </NuxtLink>
+      </template>
+    </section>
+  </main>
+
+  <main v-else class="login">
     <section class="login__card">
       <h1 class="login__title">
         <img class="login__logo" src="/brand/mark-dark.svg" alt="" width="34" height="28" />
@@ -144,6 +244,28 @@ async function submit() {
           Вход
         </button>
       </div>
+
+      <div
+        v-if="oauthErrorMessageText"
+        class="login__oauth-state"
+        :class="oauthErrorSoft ? 'login__notice' : 'login__error'"
+        :role="oauthErrorSoft ? 'status' : 'alert'"
+      >
+        <p class="login__oauth-text">{{ oauthErrorMessageText }}</p>
+        <p v-if="canRetryOAuth" class="login__oauth-actions">
+          <a class="login__retry" :href="startOAuthUrl(oauthErrorProvider)">Попробовать снова</a>
+          <span>или войдите по паролю ниже</span>
+        </p>
+      </div>
+
+      <div v-if="mergeProvider" class="login__merge" role="status">
+        <p>
+          <strong>Аккаунт с этим email уже есть.</strong>
+          Войдите паролем один раз, чтобы привязать {{ mergeProviderName }}.
+        </p>
+      </div>
+
+      <OAuthButtons :providers="oauthProviders" :next-path="oauthNextPath" />
 
       <form class="login__form" @submit.prevent="submit">
         <label class="login__field">
@@ -410,6 +532,94 @@ async function submit() {
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 13px;
+}
+
+.login__oauth-state {
+  margin: 0 0 12px;
+}
+
+.login__oauth-text {
+  margin: 0;
+}
+
+.login__notice {
+  padding: 8px 12px;
+  border: 1px solid var(--lime);
+  border-radius: 12px;
+  background: var(--lime-soft);
+  color: var(--night);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.login__oauth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  color: var(--stone);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.login__retry {
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.login__retry:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.login__merge {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.login__merge p {
+  margin: 0;
+}
+
+.login__card--loading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.login__card--loading .login__subtitle,
+.login__card--loading .login__error {
+  margin: 0;
+}
+
+.login__spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--line);
+  border-top-color: var(--coral);
+  border-radius: 50%;
+  animation: login-spin 0.8s linear infinite;
+}
+
+@keyframes login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login__spinner {
+    animation: none;
+  }
 }
 
 .login__submit {

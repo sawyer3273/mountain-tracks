@@ -90,7 +90,8 @@ export async function completeOAuth(event, provider) {
     return
   }
 
-  if (stateResult.status === 'expired') {
+  if (stateResult.status === 'expired' || stateResult.status === 'missing') {
+    logOAuth(provider, stateResult.status === 'missing' ? 'state_missing' : 'state_expired')
     redirectOAuthError(event, { mode, provider, code: 'expired', next })
     return
   }
@@ -242,7 +243,7 @@ async function resolveOAuthProfile(event, { provider, mode, next, profile, sessi
     touchAuthIdentity(existing.id, profile.email)
     startSession(event, user)
     logOAuth(provider, 'login', user.id)
-    redirectOAuthLoginSuccess(event, next)
+    redirectOAuthLoginSuccess(event, next, provider)
     return
   }
 
@@ -303,7 +304,7 @@ async function resolveOAuthProfile(event, { provider, mode, next, profile, sessi
       touchAuthIdentity(raced.id, profile.email)
       startSession(event, racedUser)
       logOAuth(provider, 'login', racedUser.id)
-      redirectOAuthLoginSuccess(event, next)
+      redirectOAuthLoginSuccess(event, next, provider)
       return
     }
 
@@ -332,7 +333,7 @@ async function resolveOAuthProfile(event, { provider, mode, next, profile, sessi
 
   startSession(event, user)
   logOAuth(provider, 'register', user.id)
-  redirectOAuthLoginSuccess(event, next)
+  redirectOAuthLoginSuccess(event, next, provider)
 }
 
 

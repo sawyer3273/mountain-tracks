@@ -213,10 +213,14 @@ export function redirectOAuthError(event, { mode = 'login', provider, code, next
   )
 }
 
-export function redirectOAuthLoginSuccess(event, next) {
+export function redirectOAuthLoginSuccess(event, next, provider = '') {
   sendRedirect(
     event,
-    withQuery('/login', { auth: 'success', next: normalizeNextPath(next, '/map') }),
+    withQuery('/login', {
+      auth: 'success',
+      provider: isOAuthProvider(provider) ? provider : '',
+      next: normalizeNextPath(next, '/map')
+    }),
     302
   )
 }
