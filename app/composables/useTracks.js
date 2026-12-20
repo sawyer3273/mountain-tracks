@@ -256,19 +256,35 @@ export function useTracks() {
     return found
   }
 
+  // Несколько новых треков за раз (например, части после разделения): порядок
+  // переданных записей сохраняем, первым открываем первый трек. Достижения
+  // пересчитываем один раз, а не после каждого добавления
+  function addTracks(entries) {
+    const added = (entries ?? [])
+      .filter((entry) => entry?.meta?.id)
+      .map(({ meta, segments }) => ({
+        ...trackFromMeta(meta),
+        segments: Array.isArray(segments) ? segments : []
+      }))
+
+    if (!added.length) return []
+
+    const addedIds = new Set(added.map((track) => track.id))
+
+    tracks.value = [...added, ...tracks.value.filter((item) => !addedIds.has(item.id))]
+    selectedId.value = added[0].id
+    refreshBadges()
+
+    return added
+  }
+
   // Трек, нарисованный вручную в редакторе: сервер уже посчитал метрики и вернул
   // метаданные, поэтому кладём трек первым в список и сразу открываем его — так же,
   // как после загрузки GPX
   function addTrack(meta, segments) {
-    if (!meta?.id) return null
+    const [track] = addTracks([{ meta, segments }])
 
-    const track = { ...trackFromMeta(meta), segments: Array.isArray(segments) ? segments : [] }
-
-    tracks.value = [track, ...tracks.value.filter((item) => item.id !== track.id)]
-    selectedId.value = track.id
-    refreshBadges()
-
-    return track
+    return track ?? null
   }
 
   // Переносим треки прошлой версии на сервер; перенесённые из localStorage удаляем
@@ -376,6 +392,7 @@ export function useTracks() {
     selectTrack,
     applyTrackEdit,
     addTrack,
+    addTracks,
     migrateLegacyTracks
   }
 }

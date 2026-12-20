@@ -102,9 +102,11 @@ const {
   selectTrack,
   applyTrackEdit,
   addTrack,
+  addTracks,
   loadTracks,
   migrateLegacyTracks
 } = useTracks()
+const { pushToast } = useToast()
 
 // Треки пользователя, выбранного в блоке справа от карты. Пока показан другой человек,
 // свои треки на карте не рисуются — иначе линии и тепловая карта смешиваются
@@ -626,6 +628,56 @@ function openNewTrackEditor() {
 
 function closeTrackEditor() {
   editorTrack.value = null
+}
+
+// Разделение трека: та же проверка владельца, что и у редактора. Окно
+// полноэкранное, поэтому одновременно с редактором и 3D-видом его не открываем.
+// Точки загружает сам TrackSplit, здесь храним только id и название
+const splitTrackSource = ref(null)
+
+function openTrackSplit(track = null) {
+  if (isOtherUserActive.value) return
+
+  const target = track?.id ? track : selectedTrack.value
+
+  if (!target?.id || target.ownerId) return
+
+  is3dOpen.value = false
+  editorTrack.value = null
+  splitTrackSource.value = { id: target.id, name: target.name }
+}
+
+function closeTrackSplit() {
+  splitTrackSource.value = null
+}
+
+// Сервер разделил трек: первая часть заменила исходный трек (тот же id), остальные
+// пришли новыми треками. addTracks заменит исходный в списке и поднимет части наверх,
+// первой откроется первая часть. Фото сервер уже перепривязал — перечитываем их
+async function onTrackSplit({ sourceName, parts }) {
+  splitTrackSource.value = null
+
+  if (!Array.isArray(parts) || !parts.length) return
+
+  const added = addTracks(
+    parts.map((part) => {
+      const { segments, ...meta } = part
+
+      return { meta, segments }
+    })
+  )
+
+  if (!added.length) return
+
+  await leaveAllTracksForOwnTrack(added[0].id)
+  syncRoute()
+  await loadPhotos({ force: true })
+
+  pushToast({
+    title: `Трек разделён, частей: ${added.length}`,
+    text: `Первая часть заменила исходный трек «${sourceName || 'Трек'}», остальные созданы новыми. Фото привязаны заново.`,
+    duration: 10000
+  })
 }
 
 // Редактор сохранил трек: сервер пересчитал метрики и вернул новые точки.
@@ -2097,7 +2149,15 @@ function setFullscreen(value) {
 // закрываются первыми, поэтому им Escape не перехватываем
 function onFullscreenKeydown(event) {
   if (event.key !== 'Escape' || !isFullscreen.value) return
-  if (photoEditorPhoto.value || commentPanel.value || editorTrack.value || is3dOpen.value) return
+  if (
+    photoEditorPhoto.value ||
+    commentPanel.value ||
+    editorTrack.value ||
+    splitTrackSource.value ||
+    is3dOpen.value
+  ) {
+    return
+  }
 
   setFullscreen(false)
 }
@@ -2494,32 +2554,70 @@ onBeforeUnmount(() => {
                   </svg>
                 </button>
               </span>
-              <!-- Редактор точек открытого трека: кнопка стоит под картой,
-                   трек берётся открытый на карте -->
-              <button
+              <!-- Редактор точек и разделение открытого трека: кнопки стоят под
+                   картой, трек берётся открытый на карте -->
+              <span
                 v-if="canManageOpenTrack && profileTrack.segments?.length"
-                type="button"
-                class="track-map__button track-map__button--edit"
-                :aria-label="`Редактировать трек ${profileTrack.name}`"
-                title="Редактировать трек"
-                @click="openTrackEditor(profileTrack)"
+                class="track-map__track-actions"
               >
-                <svg class="track-map__button-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                  <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
-                  <circle cx="9" cy="11" r="1.9" fill="currentColor" />
-                  <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
-                  <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
-                </svg>
-                Редактировать
-              </button>
+                <button
+                  type="button"
+                  class="track-map__button track-map__button--edit"
+                  :aria-label="`Разделить трек ${profileTrack.name}`"
+                  title="Разделить трек"
+                  @click="openTrackSplit(profileTrack)"
+                >
+                  <svg class="track-map__button-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                    <circle
+                      cx="5"
+                      cy="19"
+                      r="2.2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                    <circle
+                      cx="19"
+                      cy="19"
+                      r="2.2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                  </svg>
+                  Разделить
+                </button>
+                <button
+                  type="button"
+                  class="track-map__button track-map__button--edit"
+                  :aria-label="`Редактировать трек ${profileTrack.name}`"
+                  title="Редактировать трек"
+                  @click="openTrackEditor(profileTrack)"
+                >
+                  <svg class="track-map__button-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M3.5 17.5 9 11l4.5 3.5L20.5 6"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <circle cx="3.5" cy="17.5" r="1.9" fill="currentColor" />
+                    <circle cx="9" cy="11" r="1.9" fill="currentColor" />
+                    <circle cx="13.5" cy="14.5" r="1.9" fill="currentColor" />
+                    <circle cx="20.5" cy="6" r="1.9" fill="currentColor" />
+                  </svg>
+                  Редактировать
+                </button>
+              </span>
             </template>
             <TrackParticipants
               :track="profileTrack"
@@ -2719,6 +2817,18 @@ onBeforeUnmount(() => {
         :track-name="editorTrack.name"
         @close="closeTrackEditor"
         @saved="onTrackEdited"
+      />
+    </ClientOnly>
+
+    <!-- Разделение трека: карта и профиль высоты с точками разреза. Leaflet
+         грузится динамически внутри компонента — здесь тоже только клиент -->
+    <ClientOnly>
+      <TrackSplit
+        v-if="splitTrackSource"
+        :track-id="splitTrackSource.id"
+        :track-name="splitTrackSource.name"
+        @close="closeTrackSplit"
+        @split="onTrackSplit"
       />
     </ClientOnly>
 
@@ -3036,15 +3146,21 @@ onBeforeUnmount(() => {
   height: 16px;
 }
 
-/* Кнопка редактора точек — рядом с названием и карандашом: светлая, со значком линии
-   и точек редактора геометрии */
+/* Кнопки разделения и редактора точек — рядом с названием и карандашом: светлые,
+   со значками. Блок уходит к правому краю строки: имя с карандашом остаются слева */
+.track-map__track-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .track-map__button--edit {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  /* Кнопка уходит к правому краю строки: имя с карандашом остаются слева вместе */
-  margin-left: auto;
   padding: 7px 14px;
   border: 2px solid color-mix(in srgb, var(--night) 22%, transparent);
   border-radius: 999px;
@@ -3163,7 +3279,7 @@ onBeforeUnmount(() => {
     flex: 1 1 100%;
   }
 
-  /* Кнопке редактора хватает значка: подпись «Редактировать» на телефоне лишняя,
+  /* Кнопкам хватает значков: подписи на телефоне лишние,
      а название трека и так стоит рядом */
   .track-map__button--edit {
     padding: 6px 8px;

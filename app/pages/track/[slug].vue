@@ -68,6 +68,7 @@ if (import.meta.server && requestEvent && failure.value) {
 }
 
 const is3dOpen = ref(false)
+const isPointsEditorOpen = ref(false)
 const trackMapEl = ref(null)
 
 // Наведение на профиль высоты показывает это место на 2D-карте трека
@@ -175,6 +176,26 @@ const slugValidationError = computed(() => {
 
   return validateTrackSlug(value)
 })
+
+// Редактор точек — тот же полноэкранный TrackEditor, что открывается с карты.
+// Работает только со своим треком: сервер всё равно проверяет id + userId
+function openPointsEditor() {
+  if (!track.value || !viewer.value.isOwner) return
+
+  is3dOpen.value = false
+  isEditing.value = false
+  isPointsEditorOpen.value = true
+}
+
+function closePointsEditor() {
+  isPointsEditorOpen.value = false
+}
+
+// После сохранения точек или обложки перечитываем страницу: метрики, линия,
+// профиль высоты и фото уже изменились на сервере
+async function onTrackPointsSaved() {
+  await refresh()
+}
 
 function startEdit() {
   syncDraft()
@@ -497,6 +518,15 @@ useHead(() => ({
           <button
             v-if="viewer.isOwner && !isEditing"
             type="button"
+            class="track-button track-button--ghost"
+            title="Редактировать точки трека"
+            @click="openPointsEditor"
+          >
+            Редактор трека
+          </button>
+          <button
+            v-if="viewer.isOwner && !isEditing"
+            type="button"
             class="track-button track-button--danger"
             :disabled="isDeleting"
             @click="deleteCurrentTrack"
@@ -742,6 +772,18 @@ useHead(() => ({
         @close="is3dOpen = false"
       />
     </ClientOnly>
+
+    <!-- Редактор точек: полноэкранный слой поверх страницы, Leaflet грузится
+         динамически уже внутри компонента — здесь только клиент -->
+    <ClientOnly>
+      <TrackEditor
+        v-if="isPointsEditorOpen && track"
+        :track-id="track.id"
+        :track-name="track.name"
+        @close="closePointsEditor"
+        @saved="onTrackPointsSaved"
+      />
+    </ClientOnly>
   </main>
 </template>
 
@@ -969,7 +1011,7 @@ useHead(() => ({
 }
 
 .track-header__actions .track-button {
-  width: 100px;
+  min-width: 100px;
   min-height: 20px;
   padding: 4px 6px;
   font-size: 12px;

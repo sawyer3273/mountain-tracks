@@ -28,7 +28,11 @@
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
 }
 
-:is(.track-map__canvas, .track-map2d__canvas) .track-photo-marker__image {
+/* Селектор с .leaflet-marker-pane сильнее правила Leaflet
+   `.leaflet-container .leaflet-marker-pane img { width: auto }`: иначе картинка
+   с собственными пропорциями не вписывается в круг маркера и уезжает вбок */
+:is(.track-map__canvas, .track-map2d__canvas) .leaflet-marker-pane .track-photo-marker__image {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;

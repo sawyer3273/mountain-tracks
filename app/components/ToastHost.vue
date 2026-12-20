@@ -4,6 +4,27 @@ const { toasts, removeToast } = useToast()
 // Таймеры живут здесь, а не в каждом тосте: очередь перерисовывается из
 // useState, и закрытие по времени не должно сбрасываться при переходах
 const timers = new Map()
+// Действие тоста может быть асинхронным: пока оно выполняется, кнопку не
+// нажимаем повторно, и только потом убираем уведомление
+const busyActions = ref([])
+
+async function runToastAction(toast) {
+  if (!toast.action || busyActions.value.includes(toast.id)) return
+
+  busyActions.value = [...busyActions.value, toast.id]
+
+  try {
+    await toast.action.run()
+  } catch (error) {
+    console.error(
+      '[toast] Не удалось выполнить действие уведомления:',
+      error instanceof Error ? error.message : String(error)
+    )
+  } finally {
+    busyActions.value = busyActions.value.filter((id) => id !== toast.id)
+    removeToast(toast.id)
+  }
+}
 
 function schedule(toast) {
   if (timers.has(toast.id)) return
@@ -55,14 +76,25 @@ onBeforeUnmount(() => {
         <p class="toast__title">{{ toast.title }}</p>
         <p v-if="toast.text" class="toast__text">{{ toast.text }}</p>
       </div>
-      <button
-        type="button"
-        class="toast__close"
-        aria-label="Закрыть уведомление"
-        @click="removeToast(toast.id)"
-      >
-        ×
-      </button>
+      <div class="toast__buttons">
+        <button
+          v-if="toast.action"
+          type="button"
+          class="toast__action"
+          :disabled="busyActions.includes(toast.id)"
+          @click="runToastAction(toast)"
+        >
+          {{ toast.action.label }}
+        </button>
+        <button
+          type="button"
+          class="toast__close"
+          aria-label="Закрыть уведомление"
+          @click="removeToast(toast.id)"
+        >
+          ×
+        </button>
+      </div>
     </article>
   </div>
 </template>
@@ -119,6 +151,38 @@ onBeforeUnmount(() => {
   color: var(--stone);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.toast__buttons {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.toast__action {
+  padding: 5px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--night);
+  font: 700 12px/1.2 var(--f);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toast__action:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+.toast__action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.toast__action:disabled {
+  opacity: 0.55;
+  cursor: progress;
 }
 
 .toast__close {

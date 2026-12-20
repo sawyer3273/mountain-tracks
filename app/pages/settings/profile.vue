@@ -302,41 +302,6 @@ async function removeAvatar() {
   }
 }
 
-// Входящие заявки на участие в моих треках: та же очередь, что и счётчик в шапке
-const {
-  requests: joinRequests,
-  isLoading: isJoinLoading,
-  errorMessage: joinError,
-  loadJoinRequests,
-  decideJoinRequest
-} = useJoinRequests()
-const joinBusyKey = ref('')
-const joinActionError = ref('')
-
-watch(
-  user,
-  (value) => {
-    joinActionError.value = ''
-
-    if (value) loadJoinRequests(true)
-  },
-  { immediate: true }
-)
-
-async function decideJoin(request, decision) {
-  joinBusyKey.value = `${decision}:${request.trackId}:${request.userId}`
-  joinActionError.value = ''
-
-  try {
-    await decideJoinRequest(request.trackId, request.userId, decision)
-  } catch (error) {
-    joinActionError.value =
-      error?.data?.message || 'Не удалось обработать заявку, попробуйте ещё раз'
-  } finally {
-    joinBusyKey.value = ''
-  }
-}
-
 // Email необязателен, но без него не работает сброс пароля
 const email = ref(user.value?.email ?? '')
 const emailSaveError = ref('')
@@ -560,50 +525,6 @@ onBeforeUnmount(() => {
       <p v-if="user.needsUsernameReview" class="settings-notice" role="status">
         Мы создали вам username <strong>@{{ user.username }}</strong> из логина — его можно изменить ниже.
       </p>
-
-      <section class="settings-card" aria-labelledby="settings-requests-title">
-        <h2 id="settings-requests-title" class="settings-card__title">
-          Заявки на добавление в трек
-          <template v-if="joinRequests.length"> ({{ joinRequests.length }})</template>
-        </h2>
-
-        <p v-if="isJoinLoading && !joinRequests.length" class="settings-hint">Загружаем заявки…</p>
-        <p v-else-if="joinError" class="settings-error" role="alert">{{ joinError }}</p>
-        <p v-else-if="!joinRequests.length" class="settings-hint">Новых заявок нет.</p>
-
-        <ul v-else class="settings-requests">
-          <li
-            v-for="request in joinRequests"
-            :key="`${request.trackId}:${request.userId}`"
-            class="settings-requests__item"
-          >
-            <p class="settings-requests__text">
-              <strong>{{ request.username }}</strong> хочет присоединиться к треку
-              «{{ request.trackName }}»
-            </p>
-            <div class="settings-actions">
-              <button
-                type="button"
-                class="settings-button settings-button--approve"
-                :disabled="Boolean(joinBusyKey)"
-                @click="decideJoin(request, 'approve')"
-              >
-                Принять
-              </button>
-              <button
-                type="button"
-                class="settings-button settings-button--ghost"
-                :disabled="Boolean(joinBusyKey)"
-                @click="decideJoin(request, 'reject')"
-              >
-                Отклонить
-              </button>
-            </div>
-          </li>
-        </ul>
-
-        <p v-if="joinActionError" class="settings-error" role="alert">{{ joinActionError }}</p>
-      </section>
 
       <section class="settings-card" aria-labelledby="settings-avatar-title">
         <h2 id="settings-avatar-title" class="settings-card__title">Аватар</h2>
@@ -1435,38 +1356,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.settings-requests {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.settings-requests__item {
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 12px;
-  background: var(--surface-soft);
-}
-
-.settings-requests__text {
-  margin: 0 0 8px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.settings-button--approve {
-  border-color: var(--lime);
-  background: var(--lime);
-}
-
-.settings-button--approve:hover {
-  background: var(--lime);
-  filter: brightness(0.96);
 }
 
 .settings-auth-list {

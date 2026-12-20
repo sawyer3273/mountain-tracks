@@ -13,12 +13,17 @@ const props = defineProps({
   height: { type: Number, default: 176 },
   // Точки с комментариями: distanceM от начала трека и число комментариев.
   // По клику открывается панель обсуждения этой точки
-  commentMarkers: { type: Array, default: () => [] }
+  commentMarkers: { type: Array, default: () => [] },
+  // Точки разделения трека: id, distanceM, number и color для маркера на графике
+  splitMarkers: { type: Array, default: () => [] },
+  // В режиме разделения клик по графику добавляет точку, а клик по маркеру убирает её
+  splitEditable: { type: Boolean, default: false }
 })
 
 // hover — точка под курсором (её показывает маркер на карте), leave — курсор ушёл.
-// comment-click — нажали на маркер комментария рядом с отметкой
-const emit = defineEmits(['hover', 'leave', 'comment-click'])
+// comment-click — нажали на маркер комментария рядом с отметкой.
+// split-add — выбрали место для разреза на графике, split-remove — убрали маркер
+const emit = defineEmits(['hover', 'leave', 'comment-click', 'split-add', 'split-remove'])
 
 // Поля вокруг области графика: слева подписи высоты, снизу — дистанции
 const PADDING = { top: 16, right: 16, bottom: 28, left: 46 }
@@ -235,6 +240,40 @@ const commentMarkersOnPlot = computed(() => {
     .filter(Boolean)
 })
 
+// Маркеры точек разделения: вертикальная линия через весь график и кружок с
+// номером на линии профиля — так видно, где именно разрезан трек
+const splitMarkersOnPlot = computed(() => {
+  const markers = Array.isArray(props.splitMarkers) ? props.splitMarkers : []
+  const points = plotPoints.value
+  const { left, right, top, bottom } = plot.value
+  const { totalKm, available } = profile.value
+
+  if (!available || !(totalKm > 0) || !points.length) return []
+
+  return markers
+    .map((marker) => {
+      const distanceM = Number(marker?.distanceM)
+      if (!Number.isFinite(distanceM) || distanceM < 0) return null
+
+      const km = Math.min(distanceM / 1000, totalKm)
+      const x = left + (km / totalKm) * (right - left)
+      let nearest = points[0]
+
+      for (const point of points) {
+        if (Math.abs(point.distanceKm - km) < Math.abs(nearest.distanceKm - km)) nearest = point
+      }
+
+      return {
+        ...marker,
+        key: marker.id ?? `${Math.round(distanceM)}`,
+        number: Number.isFinite(Number(marker.number)) ? Number(marker.number) : null,
+        x,
+        y: Math.max(top + 10, Math.min(bottom - 10, nearest.y))
+      }
+    })
+    .filter(Boolean)
+})
+
 // Подсказка «5,2 км · 1 840 м»: держим её у точки, но не даём вылезти за график
 const tooltip = computed(() => {
   const point = hover.value
@@ -296,6 +335,32 @@ function onPointerLeave() {
 
   hoverIndex.value = null
   emit('leave')
+}
+
+// Клик по графику в режиме разделения: отдаём расстояние от старта, а точную
+// позицию в сегментах найдёт уже окно разделения по индексу дистанций
+function onChartClick(event) {
+  if (!props.splitEditable) return
+
+  const rect = svgEl.value?.getBoundingClientRect()
+  const clientX = event?.clientX
+  if (!rect || !rect.width || !Number.isFinite(clientX)) return
+
+  const { left, right } = plot.value
+  const { totalKm, available } = profile.value
+  if (!available || !(totalKm > 0) || !(right > left)) return
+
+  const x = ((clientX - rect.left) / rect.width) * chartWidth.value
+  if (x < left - 6 || x > right + 6) return
+
+  const clamped = Math.min(Math.max(x, left), right)
+  const km = ((clamped - left) / (right - left)) * totalKm
+  emit('split-add', { distanceM: km * 1000 })
+}
+
+function removeSplitMarker(marker) {
+  if (!props.splitEditable || !marker?.id) return
+  emit('split-remove', { id: marker.id })
 }
 
 // Обратная связь от карты: курсор на линии трека — подсвечиваем ближайшую точку
@@ -373,6 +438,7 @@ onBeforeUnmount(() => {
         <svg
           ref="svgEl"
           class="elevation__svg"
+          :class="{ 'elevation__svg--splitting': splitEditable }"
           :viewBox="`0 0 ${chartWidth} ${height}`"
           :width="chartWidth"
           :height="height"
@@ -384,6 +450,7 @@ onBeforeUnmount(() => {
           @touchmove="onPointerMove"
           @touchend="onPointerLeave"
           @touchcancel="onPointerLeave"
+          @click="onChartClick"
         >
           <!-- Заливка под линией — лаймовый градиент, как в карточках показателей -->
           <defs>
@@ -480,6 +547,45 @@ onBeforeUnmount(() => {
             </text>
           </g>
 
+          <!-- Точки разделения трека: линия через график и кружок с номером -->
+          <g
+            v-for="marker in splitMarkersOnPlot"
+            :key="`split-${marker.key}`"
+            class="elevation__split"
+            :class="{ 'elevation__split--editable': splitEditable }"
+            role="button"
+            tabindex="0"
+            :aria-label="marker.number ? `Точка разделения ${marker.number}` : 'Точка разделения'"
+            @click.stop="removeSplitMarker(marker)"
+            @keydown.enter.prevent="removeSplitMarker(marker)"
+            @keydown.space.prevent="removeSplitMarker(marker)"
+          >
+            <line
+              class="elevation__split-line"
+              :style="marker.color ? { stroke: marker.color } : null"
+              :x1="marker.x"
+              :x2="marker.x"
+              :y1="plot.top"
+              :y2="plot.bottom"
+            />
+            <circle
+              class="elevation__split-dot"
+              :style="marker.color ? { fill: marker.color } : null"
+              :cx="marker.x"
+              :cy="marker.y"
+              r="10"
+            />
+            <text
+              v-if="marker.number !== null"
+              class="elevation__split-text"
+              :x="marker.x"
+              :y="marker.y + 4"
+              text-anchor="middle"
+            >
+              {{ marker.number }}
+            </text>
+          </g>
+
           <!-- Точка под курсором: вертикальная линия, точка на профиле и подсказка -->
           <g v-if="hover && tooltip">
             <line
@@ -563,6 +669,10 @@ onBeforeUnmount(() => {
   /* Вертикальный скролл страницы пальцем по графику оставляем: подсказка просто
      следует за пальцем, а прокрутка не блокируется */
   touch-action: pan-y;
+}
+
+.elevation__svg--splitting {
+  cursor: crosshair;
 }
 
 /* Линия трека чёрная, заливка под ней — лаймовый градиент, как в карточках
@@ -693,6 +803,46 @@ onBeforeUnmount(() => {
 .elevation__comment:focus-visible .elevation__comment-dot {
   stroke: var(--tm-forest);
   stroke-width: 2.5;
+}
+
+/* Точка разделения на профиле: пунктир через график и номер на линии */
+.elevation__split {
+  pointer-events: none;
+}
+
+.elevation__split--editable {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.elevation__split-line {
+  stroke: var(--tm-forest);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  opacity: 0.75;
+}
+
+.elevation__split-dot {
+  fill: var(--coral);
+  stroke: var(--tm-card);
+  stroke-width: 2;
+}
+
+.elevation__split-text {
+  fill: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.elevation__split--editable:hover .elevation__split-dot,
+.elevation__split--editable:focus-visible .elevation__split-dot {
+  stroke: var(--tm-forest);
+  stroke-width: 2.5;
+}
+
+.elevation__split--editable:focus-visible {
+  outline: none;
 }
 
 .elevation__empty {

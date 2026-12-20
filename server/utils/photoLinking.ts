@@ -423,14 +423,18 @@ function groupPhotoWithNeighbours(
 
 // Привязка одного фото: время -> трек, координаты -> ближайший трек, иначе группа
 // соседей или «ждёт трек». Всегда фильтруем по userId: чужие треки не участвуют
-export async function assignPhoto(userId: string, photoId: string): Promise<PhotoLinkResult | null> {
+export async function assignPhoto(
+  userId: string,
+  photoId: string,
+  knownTracks: TrackGeometry[] | null = null
+): Promise<PhotoLinkResult | null> {
   const photo = findPhoto(userId, photoId)
   if (!photo) return null
 
   const settings = photoSettings()
   const previousGroupId = photo.groupId
   const previousTrackId = photo.trackId
-  const tracks = await loadTrackGeometries(userId)
+  const tracks = knownTracks ?? (await loadTrackGeometries(userId))
   const lat = photo.lat
   const lng = photo.lng
 
@@ -512,6 +516,24 @@ export async function assignPhoto(userId: string, photoId: string): Promise<Phot
     .run()
 
   return finish({ trackId: null, groupId: null, positionSource: photo.positionSource })
+}
+
+// После разделения трека или другой массовой смены геометрии: заново определяем
+// привязку всех фото пользователя — к ближайшему треку, по времени съёмки или в
+// группу соседей. Геометрию читаем один раз на всю пачку
+export async function reassignPhotos(userId: string): Promise<number> {
+  const tracks = await loadTrackGeometries(userId)
+  const rows = db
+    .select({ id: photos.id })
+    .from(photos)
+    .where(eq(photos.userId, userId))
+    .all()
+
+  for (const row of rows) {
+    await assignPhoto(userId, row.id, tracks)
+  }
+
+  return rows.length
 }
 
 // Появление трека (загрузка или изменение геометрии): фото без трека, лежащие

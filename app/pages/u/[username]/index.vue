@@ -122,6 +122,40 @@ function applyPageData(data) {
 
 watch(pageData, applyPageData, { immediate: true })
 
+// Входящие заявки на участие в моих треках: та же очередь, что и счётчик в шапке
+const {
+  requests: joinRequests,
+  errorMessage: joinError,
+  loadJoinRequests,
+  decideJoinRequest
+} = useJoinRequests()
+const joinBusyKey = ref('')
+const joinActionError = ref('')
+
+watch(
+  () => profile.value?.isOwner === true,
+  (isOwner) => {
+    joinActionError.value = ''
+
+    if (isOwner) loadJoinRequests(true)
+  },
+  { immediate: true }
+)
+
+async function decideJoin(request, decision) {
+  joinBusyKey.value = `${decision}:${request.trackId}:${request.userId}`
+  joinActionError.value = ''
+
+  try {
+    await decideJoinRequest(request.trackId, request.userId, decision)
+  } catch (error) {
+    joinActionError.value =
+      error?.data?.message || 'Не удалось обработать заявку, попробуйте ещё раз'
+  } finally {
+    joinBusyKey.value = ''
+  }
+}
+
 const years = computed(() => stats.value?.years ?? tracksData.value.years ?? [])
 const summary = computed(() => stats.value?.summary ?? null)
 const records = computed(() => stats.value?.records ?? null)
@@ -493,6 +527,53 @@ useHead(() => ({
         </div>
       </section>
 
+      <section
+        v-if="profile.isOwner && (joinRequests.length || joinError)"
+        class="profile-panel profile-join-requests"
+        aria-labelledby="profile-join-requests-title"
+      >
+        <h2 id="profile-join-requests-title" class="profile-panel__title">
+          Заявки на добавление в трек
+          <span v-if="joinRequests.length" class="profile-panel__count">{{ joinRequests.length }}</span>
+        </h2>
+
+        <p v-if="joinError" class="profile-join-requests__error" role="alert">{{ joinError }}</p>
+
+        <ul v-if="joinRequests.length" class="profile-join-requests__list">
+          <li
+            v-for="request in joinRequests"
+            :key="`${request.trackId}:${request.userId}`"
+            class="profile-join-requests__item"
+          >
+            <p class="profile-join-requests__text">
+              <strong>{{ request.username }}</strong> хочет присоединиться к треку
+              «{{ request.trackName }}»
+            </p>
+            <div class="profile-join-requests__actions">
+              <button
+                type="button"
+                class="profile-button profile-button--approve"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'approve')"
+              >
+                Принять
+              </button>
+              <button
+                type="button"
+                class="profile-button profile-button--ghost"
+                :disabled="Boolean(joinBusyKey)"
+                @click="decideJoin(request, 'reject')"
+              >
+                Отклонить
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <p v-if="joinActionError" class="profile-join-requests__error" role="alert">
+          {{ joinActionError }}
+        </p>
+      </section>
 
       <ClientOnly v-if="profile.blocks?.map">
         <ProfileTracksMap :username="profile.username" :is-owner="profile.isOwner" />
@@ -829,6 +910,16 @@ useHead(() => ({
   border-color: var(--line);
 }
 
+.profile-button--approve {
+  border-color: var(--lime);
+  background: var(--lime);
+}
+
+.profile-button--approve:hover {
+  background: var(--lime);
+  filter: brightness(0.96);
+}
+
 .profile-state {
   display: flex;
   flex-direction: column;
@@ -1126,6 +1217,41 @@ useHead(() => ({
   margin: 16px 0 8px;
   font-size: 14px;
   font-weight: 700;
+}
+
+.profile-join-requests__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-join-requests__item {
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.profile-join-requests__text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.profile-join-requests__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-join-requests__error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .profile-filters {

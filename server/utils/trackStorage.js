@@ -704,7 +704,10 @@ export function findTrackOwner(trackId) {
 // Сохраняем исходный GPX и метаданные; id и даты генерирует сервер.
 // metrics приходят из computeTrackMetrics, date — { startedAt, dateSource } из
 // discoverStartDate: клиент их не считает
-export async function save(userId, { name, gpx, metrics, date } = {}) {
+export async function save(
+  userId,
+  { name, gpx, metrics, date, description = null, visibility, keepDate = false } = {}
+) {
   if (typeof gpx !== 'string' || !gpx.length) {
     throw createError({ statusCode: 400, message: 'Пустой файл трека' })
   }
@@ -719,9 +722,10 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
   const id = randomUUID()
   const uploadedAt = new Date().toISOString()
   // Дата похода: найденная в GPX или выбранная в форме. Если даты не нашлось нигде,
-  // это момент загрузки — ровно тот же, что и в uploadedAt
+  // это момент загрузки — ровно тот же, что и в uploadedAt. keepDate нужен при
+  // разделении трека: части наследуют дату исходного трека, даже если она upload
   const startedAt =
-    date?.dateSource === DATE_SOURCE_UPLOAD
+    !keepDate && date?.dateSource === DATE_SOURCE_UPLOAD
       ? uploadedAt
       : (trackDateIso(date?.startedAt) ?? uploadedAt)
 
@@ -736,7 +740,8 @@ export async function save(userId, { name, gpx, metrics, date } = {}) {
     userId,
     name: trackName,
     slug: uniqueTrackSlug(trackSlugBaseFromName(trackName)),
-    description: null,
+    description: normalizeDescription(description),
+    visibility: normalizeTrackVisibility(visibility ?? TRACK_PUBLIC),
     // Дата похода и её источник; без даты в GPX это дата загрузки
     startedAt,
     dateSource: isTrackDateSource(date?.dateSource) ? date.dateSource : DATE_SOURCE_UPLOAD,
@@ -1049,8 +1054,9 @@ async function readTrackGpx(row) {
 // Сохранение отредактированных точек своего трека: GPX пересобирается целиком,
 // метрики, bbox и упрощённая линия считаются заново. Оригинал GPX сохраняем рядом
 // при первой правке (<id>.original.gpx) — из него работает «вернуть исходный трек».
-// Возвращаем метаданные и новый GPX: клиенту нужны и то, и другое
-export async function updatePoints(userId, trackId, segments) {
+// options.name (первая часть при разделении) заодно переименовывает трек и
+// переводит его slug в историю. Возвращаем метаданные и новый GPX
+export async function updatePoints(userId, trackId, segments, options = {}) {
   const row = db
     .select()
     .from(tracksTable)
@@ -1058,6 +1064,12 @@ export async function updatePoints(userId, trackId, segments) {
     .get()
 
   if (!row) throw createError({ statusCode: 404, message: 'Трек не найден' })
+
+  const nextName = options?.name ? normalizeName(options.name) : row.name
+  const nameChanged = nextName !== row.name
+  const nextSlug = nameChanged
+    ? uniqueTrackSlug(trackSlugBaseFromName(nextName), row.id)
+    : row.slug
 
   const file = gpxFilePath(row.gpxPath)
   if (!file) throw createError({ statusCode: 404, message: 'Файл трека не найден' })
@@ -1074,7 +1086,7 @@ export async function updatePoints(userId, trackId, segments) {
     throw error
   }
 
-  const gpx = formatGpxFromTrackSegments(segments, row.name)
+  const gpx = formatGpxFromTrackSegments(segments, nextName)
 
   if (Buffer.byteLength(gpx, 'utf8') > MAX_GPX_BYTES) {
     throw createError({
@@ -1094,13 +1106,16 @@ export async function updatePoints(userId, trackId, segments) {
 
   if (originalFile) await writeFile(originalFile, previousGpx, { mode: 0o600 })
 
+  let updated
+
   try {
     await writeGpxAtomic(file, gpx)
 
-    const updated = db.transaction((tx) =>
+    updated = db.transaction((tx) =>
       tx
         .update(tracksTable)
         .set({
+          ...(nameChanged ? { name: nextName, slug: nextSlug } : {}),
           ...metricsFields(gpx, weightKg),
           originalGpxPath: originalPath,
           pointsEditedAt: editedAt,
@@ -1113,12 +1128,6 @@ export async function updatePoints(userId, trackId, segments) {
     )
 
     if (!updated) throw createError({ statusCode: 404, message: 'Трек не найден' })
-
-    // Точки заменили целиком — прежний обратный путь и его копия больше не нужны
-    await removeReverseBackupFile(row)
-    refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
-
-    return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {
     // Файл вернулся к прежнему виду: в базе остался старый трек, и он должен
     // открываться как раньше. Оригинал, записанный в этой попытке, не нужен
@@ -1127,6 +1136,29 @@ export async function updatePoints(userId, trackId, segments) {
 
     throw error
   }
+
+  if (nameChanged) {
+    try {
+      if (row.slug && row.slug !== nextSlug) {
+        dropTrackSlugHistory(row.id, nextSlug)
+        saveTrackSlugHistory(row.id, row.slug)
+      }
+    } catch (error) {
+      console.error(
+        '[tracks] Не удалось сохранить историю slug после разделения:',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
+
+    clearProfileCache()
+    clearCompanionsCache()
+  }
+
+  // Точки заменили целиком — прежний обратный путь и его копия больше не нужны
+  await removeReverseBackupFile(row)
+  refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
+
+  return { meta: toPublicMeta(rowToTrack(updated)), gpx }
 }
 
 // «Вернуть исходный трек»: заменяем точки сохранённым оригиналом и пересчитываем

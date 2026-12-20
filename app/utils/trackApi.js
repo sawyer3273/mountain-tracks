@@ -452,3 +452,14 @@ export async function createTrackFromPoints({ name, startedAt = null, segments }
   return editorSaveResult(data, data?.track?.id)
 }
 
+// Разделение своего трека на части: сервер заменяет исходный трек первой частью,
+// остальные создаёт новыми и перепривязывает фото. Возвращает все части по порядку
+export async function splitTrack(trackId, { points, names = [] } = {}) {
+  const data = await $fetch(`/api/tracks/${encodeURIComponent(trackId)}/split`, {
+    method: 'POST',
+    body: { points, names }
+  })
+
+  return { parts: Array.isArray(data?.parts) ? data.parts : [] }
+}
+
