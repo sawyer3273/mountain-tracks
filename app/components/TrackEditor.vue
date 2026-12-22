@@ -1,6 +1,7 @@
 <script setup>
 // Редактор трека: полные точки на карте Leaflet, удаление и перетаскивание точек,
-// поиск и удаление «битых» точек GPS, отмена правок и возврат к исходной версии.
+// поиск и удаление «битых» точек GPS, очистка точек на привалах, отмена правок и
+// возврат к исходной версии.
 // Работает только со своим треком: список своих треков и так требует сессии,
 // чужие треки на карте редактор не открывает.
 //
@@ -11,6 +12,12 @@
 // Точки приходят с сервера целиком (GET /points?full=1) в компактном виде
 // [lon, lat, ele, time] и в том же виде уходят обратно при сохранении.
 import { dateInputValue, isoFromDateInput, maxDateInput, trackDateIso } from '#shared/utils/trackDate'
+import {
+  REST_MINUTES_MAX,
+  REST_MINUTES_MIN,
+  REST_RADIUS_MAX_M,
+  REST_RADIUS_MIN_M
+} from '#shared/utils/restPoints'
 import { usePhotos } from '~/composables/usePhotos'
 import { useTrackEditor } from '~/composables/useTrackEditor'
 import {
@@ -96,6 +103,7 @@ const {
   boxSelection,
   options,
   isFindingBroken,
+  restOptions,
   pointCount,
   lineSegmentCount,
   brokenCount,
@@ -111,6 +119,7 @@ const {
   removePoints,
   removeBoxSelection,
   removeBrokenPoints,
+  removeRestPoints,
   movePoint,
   addPoint,
   findBrokenPoints,
@@ -153,6 +162,9 @@ const zoom = ref(0)
 const savedCoverPhotoId = ref('')
 const coverPhotoId = ref('')
 const isCoverPanelOpen = ref(false)
+// Окно очистки привалов: маленькая форма с порогом времени и радиусом
+const isRestModalOpen = ref(false)
+const restMinutesEl = ref(null)
 
 const trackPhotos = computed(() =>
   isCreating.value ? [] : photosOfTrack(props.trackId)
@@ -664,6 +676,33 @@ function onRemoveBroken() {
   statusMessage.value = count ? `Удалено битых точек: ${count}` : ''
 }
 
+function openRestModal() {
+  if (isBusy.value) return
+
+  actionError.value = ''
+  statusMessage.value = ''
+  isRestModalOpen.value = true
+  nextTick(() => restMinutesEl.value?.focus())
+}
+
+function closeRestModal() {
+  isRestModalOpen.value = false
+}
+
+// Очистка привалов — одно действие и одна запись в истории, поэтому «Отменить»
+// возвращает все удалённые точки разом
+function onRemoveRest() {
+  if (isBusy.value) return
+
+  const count = removeRestPoints()
+
+  isRestModalOpen.value = false
+  actionError.value = ''
+  statusMessage.value = count
+    ? `Удалено точек на привалах: ${formatCount(count)}`
+    : 'Точек на привалах не найдено: увеличьте время или радиус'
+}
+
 function onDiscard() {
   emit('close')
 }
@@ -881,6 +920,14 @@ function isFormTarget(target) {
 function onKeydown(event) {
   if (event.isComposing || isFormTarget(event.target)) return
 
+  // Окно очистки привалов перехватывает горячие клавиши редактора: пока оно
+  // открыто, разве что Escape его закрывает
+  if (isRestModalOpen.value) {
+    if (event.key === 'Escape') isRestModalOpen.value = false
+
+    return
+  }
+
   const key = event.key.toLowerCase()
 
   if ((event.ctrlKey || event.metaKey) && key === 'z') {
@@ -920,6 +967,7 @@ function onKeydown(event) {
 
   if (event.key === 'Escape') {
     if (confirmState.value) confirmState.value = ''
+    else if (isRestModalOpen.value) isRestModalOpen.value = false
     else if (boxCount.value) clearBoxSelection()
     else if (isCoverPanelOpen.value) isCoverPanelOpen.value = false
     else onCloseRequest()
@@ -1136,6 +1184,17 @@ watch(boxSelection, renderBoxSelection)
           </button>
         </div>
 
+        <div v-if="!isCreating" class="track-editor__group">
+          <button
+            type="button"
+            class="track-editor__button"
+            :disabled="isBusy || pointCount < 3"
+            @click="openRestModal"
+          >
+            Очистить привалы
+          </button>
+        </div>
+
         <button
           v-if="!isCreating"
           type="button"
@@ -1323,6 +1382,74 @@ watch(boxSelection, renderBoxSelection)
           {{ statusMessage }}
         </p>
       </footer>
+
+      <!-- Очистка привалов: маленькое окно поверх редактора. Подложка ловит
+           клики мимо, поэтому карта под окном остаётся недоступной -->
+      <div
+        v-if="isRestModalOpen"
+        class="track-editor__modal-backdrop"
+        @click.self="closeRestModal"
+        @keydown.esc="closeRestModal"
+      >
+        <form
+          class="track-editor__modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="track-editor-rest-title"
+          @submit.prevent="onRemoveRest"
+        >
+          <h2 id="track-editor-rest-title" class="track-editor__modal-title">
+            Очистка точек на привалах
+          </h2>
+          <p class="track-editor__modal-note">
+            Если точки подряд дольше указанного времени остаются в радиусе, от стоянки
+            останутся только первая и последняя точки. Точки без времени не трогаем.
+          </p>
+
+          <label class="track-editor__modal-field">
+            <span>Минут на привале</span>
+            <input
+              ref="restMinutesEl"
+              v-model.number="restOptions.minutes"
+              type="number"
+              :min="REST_MINUTES_MIN"
+              :max="REST_MINUTES_MAX"
+              step="1"
+              :disabled="isBusy"
+            >
+          </label>
+
+          <label class="track-editor__modal-field">
+            <span>Радиус, м</span>
+            <input
+              v-model.number="restOptions.radiusM"
+              type="number"
+              :min="REST_RADIUS_MIN_M"
+              :max="REST_RADIUS_MAX_M"
+              step="10"
+              :disabled="isBusy"
+            >
+          </label>
+
+          <div class="track-editor__modal-actions">
+            <button
+              type="submit"
+              class="track-editor__button track-editor__button--primary"
+              :disabled="isBusy"
+            >
+              Очистить
+            </button>
+            <button
+              type="button"
+              class="track-editor__button"
+              :disabled="isBusy"
+              @click="closeRestModal"
+            >
+              Отмена
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -1756,6 +1883,79 @@ watch(boxSelection, renderBoxSelection)
   font-variant-numeric: tabular-nums;
   color: #dbeafe;
 }
+
+/* Очистка привалов: небольшая форма поверх редактора — карта под ней не
+   должна принимать клики, поэтому подложка перехватывает их сама */
+.track-editor__modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(2, 6, 23, 0.72);
+}
+
+.track-editor__modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(340px, 100%);
+  padding: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 12px;
+  background: #1e293b;
+  box-shadow: 0 18px 48px rgba(2, 6, 23, 0.65);
+  color: #e2e8f0;
+}
+
+.track-editor__modal-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.track-editor__modal-note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.track-editor__modal-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+}
+
+.track-editor__modal-field input {
+  width: 110px;
+  padding: 5px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.track-editor__modal-field input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+.track-editor__modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 
 .track-editor__footer {
   display: flex;

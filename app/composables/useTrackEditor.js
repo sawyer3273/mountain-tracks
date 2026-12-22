@@ -1,4 +1,5 @@
 import { findBrokenPointsInSegment, normalizeBrokenOptions } from '#shared/utils/brokenPoints'
+import { findRestPoints, normalizeRestOptions } from '#shared/utils/restPoints'
 import { normalizeEditorSegments } from '~/utils/trackApi'
 
 // Состояние редактора трека: точки, режим, выделение, найденные «битые» точки
@@ -131,6 +132,9 @@ export function useTrackEditor() {
   // Пороги поиска: скорость между точками и длина скачка
   const options = reactive(normalizeBrokenOptions())
   const isFindingBroken = ref(false)
+  // Параметры очистки привалов: сколько минут стоянка считается привалом и в
+  // каком радиусе (м) её точки считаются стоящими на месте
+  const restOptions = reactive(normalizeRestOptions())
 
   // history[i] = { before, after } — состояния до и после i-й правки
   const history = []
@@ -248,6 +252,20 @@ export function useTrackEditor() {
 
   function removeBrokenPoints() {
     return broken.value.length ? removePoints(broken.value.slice()) : 0
+  }
+
+  // Очистка привалов: стоянки, которые длятся не меньше restOptions.minutes и
+  // укладываются в restOptions.radiusM, схлопываются до первой и последней
+  // точки. Все удаления — одна запись в истории, поэтому «Отменить» возвращает
+  // их разом. Возвращает число удалённых точек
+  function removeRestPoints() {
+    const settings = normalizeRestOptions(restOptions)
+
+    Object.assign(restOptions, settings)
+
+    const found = findRestPoints(segments.value, settings)
+
+    return found.length ? removePoints(found) : 0
   }
 
   // Выделение пачки точек рамкой: точки, которых в треке уже нет, в выделение
@@ -481,6 +499,7 @@ export function useTrackEditor() {
     boxSelection,
     options,
     isFindingBroken,
+    restOptions,
     pointCount,
     lineSegmentCount,
     brokenCount,
@@ -499,6 +518,7 @@ export function useTrackEditor() {
     removeSelected,
     removeBoxSelection,
     removeBrokenPoints,
+    removeRestPoints,
     movePoint,
     addPoint,
     findBrokenPoints,

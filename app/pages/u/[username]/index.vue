@@ -1137,7 +1137,16 @@ useHead(() => ({
   padding: 14px;
   border: 1px solid var(--line-soft);
   border-radius: 16px;
-  background: var(--surface);
+  /* Фон карточки — лёгкая горная текстура в цвете --tm-forest: два хребта,
+     штриховка снежников и контуры высот сверху. SVG в data URI: без отдельного
+     файла и лишнего запроса, тянется по размеру карточки и не мешает цифрам */
+  background-color: var(--surface);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 120' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23102b27' stroke-linecap='round'%3E%3Cpath d='M14 30 C 46 14 82 32 118 22 S 188 8 230 22 S 290 34 316 20' stroke-opacity='0.10'/%3E%3Cpath d='M26 44 C 60 32 92 46 128 38 S 198 26 240 38 S 292 46 308 36' stroke-opacity='0.07'/%3E%3C/g%3E%3Cpath d='M0 86 C 14 86 22 76 36 68 C 48 61 54 54 64 56 C 76 58 82 70 96 74 C 110 78 118 64 132 52 C 144 42 150 36 160 40 C 172 45 180 60 194 68 C 208 76 220 70 232 60 C 242 52 248 48 258 52 C 270 57 278 72 292 78 C 304 83 312 86 320 86 L320 120 L0 120 Z' fill='%23102b27' fill-opacity='0.045' stroke='%23102b27' stroke-opacity='0.16'/%3E%3Cpath d='M0 102 C 16 102 24 92 40 88 C 54 85 62 90 74 96 C 88 103 98 86 112 76 C 124 67 132 62 142 66 C 154 71 162 86 176 94 C 190 102 204 98 218 90 C 230 83 238 80 248 84 C 260 89 270 98 284 102 C 298 106 310 102 320 102 L320 120 L0 120 Z' fill='%23102b27' fill-opacity='0.065' stroke='%23102b27' stroke-opacity='0.22'/%3E%3Cpath d='M150 50 L146 57 M155 48 L152 55 M160 46 L160 54 M165 48 L168 55 M170 51 L174 57 M58 63 L55 69 M63 62 L62 68 M68 63 L71 69 M252 59 L249 66 M257 58 L256 65 M262 59 L265 65' fill='none' stroke='%23102b27' stroke-opacity='0.16' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #fcfbf8 0%, var(--surface) 52%, #efede5 100%);
+  background-repeat: no-repeat;
+  background-position: center, center;
+  background-size: 100% 100%, 100% 100%;
   box-shadow: var(--shadow-panel);
 }
 
