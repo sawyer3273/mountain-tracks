@@ -165,6 +165,9 @@ const isCoverPanelOpen = ref(false)
 // Окно очистки привалов: маленькая форма с порогом времени и радиусом
 const isRestModalOpen = ref(false)
 const restMinutesEl = ref(null)
+// Окно удаления битых точек: пороги скорости и скачка выбираются в окне
+const isBrokenModalOpen = ref(false)
+const brokenSpeedEl = ref(null)
 
 const trackPhotos = computed(() =>
   isCreating.value ? [] : photosOfTrack(props.trackId)
@@ -657,22 +660,41 @@ function onRedo() {
   if (redo()) statusMessage.value = 'Правка возвращена'
 }
 
-async function onFindBroken() {
+function openBrokenModal() {
+  if (isBusy.value || isFindingBroken.value) return
+
+  actionError.value = ''
+  statusMessage.value = ''
+  isBrokenModalOpen.value = true
+  nextTick(() => brokenSpeedEl.value?.focus())
+}
+
+function closeBrokenModal() {
+  if (isFindingBroken.value) return
+
+  isBrokenModalOpen.value = false
+}
+
+// Поиск и удаление — одно действие пользователя: все найденные точки уходят
+// одной записью в истории, поэтому «Отменить» возвращает их разом
+async function onRemoveBroken() {
   if (isBusy.value || isFindingBroken.value) return
 
   actionError.value = ''
   statusMessage.value = 'Ищем битые точки…'
 
-  const count = await findBrokenPoints()
+  const found = await findBrokenPoints()
 
-  statusMessage.value = count
-    ? `Найдено битых точек: ${count}. Удалите их кнопкой или увеличьте пороги`
-    : 'Битых точек не найдено'
-}
+  if (!found) {
+    isBrokenModalOpen.value = false
+    statusMessage.value = 'Битых точек не найдено'
 
-function onRemoveBroken() {
+    return
+  }
+
   const count = removeBrokenPoints()
 
+  isBrokenModalOpen.value = false
   statusMessage.value = count ? `Удалено битых точек: ${count}` : ''
 }
 
@@ -920,10 +942,13 @@ function isFormTarget(target) {
 function onKeydown(event) {
   if (event.isComposing || isFormTarget(event.target)) return
 
-  // Окно очистки привалов перехватывает горячие клавиши редактора: пока оно
-  // открыто, разве что Escape его закрывает
-  if (isRestModalOpen.value) {
-    if (event.key === 'Escape') isRestModalOpen.value = false
+  // Окна поверх редактора (привалы, битые точки) перехватывают горячие клавиши:
+  // пока они открыты, разве что Escape окно закрывает
+  if (isRestModalOpen.value || isBrokenModalOpen.value) {
+    if (event.key === 'Escape') {
+      if (isBrokenModalOpen.value) closeBrokenModal()
+      else isRestModalOpen.value = false
+    }
 
     return
   }
@@ -1137,57 +1162,21 @@ watch(boxSelection, renderBoxSelection)
           </button>
         </div>
 
-        <div class="track-editor__group track-editor__group--find">
-          <label class="track-editor__field">
-            <span>Скорость, м/с</span>
-            <input
-              v-model.number="options.maxSpeedMps"
-              type="range"
-              min="1"
-              max="40"
-              step="1"
-              :disabled="isBusy"
-            >
-            <output>{{ options.maxSpeedMps }}</output>
-          </label>
-
-          <label class="track-editor__field">
-            <span>Скачок, м</span>
-            <input
-              v-model.number="options.maxJumpM"
-              type="range"
-              min="50"
-              max="2000"
-              step="50"
-              :disabled="isBusy"
-            >
-            <output>{{ options.maxJumpM }}</output>
-          </label>
-
+        <div class="track-editor__group">
           <button
-            type="button"
-            class="track-editor__button"
-            :disabled="isBusy || isFindingBroken"
-            @click="onFindBroken"
-          >
-            {{ isFindingBroken ? 'Ищем…' : 'Найти битые точки' }}
-          </button>
-
-          <button
-            v-if="brokenCount"
             type="button"
             class="track-editor__button track-editor__button--danger"
-            :disabled="isBusy"
-            @click="onRemoveBroken"
+            :disabled="isBusy || isFindingBroken || pointCount < 3"
+            @click="openBrokenModal"
           >
-            Удалить найденные ({{ formatCount(brokenCount) }})
+            {{ isFindingBroken ? 'Ищем…' : 'Удалить битые точки' }}
           </button>
         </div>
 
-        <div v-if="!isCreating" class="track-editor__group">
+        <div v-if="!isCreating" class="track-editor__group ">
           <button
             type="button"
-            class="track-editor__button"
+            class="track-editor__button track-editor__button--danger"
             :disabled="isBusy || pointCount < 3"
             @click="openRestModal"
           >
@@ -1438,6 +1427,87 @@ watch(boxSelection, renderBoxSelection)
           </div>
         </form>
       </div>
+
+      <!-- Удаление битых точек: пороги выбираются в окне, а найденные точки
+           удаляются сразу — одним действием и одной записью в истории -->
+      <div
+        v-if="isBrokenModalOpen"
+        class="track-editor__modal-backdrop"
+        @click.self="closeBrokenModal"
+        @keydown.esc="closeBrokenModal"
+      >
+        <form
+          class="track-editor__modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="track-editor-broken-title"
+          @submit.prevent="onRemoveBroken"
+        >
+          <h2 id="track-editor-broken-title" class="track-editor__modal-title">
+            Удаление битых точек
+          </h2>
+          <p class="track-editor__modal-note">
+            Удаляются точки, где трек «прыгает» далеко от маршрута или уходит в
+            сторону и возвращается. Найденные точки удаляются одним действием, поэтому
+            «Отменить» в редакторе возвращает их разом.
+          </p>
+
+          <label class="track-editor__modal-field">
+            <span class="track-editor__modal-label">
+              Скорость, м/с
+              <small>
+                Быстрее этого порога между соседними точками — уже не пешком
+                (15 м/с — около 54 км/ч)
+              </small>
+            </span>
+            <input
+              ref="brokenSpeedEl"
+              v-model.number="options.maxSpeedMps"
+              type="number"
+              min="1"
+              max="40"
+              step="1"
+              :disabled="isBusy || isFindingBroken"
+            >
+          </label>
+
+          <label class="track-editor__modal-field">
+            <span class="track-editor__modal-label">
+              Скачок, м
+              <small>
+                Расстояние между соседними точками: дальше этого — не ход, а
+                прыжок (по умолчанию 300 м)
+              </small>
+            </span>
+            <input
+              v-model.number="options.maxJumpM"
+              type="number"
+              min="50"
+              max="2000"
+              step="50"
+              :disabled="isBusy || isFindingBroken"
+            >
+          </label>
+
+          <div class="track-editor__modal-actions">
+            <button
+              type="submit"
+              class="track-editor__button track-editor__button--primary"
+              :disabled="isBusy || isFindingBroken"
+            >
+              {{ isFindingBroken ? 'Ищем…' : 'Удалить' }}
+            </button>
+            <button
+              type="button"
+              class="track-editor__button"
+              :disabled="isFindingBroken"
+              @click="closeBrokenModal"
+            >
+              Отмена
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -1540,10 +1610,6 @@ watch(boxSelection, renderBoxSelection)
   border-right: 0;
 }
 
-.track-editor__group--find {
-  gap: 10px;
-}
-
 .track-editor__field {
   display: flex;
   align-items: center;
@@ -1551,17 +1617,6 @@ watch(boxSelection, renderBoxSelection)
   font-size: 0.8rem;
   color: #cbd5e1;
   white-space: nowrap;
-}
-
-.track-editor__field input[type='range'] {
-  width: 96px;
-  accent-color: #38bdf8;
-}
-
-.track-editor__field output {
-  min-width: 3ch;
-  font-variant-numeric: tabular-nums;
-  color: #f1f5f9;
 }
 
 /* Новый трек: единственные поля формы в редакторе — название и дата похода.
@@ -1920,6 +1975,19 @@ watch(boxSelection, renderBoxSelection)
   color: #cbd5e1;
 }
 
+/* Пояснение к порогу: подпись и мелкая расшифровка под ней, поле — справа */
+.track-editor__modal-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.track-editor__modal-label small {
+  font-size: 0.7rem;
+  line-height: 1.3;
+  color: #94a3b8;
+}
+
 .track-editor__modal-field input {
   width: 110px;
   padding: 5px 8px;
@@ -2023,11 +2091,6 @@ watch(boxSelection, renderBoxSelection)
 
   .track-editor__field {
     flex: 1 1 100%;
-  }
-
-  .track-editor__field input[type='range'] {
-    flex: 1 1 auto;
-    width: auto;
   }
 
   .track-editor__button--ghost {
