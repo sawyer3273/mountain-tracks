@@ -237,15 +237,6 @@ function onReply() {
           Ответить
         </button>
         <button
-          v-if="viewer"
-          type="button"
-          class="comment-item__action"
-          :disabled="isBusy || isReported"
-          @click="onReport"
-        >
-          {{ isReported ? 'Жалоба отправлена' : 'Пожаловаться' }}
-        </button>
-        <button
           v-if="canEditNow"
           type="button"
           class="comment-item__action"

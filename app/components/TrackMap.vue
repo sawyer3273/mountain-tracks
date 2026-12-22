@@ -7,7 +7,6 @@ import {
 } from '#shared/utils/trackDate'
 import {
   COMMENT_POINT_SNAP_M,
-  COMMENT_TARGET_PHOTO,
   COMMENT_TARGET_POINT,
   commentPointKey,
   nearestCommentPoint,
@@ -31,8 +30,14 @@ import {
   photoMarkerIcon as buildPhotoMarkerIcon,
   photoPopupContent as buildPhotoPopupContent
 } from '~/utils/mapPhotoMarkers'
+import { photoSequence } from '~/utils/photoSequence'
 import { VIEW_3D_TRACKS, VIEW_HEAT, VIEW_TRACKS } from '~/utils/mapViews'
-import { isUnauthorized, searchAllTracks, toMessage } from '~/utils/trackApi'
+import {
+  fetchTrackSegments,
+  isUnauthorized,
+  searchAllTracks,
+  toMessage
+} from '~/utils/trackApi'
 // CSS Leaflet подключаем статически — это безопасно и для SSR (обрабатывается сборщиком)
 import 'leaflet/dist/leaflet.css'
 
@@ -144,6 +149,30 @@ const allTrackId = ref(null)
 const allSelectedTrack = computed(
   () => allViewTracks.value.find((track) => track.id === allTrackId.value) ?? null
 )
+// Линия из bbox-ответа приходит без высоты, поэтому для графика высоты точки
+// выбранного трека догружаем по требованию — как у чужих треков из списка.
+// Кэш небольшой: в обзоре открывают один трек за раз
+const ALL_SEGMENTS_CACHE_LIMIT = 20
+const allSegmentsCache = new Map()
+const allSelectedSegments = ref([])
+let allSegmentsRequestId = 0
+// Ключ выбранного трека: один и тот же трек при обновлении списка не должен
+// заново тянуть точки
+const allSelectedKey = computed(() => {
+  const track = allSelectedTrack.value
+
+  return track?.id ? `${track.ownerId ?? ''}:${track.id}` : ''
+})
+// Строка состояния обзора всех треков: загрузка, ошибка, мелкий масштаб или
+// показаны не все найденные в области. Если числа совпали, панель не выводим
+const allStatusVisible = computed(
+  () =>
+    isAllTracksMode.value &&
+    (isAllTracksLoading.value ||
+      Boolean(allTracksError.value) ||
+      isAllZoomTooLow.value ||
+      allViewTracks.value.length !== allTracksTotal.value)
+)
 let allHoverTooltip = null
 
 // Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать.
@@ -163,7 +192,8 @@ const {
 } = usePhotos()
 
 // Комментарии: сводка по трекам (числа на фото и точках) и открытая панель
-// обсуждения. Панель — одна на карту: фото, точка маркера или точка на линии
+// обсуждения. Панель — одна на карту: фото открывается лайтбоксом (встроенная
+// панель комментариев, как в 3D), а панель — для точки маркера или точки на линии
 const { summaries: commentSummaries, summaryOf, loadSummary } = useTrackComments()
 const commentPanel = ref(null)
 const commentPanelKey = computed(() => {
@@ -502,6 +532,22 @@ const profileTrack = computed(() => {
   return activeTracks.value.find((track) => track.id === otherTrackId.value) ?? null
 })
 
+// Страница трека живёт по slug; трек без slug открываем по id — сервер сам
+// приведёт адрес к текущему slug
+function trackPageLink(track) {
+  const slug = String(track?.slug ?? '').trim()
+
+  return `/track/${encodeURIComponent(slug || track?.id || '')}`
+}
+
+// Сегменты для графика высоты: в обзоре всех треков линия из bbox без высоты,
+// поэтому график строится только по догруженным точкам выбранного трека
+const profileSegments = computed(() => {
+  if (isAllTracksMode.value) return allSelectedSegments.value
+
+  return profileTrack.value?.segments ?? []
+})
+
 // Цвет маркера на карте при наведении на профиль — тот же, что у линии открытого
 // трека: и свой, и чужой выбранный трек рисуются цветом выбранного трека из настроек
 const profileAccent = computed(() => lineStyles.value.selected.color)
@@ -785,10 +831,10 @@ function photoMarkerIcon(photo) {
 }
 
 function photoPopupContent(photo) {
-  // Клик по фото открывает существующий просмотр (большое фото) с панелью
-  // комментариев: на десктопе она справа, на мобильном снизу
+  // Клик по фото открывает лайтбокс — то же окно, что в 3D-режиме: снимок на
+  // весь экран и комментарии рядом (на десктопе справа, на мобильном снизу)
   const root = buildPhotoPopupContent(photo, {
-    onOpen: openPhotoComments,
+    onOpen: openPhotoLightbox,
     openTitle: 'Открыть фото и комментарии'
   })
 
@@ -805,14 +851,7 @@ function photoPopupContent(photo) {
     editButton.addEventListener('click', () => openPhotoEditor(photo))
     root.append(editButton)
   } else {
-    const link = document.createElement('a')
-
-    link.className = 'track-photo-popup__link'
-    link.href = photo.photoUrl
-    link.target = '_blank'
-    link.rel = 'noopener'
-    link.textContent = 'Открыть фото'
-    root.append(link)
+   
   }
 
   return root
@@ -935,19 +974,17 @@ async function onCommentsChanged() {
   if (target?.trackId) await loadSummary(target.trackId, { force: true })
 }
 
-function openPhotoComments(photo) {
-  const trackId = photo?.trackId || profileTrack.value?.id
-  if (!photo?.id || !trackId) return
+// Фото из попапа маркера: лайтбокс с лентой снимков того же трека (как в 3D)
+// и встроенной панелью комментариев. Попап не закрываем — после закрытия
+// лайтбокса возвращаемся к нему же
+const lightboxPhoto = ref(null)
+const lightboxPhotos = computed(() => photoSequence(mapPhotos.value, lightboxPhoto.value).items)
+
+function openPhotoLightbox(photo) {
+  if (!photo?.id) return
 
   closeLineCommentPopup()
-  map?.closePopup()
-  commentPanel.value = {
-    trackId,
-    targetType: COMMENT_TARGET_PHOTO,
-    photoId: photo.id,
-    photo: { ...photo }
-  }
-  loadSummary(trackId)
+  lightboxPhoto.value = photo
 }
 
 function openPointComments(trackId, point) {
@@ -1495,6 +1532,61 @@ function loadSummaryForPhotos(photos) {
 watch(commentSummaries, renderPhotoMarkers, { flush: 'post' })
 watch(mapPhotos, loadSummaryForPhotos, { flush: 'post' })
 watch(() => profileTrack.value?.id, (id) => { if (id) loadSummary(id) }, { flush: 'post' })
+
+// График высоты в обзоре всех треков: bbox-ответ несёт линию без высоты, поэтому
+// точки выбранного трека догружаем — по ним строятся профиль, набор и сброс
+async function loadAllSelectedSegments(track) {
+  const key = track?.id ? `${track.ownerId ?? ''}:${track.id}` : ''
+  const requestId = ++allSegmentsRequestId
+
+  if (!key) {
+    allSelectedSegments.value = []
+
+    return
+  }
+
+  const cached = allSegmentsCache.get(key)
+  if (cached) {
+    allSelectedSegments.value = cached
+
+    return
+  }
+
+  // Пока грузим другой трек, старые точки не должны попасть на новый график
+  allSelectedSegments.value = []
+
+  try {
+    const segments = await fetchTrackSegments(track.id, track.ownerId || null)
+
+    if (allSegmentsCache.size >= ALL_SEGMENTS_CACHE_LIMIT) {
+      allSegmentsCache.delete(allSegmentsCache.keys().next().value)
+    }
+    allSegmentsCache.set(key, segments)
+    if (requestId !== allSegmentsRequestId) return
+
+    allSelectedSegments.value = segments
+  } catch {
+    // Не догрузилось — график не показываем, линия из bbox на карте осталась
+  }
+}
+
+watch(
+  [isAllTracksMode, allSelectedKey],
+  ([allMode]) => {
+    if (allMode && allSelectedTrack.value) {
+      loadAllSelectedSegments(allSelectedTrack.value)
+
+      return
+    }
+
+    allSegmentsRequestId += 1
+    allSelectedSegments.value = []
+
+    // Вышли из обзора — кэш высот не нужен: трек могли поправить
+    if (!allMode) allSegmentsCache.clear()
+  },
+  { flush: 'post' }
+)
 watch(
   [() => profileTrack.value?.id, openPointMarkers, isHeatMode, isAllTracksMode],
   renderCommentMarkers,
@@ -2120,6 +2212,7 @@ function onFullscreenKeydown(event) {
   if (event.key !== 'Escape' || !isFullscreen.value) return
   if (
     photoEditorPhoto.value ||
+    lightboxPhoto.value ||
     commentPanel.value ||
     editorTrack.value ||
     splitTrackSource.value ||
@@ -2401,8 +2494,9 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Состояние обзора всех треков: загрузка, ошибка с повтором, подсказка
-             приблизить карту и счётчик показанных треков из найденных в области -->
-        <div v-if="isAllTracksMode" class="track-map__all-status">
+             приблизить карту и счётчик показанных треков из найденных в области.
+             Когда показаны все найденные, панель не выводится -->
+        <div v-if="allStatusVisible" class="track-map__all-status">
           <span v-if="isAllTracksLoading">Загружаем треки…</span>
           <template v-else-if="allTracksError">
             <span class="track-map__all-status-error" role="alert">{{ allTracksError }}</span>
@@ -2471,9 +2565,14 @@ onBeforeUnmount(() => {
               <!-- Имя и карандаш — одним блоком: карандаш стоит сразу за названием,
                    а не уезжает к правому краю строки -->
               <span class="track-map__track-head">
-                <span class="track-map__track-name" :title="profileTrack.name">
+                <NuxtLink
+                  class="track-map__track-name"
+                  :to="trackPageLink(profileTrack)"
+                  :title="`Открыть страницу трека ${profileTrack.name}`"
+                  :aria-label="`Открыть страницу трека ${profileTrack.name}`"
+                >
                   {{ profileTrack.name }}
-                </span>
+                </NuxtLink>
                 <NuxtLink
                   v-if="(isAllTracksMode || isOtherUserActive) && profileTrack.ownerName && profileTrack.ownerUsername && !profileTrack.ownerProfileHidden"
                   class="track-map__all-owner"
@@ -2596,13 +2695,14 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Профиль высоты открытого трека — своего или чужого: под картой, с маркером
-               точки на карте. Без загруженных точек графика нет (иначе на миг мелькало бы
-               «нет высоты») -->
+               точки на карте. В обзоре всех треков сегменты — догруженные точки
+               выбранного трека (в bbox-ответе высоты нет). Без загруженных точек графика
+               нет (иначе на миг мелькало бы «нет высоты») -->
           <ElevationProfile
-            v-if="profileTrack && profileTrack.segments?.length"
+            v-if="profileTrack && profileSegments.length"
             ref="profileEl"
             :key="profileTrack.id"
-            :segments="profileTrack.segments"
+            :segments="profileSegments"
             :comment-markers="openPointMarkers"
             @hover="onProfileHover"
             @leave="clearProfileMarker"
@@ -2813,7 +2913,16 @@ onBeforeUnmount(() => {
       />
     </ClientOnly>
 
-    <!-- Панель обсуждения: фото с лентой комментариев или обсуждение точки.
+    <!-- Лайтбокс фото с комментариями рядом — тот же компонент, что в 3D-режиме
+         и на странице трека. Лента — снимки трека открытого фото -->
+    <PhotoLightbox
+      v-if="lightboxPhoto"
+      v-model:photo="lightboxPhoto"
+      :photos="lightboxPhotos"
+      @close="lightboxPhoto = null"
+    />
+
+    <!-- Панель обсуждения точки (маркера или точки на линии).
          Фокус-ловушка и Esc внутри компонента, поэтому в ClientOnly — там есть DOM -->
     <ClientOnly>
       <CommentPanel
@@ -3078,8 +3187,20 @@ onBeforeUnmount(() => {
   font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.track-map__track-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.track-map__track-name:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 
 .track-map__track-rename {

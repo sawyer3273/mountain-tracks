@@ -225,7 +225,8 @@ export function listParticipants(trackId, viewer = null) {
         )
       : null,
     myStatus: normalizeParticipantStatus(myRow?.status),
-    count: approved.length,
+    // Владелец — всегда участник трека: счётчик считает его вместе с подтверждёнными
+    count: approved.length + (ownerRow ? 1 : 0),
     participants: approved.map((row) =>
       participantCard(row, rankKeys.get(row.userId) || '')
     ),

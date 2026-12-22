@@ -283,6 +283,14 @@ const selectedTrack = computed(
   () => tracks.value.find((track) => track.id === selectedId.value) ?? null
 )
 
+// Страница трека живёт по slug; трек без slug открываем по id — сервер сам
+// приведёт адрес к текущему slug
+function trackPageLink(track) {
+  const slug = String(track?.slug ?? '').trim()
+
+  return `/track/${encodeURIComponent(slug || track?.id || '')}`
+}
+
 // Один источник и один FeatureCollection: линии всех треков рисуются тремя слоями.
 // И в «Треках», и в обзоре всех треков цвета из настроек профиля: выбранный трек
 // (один — открытый в списке или ссылкой) цветом выбранного, все остальные —
@@ -733,12 +741,19 @@ function createLabels() {
 
     if (!anchor) continue
 
-    const element = document.createElement('span')
+    const element = document.createElement('button')
 
+    element.type = 'button'
     element.className = 'all-tracks-3d__label'
     // Название приходит от пользователя: только текст, никакой разметки.
     // В обзоре всех треков после названия в скобках стоит автор
     element.textContent = trackLabelText(track, { withOwner: isAllTracksMode.value })
+    // Клик по названию выделяет трек — как клик по самой линии на карте.
+    // stopPropagation: иначе клик дойдёт до карты и снимет выделение
+    element.addEventListener('click', (event) => {
+      event.stopPropagation()
+      selectTrack(track.id)
+    })
 
     const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
       .setLngLat(anchor)
@@ -2263,7 +2278,13 @@ onBeforeUnmount(() => {
             пользователей
           </p>
           <p
-            v-else-if="isAllTracksMode && !isViewLoading && !viewError && tracks.length"
+            v-else-if="
+              isAllTracksMode &&
+              !isViewLoading &&
+              !viewError &&
+              tracks.length &&
+              tracks.length !== viewTotal
+            "
             class="all-tracks-3d__hint"
           >
             Показано {{ tracks.length }} из {{ viewTotal }}
@@ -2303,7 +2324,16 @@ onBeforeUnmount(() => {
           class="all-tracks-3d__card"
           :aria-label="`Трек ${selectedTrack.name}`"
         >
-          <h2 class="all-tracks-3d__card-title">{{ selectedTrack.name }}</h2>
+          <h2 class="all-tracks-3d__card-title">
+            <NuxtLink
+              class="all-tracks-3d__card-title-link"
+              :to="trackPageLink(selectedTrack)"
+              :title="`Открыть страницу трека ${selectedTrack.name}`"
+              :aria-label="`Открыть страницу трека ${selectedTrack.name}`"
+            >
+              {{ selectedTrack.name }}
+            </NuxtLink>
+          </h2>
           <button
             type="button"
             class="all-tracks-3d__button all-tracks-3d__button--compact all-tracks-3d__button--close all-tracks-3d__card-close"
@@ -2969,6 +2999,22 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.all-tracks-3d__card-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.all-tracks-3d__card-title-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.all-tracks-3d__card-title-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
 .all-tracks-3d__stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3087,9 +3133,11 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
-/* Подписи треков на карте создаются в JS: без :global scoped-стили до них не достанут */
+/* Подписи треков на карте создаются в JS: без :global scoped-стили до них не достанут.
+   Это кнопки: клик по названию выделяет трек, как клик по линии */
 :global(.all-tracks-3d__label) {
   padding: 3px 9px;
+  border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   box-shadow: 0 2px 6px color-mix(in srgb, var(--night) 20%, transparent);
@@ -3098,7 +3146,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 :global(.all-tracks-3d__label--active) {

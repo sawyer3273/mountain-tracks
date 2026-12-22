@@ -25,7 +25,8 @@ const trackId = computed(() => props.track?.id ?? '')
 const titleId = computed(() => `participants-title-${trackId.value}`)
 
 const owner = ref(null)
-const count = ref(0)
+// Владелец всегда считается участником: до загрузки счётчика на кнопке уже стоит 1
+const count = ref(props.track?.id ? 1 : 0)
 const myStatus = ref(normalizeParticipantStatus(props.track?.participationStatus))
 const isOwner = ref(false)
 const participants = ref([])
@@ -364,7 +365,7 @@ onBeforeUnmount(() => {
               stroke-linecap="round"
             />
           </svg>
-          Войти, чтобы участвовать
+          Я там был
         </NuxtLink>
       </template>
       <template v-else-if="canJoin">
