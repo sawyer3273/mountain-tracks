@@ -120,6 +120,13 @@
       "when": 1797705000000,
       "tag": "0016_user_badges",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797715000000,
+      "tag": "0017_user_map_style",
+      "breakpoints": true
     }
   ]
 }

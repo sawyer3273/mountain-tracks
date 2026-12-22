@@ -12,11 +12,11 @@ import {
 } from '#shared/utils/trackDate'
 import {
   ALL_TRACKS_MIN_ZOOM,
-  authorColor,
   bboxFromMaplibreBounds,
   trackLabelText
 } from '#shared/utils/trackView'
 import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
+import { mapTrackWidthScale } from '#shared/utils/mapTrackStyle'
 import {
   COMMENT_POINT_SNAP_M,
   COMMENT_TARGET_POINT,
@@ -106,10 +106,6 @@ function routeParam(key) {
 // Адрес плиток высот — тот же, что у 3D-вида одного трека
 const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
 
-// Все треки в 3D — одного цвета: цвет здесь ничего не кодирует, а разные цвета
-// только дробили общий план. Тот же оранжевый, что и у линий на обычной карте
-const TRACK_COLOR = '#d9480f'
-
 const SOURCE_ID = 'all-tracks'
 const GLOW_LAYER_ID = 'all-tracks-glow'
 const CASING_LAYER_ID = 'all-tracks-casing'
@@ -118,7 +114,8 @@ const LINE_LAYERS = [GLOW_LAYER_ID, CASING_LAYER_ID, LINE_LAYER_ID]
 // Ширины и прозрачность: треки должны читаться и на общем плане, когда камера
 // далеко от них. Поэтому линии широкие и почти непрозрачные, светлый ободок
 // отделяет их от пёстрого рельефа, а мягкое свечение цветом трека добавляет
-// контраста на светлых склонах. Выбранный трек толще и ярче
+// контраста на светлых склонах. Выбранный трек толще и ярче.
+// Числа даны для ширины 4 px — остальные значения ширины из профиля их масштабируют
 const GLOW_WIDTH = 16
 const GLOW_WIDTH_ACTIVE = 24
 const GLOW_OPACITY = 0.22
@@ -286,20 +283,25 @@ const selectedTrack = computed(
   () => tracks.value.find((track) => track.id === selectedId.value) ?? null
 )
 
-// Один источник и один FeatureCollection: линии всех треков рисуются двумя слоями.
-// В обзоре всех треков цвет зависит от автора, в обычном режиме — общий оранжевый
+// Один источник и один FeatureCollection: линии всех треков рисуются тремя слоями.
+// И в «Треках», и в обзоре всех треков цвета из настроек профиля: выбранный трек
+// (один — открытый в списке или ссылкой) цветом выбранного, все остальные —
+// цветом «остальных треков»
 const trackFeatures = computed(() => ({
   type: 'FeatureCollection',
-  features: sortedTracks.value.map((track) => ({
-    type: 'Feature',
-    properties: {
-      id: track.id,
-      color: isAllTracksMode.value ? authorColor(track.ownerId) : TRACK_COLOR
-    },
-    geometry: track.lines.length > 1
-      ? { type: 'MultiLineString', coordinates: track.lines }
-      : { type: 'LineString', coordinates: track.lines[0] }
-  }))
+  features: sortedTracks.value.map((track) => {
+    const color = track.id === selectedId.value
+      ? profileMapStyle.value.selectedColor
+      : profileMapStyle.value.otherColor
+
+    return {
+      type: 'Feature',
+      properties: { id: track.id, color },
+      geometry: track.lines.length > 1
+        ? { type: 'MultiLineString', coordinates: track.lines }
+        : { type: 'LineString', coordinates: track.lines[0] }
+    }
+  })
 }))
 
 // Список под картой: поиск по названию виден всегда — короткий список он не портит,
@@ -398,8 +400,9 @@ function formatDate(track) {
 // Калории — общая оценка по метрикам трека и весу из профиля
 const { formatKcal } = useTrackKcal()
 
-// Вес из профиля: без него калории не считаются, и об этом говорит подсказка под списком
-const { weightKg } = useProfile()
+// Вес из профиля: без него калории не считаются, и об этом говорит подсказка под списком.
+// Цвета и ширина линий — тоже из профиля (настройки карты)
+const { weightKg, mapStyle: profileMapStyle } = useProfile()
 
 const selectedKcal = computed(() => formatKcal(selectedTrack.value))
 
@@ -463,17 +466,35 @@ function selectedPoints() {
   return segments.filter((segment) => segment.length > 1).map((segment) => segment.map(([lon, lat]) => [lon, lat])).flat()
 }
 
+// Ширины линий с учётом настройки ширины из профиля: базовые числа заданы для
+// ширины 4 px, поэтому умножаем их на масштаб
+function scaledLineWidths() {
+  const scale = mapTrackWidthScale(profileMapStyle.value.width)
+
+  return {
+    glow: GLOW_WIDTH * scale,
+    glowActive: GLOW_WIDTH_ACTIVE * scale,
+    casing: CASING_WIDTH * scale,
+    casingActive: CASING_WIDTH_ACTIVE * scale,
+    line: LINE_WIDTH * scale,
+    lineActive: LINE_WIDTH_ACTIVE * scale
+  }
+}
+
 // Выделение: выбранный трек толще и ярче, остальные полупрозрачные
 function applySelection() {
   if (!map?.getLayer(LINE_LAYER_ID)) return
 
+  // Цвет выбранного трека хранится в свойствах фич — обновляем данные источника
+  map.getSource(SOURCE_ID)?.setData(trackFeatures.value)
+  const widths = scaledLineWidths()
   const isSelected = ['==', ['get', 'id'], selectedId.value ?? '']
 
-  map.setPaintProperty(GLOW_LAYER_ID, 'line-width', ['case', isSelected, GLOW_WIDTH_ACTIVE, GLOW_WIDTH])
+  map.setPaintProperty(GLOW_LAYER_ID, 'line-width', ['case', isSelected, widths.glowActive, widths.glow])
   map.setPaintProperty(GLOW_LAYER_ID, 'line-opacity', ['case', isSelected, GLOW_OPACITY_ACTIVE, GLOW_OPACITY])
-  map.setPaintProperty(CASING_LAYER_ID, 'line-width', ['case', isSelected, CASING_WIDTH_ACTIVE, CASING_WIDTH])
+  map.setPaintProperty(CASING_LAYER_ID, 'line-width', ['case', isSelected, widths.casingActive, widths.casing])
   map.setPaintProperty(CASING_LAYER_ID, 'line-opacity', ['case', isSelected, 1, CASING_OPACITY])
-  map.setPaintProperty(LINE_LAYER_ID, 'line-width', ['case', isSelected, LINE_WIDTH_ACTIVE, LINE_WIDTH])
+  map.setPaintProperty(LINE_LAYER_ID, 'line-width', ['case', isSelected, widths.lineActive, widths.line])
   map.setPaintProperty(LINE_LAYER_ID, 'line-opacity', ['case', isSelected, 1, LINE_OPACITY])
   updateLabels()
 }
@@ -1434,6 +1455,8 @@ async function toggleFlight() {
 
 // Стиль 3D-карты: общая основа (OSM, высоты, тени, небо) плюс линии всех треков
 function mapStyle() {
+  const widths = scaledLineWidths()
+
   return map3dStyle({
     elevationUrl: ELEVATION_URL,
     withFlightCursor: true,
@@ -1448,7 +1471,7 @@ function mapStyle() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': GLOW_WIDTH,
+          'line-width': widths.glow,
           'line-opacity': GLOW_OPACITY,
           'line-blur': 4
         }
@@ -1461,7 +1484,7 @@ function mapStyle() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#ffffff',
-          'line-width': CASING_WIDTH,
+          'line-width': widths.casing,
           'line-opacity': CASING_OPACITY
         }
       },
@@ -1472,7 +1495,7 @@ function mapStyle() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': LINE_WIDTH,
+          'line-width': widths.line,
           'line-opacity': LINE_OPACITY
         }
       }
@@ -1654,7 +1677,7 @@ async function reloadOverview() {
 function applyTracks({ fit = true } = {}) {
   if (!map || !map.getSource(SOURCE_ID)) return
 
-  map.getSource(SOURCE_ID).setData(trackFeatures.value)
+  // Данные источника обновляет applySelection: цвет выбранного трека лежит в фичах
   createLabels()
   applySelection()
 
@@ -1956,6 +1979,17 @@ watch(viewTracks, (list) => {
 })
 
 watch(isAllTracksMode, onAllTracksModeChange, { flush: 'post' })
+
+// Поменяли цвета или ширину линий в настройках профиля — обновляем цвета фич и стили
+watch(
+  () => [
+    profileMapStyle.value.selectedColor,
+    profileMapStyle.value.otherColor,
+    profileMapStyle.value.width
+  ],
+  () => applySelection(),
+  { flush: 'post' }
+)
 
 // Адрес поправили вручную или вернулись кнопкой «назад» — открываем трек оттуда.
 // Ссылка на трек или владельца главнее обзора всех треков: выходим из него, а

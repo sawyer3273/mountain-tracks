@@ -13,6 +13,7 @@ const STATUS_CODES = {
   'bad-visibility': 400,
   'bad-toggle': 400,
   'bad-privacy': 400,
+  'bad-map-style': 400,
   'bad-username': 400,
   'username-taken': 409
 }

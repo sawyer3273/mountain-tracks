@@ -2,6 +2,7 @@
 // Лёгкая карта публичного профиля: только линии публичных треков, без загрузки,
 // редактирования, фото и панели списка. Leaflet подключается на клиенте динамически
 import 'leaflet/dist/leaflet.css'
+import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
 
 const props = defineProps({
   username: { type: String, required: true },
@@ -20,6 +21,11 @@ let tracksBounds = null
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+
+// Линии на карте профиля — из настроек смотрящего. Выбранного трека здесь нет,
+// поэтому все линии — цветом «остальных треков»
+const { mapStyle } = useProfile()
+const trackLine = computed(() => mapTrackLineStyles(mapStyle.value).other)
 
 function lineBounds(lines) {
   let minLat = Infinity
@@ -82,7 +88,7 @@ onMounted(async () => {
 
         lines.push(points)
         leaflet
-          .polyline(points, { color: '#d9480f', weight: 3, opacity: 0.85 })
+          .polyline(points, trackLine.value)
           .bindTooltip(track.name || 'Без названия', { sticky: true })
           .addTo(map)
       }

@@ -5,6 +5,7 @@
 // Библиотека грузится динамически в onMounted, поэтому компонент работает только
 // на клиенте под <ClientOnly>
 import 'leaflet/dist/leaflet.css'
+import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
 import {
   photoMarkerIcon as buildPhotoMarkerIcon,
   photoPopupContent as buildPhotoPopupContent
@@ -29,11 +30,16 @@ const activePhoto = ref(null)
 // Показывать ли фото на карте: общий с /map выбор, запоминается в localStorage
 const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
 
+// Цвет и ширина линии — из настроек профиля смотрящего: тот же выбор, что на /map
+const { mapStyle } = useProfile()
+const trackLine = computed(() => mapTrackLineStyles(mapStyle.value).selected)
+
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-const TRACK_COLOR = '#ff4d00'
 const CASING_COLOR = '#ffffff'
+// Белая обводка шире линии на 3 px, как у 3D-вида трека
+const CASING_EXTRA_WIDTH = 3
 const FIT_PADDING = [24, 24]
 
 let map = null
@@ -74,8 +80,16 @@ function drawTrack() {
 
     if (latLngs.length < 2) continue
 
-    L.polyline(latLngs, { color: CASING_COLOR, weight: 7, opacity: 0.9 }).addTo(layerGroup)
-    L.polyline(latLngs, { color: TRACK_COLOR, weight: 4, opacity: 0.95 }).addTo(layerGroup)
+    L.polyline(latLngs, {
+      color: CASING_COLOR,
+      weight: trackLine.value.weight + CASING_EXTRA_WIDTH,
+      opacity: 0.9
+    }).addTo(layerGroup)
+    L.polyline(latLngs, {
+      color: trackLine.value.color,
+      weight: trackLine.value.weight,
+      opacity: 0.95
+    }).addTo(layerGroup)
     for (const point of latLngs) allPoints.push(point)
   }
 
@@ -189,7 +203,7 @@ onMounted(async () => {
 })
 
 // Точка под курсором профиля высоты: тот же маркер, что и на большой карте, —
-// белая заливка и оранжевая обводка в цвет линии графика
+// белая заливка и обводка в цвет линии трека
 function showPoint(point) {
   if (!map || !leaflet) return
 
@@ -212,7 +226,7 @@ function showPoint(point) {
   hoverMarker = leaflet
     .circleMarker(latLng, {
       radius: 7,
-      color: '#d9480f',
+      color: trackLine.value.color,
       weight: 3,
       fillColor: '#ffffff',
       fillOpacity: 1,

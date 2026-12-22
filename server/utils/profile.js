@@ -11,6 +11,13 @@ import {
 } from '#shared/utils/publicProfile'
 import { parseFriendsPrivacyInput } from '#shared/utils/friends'
 import {
+  MAP_COLOR_INVALID_MESSAGE,
+  MAP_TRACK_WIDTH_INVALID_MESSAGE,
+  isValidMapColor,
+  normalizeMapColor,
+  parseMapTrackWidth
+} from '#shared/utils/mapTrackStyle'
+import {
   db,
   findUserById,
   isUsernameTaken,
@@ -243,6 +250,23 @@ export function updateOwnProfile(user, input) {
   const privacy = parseFriendsPrivacyInput(input)
   if (!privacy.ok) return { status: privacy.status, message: privacy.message }
   Object.assign(patch, privacy.patch)
+
+  // Оформление линий треков на карте: сервер повторяет проверки формы
+  for (const key of ['mapSelectedColor', 'mapOtherColor']) {
+    if (!has(key)) continue
+    if (!isValidMapColor(input[key])) {
+      return { status: 'bad-map-style', message: MAP_COLOR_INVALID_MESSAGE }
+    }
+    patch[key] = normalizeMapColor(input[key])
+  }
+
+  if (has('mapTrackWidth')) {
+    const width = parseMapTrackWidth(input.mapTrackWidth)
+    if (Number.isNaN(width)) {
+      return { status: 'bad-map-style', message: MAP_TRACK_WIDTH_INVALID_MESSAGE }
+    }
+    patch.mapTrackWidth = width
+  }
 
   let usernameChanged = false
 

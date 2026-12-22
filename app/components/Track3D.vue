@@ -5,6 +5,7 @@
 // «все треки в 3D», поэтому здесь остаётся только своё — линии трека и окно.
 // MapLibre грузится динамически в onMounted: в серверный бандл и в основную
 // Leaflet-карту он не попадает, окно создаётся только на клиенте.
+import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
 import {
   COMMENT_POINT_SNAP_M,
   COMMENT_TARGET_POINT,
@@ -43,11 +44,13 @@ const config = useRuntimeConfig()
 
 // Адрес плиток высот — из runtimeConfig (по умолчанию Terrarium)
 const ELEVATION_URL = elevationTilesUrl(config.public.elevationTilesUrl)
-// Трек: яркая линия с белой обводкой снизу — читается на любом рельефе
-const TRACK_COLOR = '#ff4d00'
-const TRACK_WIDTH = 4
+// Трек: яркая линия с белой обводкой снизу — читается на любом рельефе.
+// Цвет и ширина линии — из настроек профиля смотрящего
+const { mapStyle: profileMapStyle } = useProfile()
+const trackLine = computed(() => mapTrackLineStyles(profileMapStyle.value).selected)
 const CASING_COLOR = '#ffffff'
-const CASING_WIDTH = 7
+// Белая обводка шире линии на 3 px
+const CASING_EXTRA_WIDTH = 3
 const START_COLOR = '#2f9e44'
 const FINISH_COLOR = '#e03131'
 
@@ -598,14 +601,18 @@ function mapStyle() {
         type: 'line',
         source: 'track',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': CASING_COLOR, 'line-width': CASING_WIDTH, 'line-opacity': 0.9 }
+        paint: {
+          'line-color': CASING_COLOR,
+          'line-width': trackLine.value.weight + CASING_EXTRA_WIDTH,
+          'line-opacity': 0.9
+        }
       },
       {
         id: 'track-line',
         type: 'line',
         source: 'track',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': TRACK_COLOR, 'line-width': TRACK_WIDTH }
+        paint: { 'line-color': trackLine.value.color, 'line-width': trackLine.value.weight }
       },
       {
         id: 'track-start',

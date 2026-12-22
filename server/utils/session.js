@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createError, deleteCookie, getCookie, getRequestURL, setCookie } from 'h3'
 import { eq } from 'drizzle-orm'
 import { profileWeightKg } from '#shared/utils/profile'
+import { profileMapStyle } from '#shared/utils/mapTrackStyle'
 import { normalizeProfileVisibility, normalizeUsername, parseProfileLinks } from '#shared/utils/publicProfile'
 import { privacySettingsFromUser } from '#shared/utils/friends'
 import { isAdminUser } from './admins'
@@ -145,6 +146,7 @@ export function toOwnUser(user) {
   // «Создать виджет» и ссылка на /admin. Само решение всё равно принимает сервер
   const plan = planInfo(user)
   const friendTotals = friendsCounts(user.id)
+  const mapStyle = profileMapStyle(user)
 
   return {
     ...publicUser,
@@ -160,6 +162,10 @@ export function toOwnUser(user) {
     })),
     // Вес необязателен: без него калории в карточках треков не считаются
     weightKg: profileWeightKg(user.weightKg),
+    // Оформление линий треков на карте — с подставленными значениями по умолчанию
+    mapSelectedColor: mapStyle.selectedColor,
+    mapOtherColor: mapStyle.otherColor,
+    mapTrackWidth: mapStyle.width,
     plan: plan.plan,
     planUntil: plan.planUntil,
     // Платный план активен: можно создавать виджеты для встраивания

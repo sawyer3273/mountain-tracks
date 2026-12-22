@@ -29,6 +29,12 @@ export const users = sqliteTable(
     // разрешает сколько угодно NULL, но не две одинаковые строки
     email: text('email'),
     weightKg: real('weight_kg'),
+    // Оформление линий треков на карте: цвет выбранного трека, цвет остальных
+    // треков (hex #rrggbb) и ширина линии в px. null — значения по умолчанию из
+    // shared/utils/mapTrackStyle.js
+    mapSelectedColor: text('map_selected_color'),
+    mapOtherColor: text('map_other_color'),
+    mapTrackWidth: integer('map_track_width'),
     // Тариф: free — виджеты недоступны, paid — можно создавать виджеты для
     // встраивания на сайты туроператоров. planUntil — до какого момента действует
     // платный план (ISO UTC); null — бессрочно, пока админ не снимет

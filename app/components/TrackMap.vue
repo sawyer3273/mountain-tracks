@@ -15,11 +15,11 @@ import {
 } from '#shared/utils/comments'
 import {
   ALL_TRACKS_MIN_ZOOM,
-  authorColor,
   bboxFromLeafletBounds,
   trackLabelText
 } from '#shared/utils/trackView'
 import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
+import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useAllTracksMode } from '~/composables/useAllTracksMode'
 import { useMapHandoff } from '~/composables/useMapHandoff'
@@ -46,20 +46,13 @@ const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
-const TRACK_STYLE = { color: '#d9480f', weight: 4, opacity: 0.9 }
-// Остальные свои треки — того же цвета, что и выбранный: они отличаются только толщиной.
-// Линии лежат в одном SVG-слое, поэтому выбранный трек добавляем на карту последним
-const OWN_MUTED_STYLE = { ...TRACK_STYLE, weight: 2 }
-// Треки пользователя из блока справа рисуем другим цветом, чтобы не путать со своими
-const OTHER_TRACK_STYLE = { color: '#2b6cb0', weight: 3, opacity: 0.85 }
-// Открытый чужой трек (клик в списке справа) — толще остальных треков того же
-// пользователя: только у него есть график высоты, и его линия подсвечивает точку
-const OTHER_FOCUSED_STYLE = { ...OTHER_TRACK_STYLE, weight: 5, opacity: 0.95 }
+// Цвета и ширина линий задаются в настройках профиля (shared/utils/mapTrackStyle.js):
+// у выбранного трека своя линия, остальные тоньше и другого цвета. Линии лежат в
+// одном SVG-слое, поэтому выбранный трек добавляем на карту последним
 const FIT_PADDING = [24, 24]
-// Точка на линии трека под курсором графика высоты
+// Точка на линии трека под курсором графика высоты: цвет обводки — как у линии трека
 const PROFILE_POINT_STYLE = {
   radius: 7,
-  color: '#d9480f',
   weight: 3,
   fillColor: '#ffffff',
   fillOpacity: 1
@@ -153,8 +146,10 @@ const allSelectedTrack = computed(
 )
 let allHoverTooltip = null
 
-// Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать
-const { weightKg } = useProfile()
+// Вес из профиля: без него калории не показываем, а вместо них предлагаем его указать.
+// Заодно цвета и ширина линий треков — их пользователь меняет в настройках профиля
+const { weightKg, mapStyle } = useProfile()
+const lineStyles = computed(() => mapTrackLineStyles(mapStyle.value))
 
 // Фотографии: на карте — снимки всех треков того, чьи треки открыты (свои или
 // выбранного человека), под статистикой — фото открытого своего трека.
@@ -507,14 +502,9 @@ const profileTrack = computed(() => {
   return activeTracks.value.find((track) => track.id === otherTrackId.value) ?? null
 })
 
-// Цвет маркера на карте при наведении на профиль — тот же, что у линии трека
-const profileAccent = computed(() => {
-  if (isAllTracksMode.value) {
-    return allSelectedTrack.value ? authorColor(allSelectedTrack.value.ownerId) : TRACK_STYLE.color
-  }
-
-  return isOtherUserActive.value ? OTHER_TRACK_STYLE.color : TRACK_STYLE.color
-})
+// Цвет маркера на карте при наведении на профиль — тот же, что у линии открытого
+// трека: и свой, и чужой выбранный трек рисуются цветом выбранного трека из настроек
+const profileAccent = computed(() => lineStyles.value.selected.color)
 
 // Курсор на графике высоты: на карте показываем, где это место на треке.
 // Карты ещё нет (или трек уже не открыт) — маркер просто убираем
@@ -1281,11 +1271,11 @@ function clearLayers() {
 // Какие треки сейчас на карте: все свои (выбранный помечен active) и/или все треки
 // пользователя из блока справа. По этому списку строятся и линии, и подписи
 function drawnTracks() {
-  // Все треки в видимой области: чужие, только для просмотра
+  // Все треки в видимой области: чужие, только для просмотра. Выбранный трек один —
+  // тот, что открыт в списке или ссылкой, он рисуется цветом выбранного трека
   if (isAllTracksMode.value) {
     return allViewTracks.value.map((track) => ({
       track,
-      own: false,
       all: true,
       active: track.id === allTrackId.value
     }))
@@ -1294,12 +1284,11 @@ function drawnTracks() {
   const list = []
 
   // Свои треки рисуем, только если на карте не показывают другого пользователя:
-  // выбранный — толстой линией поверх остальных, остальные — тонкими того же цвета
+  // выбранный — цветом выбранного трека и толще, остальные — цветом «остальных»
   if (!isOtherUserActive.value) {
     for (const track of tracks.value) {
       list.push({
         track,
-        own: true,
         // Выбранный трек подписан всегда, независимо от масштаба
         active: track.id === selectedId.value
       })
@@ -1310,7 +1299,6 @@ function drawnTracks() {
   for (const track of activeTracks.value) {
     list.push({
       track,
-      own: false,
       // Активный чужой трек — тот, к которому приблизили карту кликом в списке
       active: track.id === otherTrackId.value
     })
@@ -1394,17 +1382,17 @@ function renderTracks() {
   const entries = drawnTrackEntries()
   if (!entries.length) return
 
-  // Обзор всех треков: цвет по автору, выбранный трек толще и поверх остальных.
+  // Обзор всех треков: цвета из настроек профиля — выбранный трек (один) цветом
+  // выбранного и толще, все остальные цветом «остальных».
   // Карту здесь не приближаем: видимую область задаёт пользователь, а не список
   if (isAllTracksMode.value) {
+    const allTrackStyle = (entry) =>
+      entry.active ? lineStyles.value.selected : lineStyles.value.other
+
     for (const entry of entries) {
       if (entry.active) continue
 
-      addTrackLine(
-        entry,
-        { color: authorColor(entry.track.ownerId), weight: 3, opacity: 0.78 },
-        allTrackHoverHandlers(entry)
-      )
+      addTrackLine(entry, allTrackStyle(entry), allTrackHoverHandlers(entry))
     }
 
     for (const entry of entries) {
@@ -1412,7 +1400,7 @@ function renderTracks() {
 
       addTrackLine(
         entry,
-        { color: authorColor(entry.track.ownerId), weight: 6, opacity: 0.95 },
+        allTrackStyle(entry),
         { ...allTrackHoverHandlers(entry), ...profileLineHandlers() }
       )
     }
@@ -1424,24 +1412,14 @@ function renderTracks() {
     return
   }
 
-  const mutedEntries = []
-  const ownEntries = []
   const otherEntries = []
-  // Линии открытого чужого трека (ссылка или клик в списке): карта должна показывать его
-  const focusedOtherEntries = []
+  // Выбранный трек — один: он рисуется последним и ложится сверху остальных
+  const selectedEntries = []
   const labelled = new Set()
 
   for (const entry of entries) {
-    if (entry.own) {
-      // Выбранный трек собираем отдельно: он рисуется последним и ложится сверху
-      if (entry.active) ownEntries.push(entry)
-      else mutedEntries.push(entry)
-    } else if (entry.active) {
-      // Открытый чужой трек тоже отдельно: у него график высоты и своя толщина линии
-      focusedOtherEntries.push(entry)
-    } else {
-      otherEntries.push(entry)
-    }
+    if (entry.active) selectedEntries.push(entry)
+    else otherEntries.push(entry)
 
     // Свои треки можно открыть и из блока справа — тогда трек попадает в список дважды,
     // а подпись на него нужна одна
@@ -1451,23 +1429,16 @@ function renderTracks() {
     addLabel(entry)
   }
 
-  // Порядок добавления задаёт порядок в SVG: остальные свои — внизу, выбранный — сверху
-  for (const entry of mutedEntries) addTrackLine(entry, OWN_MUTED_STYLE)
-
-  for (const entry of otherEntries) addTrackLine(entry, OTHER_TRACK_STYLE)
-
-  // Открытый чужой трек — поверх остальных треков пользователя, с графиком высоты:
-  // по наведению на его линию график подсвечивает соответствующую точку
-  for (const entry of focusedOtherEntries) {
-    addTrackLine(entry, OTHER_FOCUSED_STYLE, profileLineHandlers())
-  }
+  // Порядок добавления задаёт порядок в SVG: остальные треки — внизу, выбранный — сверху
+  for (const entry of otherEntries) addTrackLine(entry, lineStyles.value.other)
 
   // У выбранного трека есть график высоты — по наведению на его линию график
   // подсвечивает соответствующую точку
-  for (const entry of ownEntries) addTrackLine(entry, TRACK_STYLE, profileLineHandlers())
+  for (const entry of selectedEntries) {
+    addTrackLine(entry, lineStyles.value.selected, profileLineHandlers())
+  }
 
-  const ownSegments = segmentsOf(ownEntries)
-  const focusedOtherSegments = segmentsOf(focusedOtherEntries)
+  const selectedSegments = segmentsOf(selectedEntries)
 
   // Все нарисованные отрезки: по ним карта вписывает треки целиком
   const lines = segmentsOf(entries)
@@ -1476,11 +1447,7 @@ function renderTracks() {
   // кликом или ссылкой. Если открытого трека нет — вписываем в карту все линии.
   // Правило одинаковое для любой перерисовки: иначе повторная загрузка списков
   // отменила бы приближение, которое просили кликом или ссылкой
-  const target = ownSegments.length
-    ? ownSegments
-    : focusedOtherSegments.length
-      ? focusedOtherSegments
-      : lines
+  const target = selectedSegments.length ? selectedSegments : lines
 
   fitBoundsNow(leaflet.latLngBounds(target.flat()))
 }
@@ -1498,6 +1465,8 @@ watch(otherTrackId, renderTracks, { flush: 'post' })
 // Пришли треки всех пользователей в видимой области или сменился открытый из них
 watch(allViewTracks, renderTracks, { flush: 'post' })
 watch(allTrackId, renderTracks, { flush: 'post' })
+// Поменяли цвета или ширину линий в настройках профиля — перерисовываем линии
+watch(lineStyles, renderTracks, { flush: 'post' })
 watch(allViewTracks, updateHeatLayer, { flush: 'post' })
 // Трек из прежней области остался открытым, а в новой его нет — снимаем выделение
 watch(allViewTracks, (list) => {

@@ -29,6 +29,18 @@ import {
   FRIEND_PRIVACY_LABELS
 } from '#shared/utils/friends'
 import { badgeRankColor } from '#shared/utils/badges'
+import {
+  MAP_COLOR_INVALID_MESSAGE,
+  MAP_TRACK_OTHER_COLOR_DEFAULT,
+  MAP_TRACK_SELECTED_COLOR_DEFAULT,
+  MAP_TRACK_WIDTH_DEFAULT,
+  MAP_TRACK_WIDTH_INVALID_MESSAGE,
+  MAP_TRACK_WIDTH_MAX,
+  MAP_TRACK_WIDTH_MIN,
+  isValidMapColor,
+  parseMapTrackWidth,
+  profileMapStyle
+} from '#shared/utils/mapTrackStyle'
 
 usePageSeo({
   title: 'Настройки профиля — Трекаем',
@@ -76,7 +88,10 @@ const form = reactive({
   friendsVisibility: 'all',
   showFriendsCount: true,
   companionsVisibility: 'all',
-  showInCompanions: true
+  showInCompanions: true,
+  mapSelectedColor: MAP_TRACK_SELECTED_COLOR_DEFAULT,
+  mapOtherColor: MAP_TRACK_OTHER_COLOR_DEFAULT,
+  mapTrackWidth: MAP_TRACK_WIDTH_DEFAULT
 })
 const links = ref([])
 
@@ -95,6 +110,10 @@ function fillForm(source) {
   form.showFriendsCount = source.showFriendsCount !== false
   form.companionsVisibility = source.companionsVisibility || 'all'
   form.showInCompanions = source.showInCompanions !== false
+  const mapStyle = profileMapStyle(source)
+  form.mapSelectedColor = mapStyle.selectedColor
+  form.mapOtherColor = mapStyle.otherColor
+  form.mapTrackWidth = mapStyle.width
   links.value = (Array.isArray(source.links) ? source.links : []).map((link) => ({
     kind: link.kind || 'website',
     url: link.url || ''
@@ -171,6 +190,15 @@ function removeLink(index) {
 const nameError = computed(() => (form.name.trim().length > 80 ? 'Имя: не больше 80 символов' : ''))
 const bioError = computed(() => (form.bio.trim().length > BIO_MAX_LENGTH ? `О себе: не больше ${BIO_MAX_LENGTH} символов` : ''))
 const regionError = computed(() => (form.region.trim().length > 120 ? 'Регион: не больше 120 символов' : ''))
+const mapSelectedColorError = computed(() =>
+  isValidMapColor(form.mapSelectedColor) ? '' : MAP_COLOR_INVALID_MESSAGE
+)
+const mapOtherColorError = computed(() =>
+  isValidMapColor(form.mapOtherColor) ? '' : MAP_COLOR_INVALID_MESSAGE
+)
+const mapWidthError = computed(() =>
+  Number.isNaN(parseMapTrackWidth(form.mapTrackWidth)) ? MAP_TRACK_WIDTH_INVALID_MESSAGE : ''
+)
 const isSaving = ref(false)
 const saveError = ref('')
 const saveMessage = ref('')
@@ -191,6 +219,11 @@ async function save() {
   }
   if (nameError.value || bioError.value || regionError.value) {
     saveError.value = nameError.value || bioError.value || regionError.value
+    return
+  }
+  if (mapSelectedColorError.value || mapOtherColorError.value || mapWidthError.value) {
+    saveError.value =
+      mapSelectedColorError.value || mapOtherColorError.value || mapWidthError.value
     return
   }
 
@@ -219,7 +252,10 @@ async function save() {
         friendsVisibility: form.friendsVisibility,
         showFriendsCount: form.showFriendsCount,
         companionsVisibility: form.companionsVisibility,
-        showInCompanions: form.showInCompanions
+        showInCompanions: form.showInCompanions,
+        mapSelectedColor: form.mapSelectedColor,
+        mapOtherColor: form.mapOtherColor,
+        mapTrackWidth: Number(form.mapTrackWidth)
       }
     })
     await refresh()
@@ -914,6 +950,75 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
+        <section class="settings-card" aria-labelledby="settings-map-title">
+          <h2 id="settings-map-title" class="settings-card__title">Карта</h2>
+          <p class="settings-hint">
+            Цвета и ширина линий треков на картах: выбранный трек — один, тот, что
+            открыт в списке, кликом по линии или ссылкой, — рисуется цветом выбранного
+            трека и толще, все остальные треки подряд, свои и чужие, — цветом
+            «остальных треков». Действует и в режиме «Треки», и в обзоре «Все треки»,
+            в 2D и в 3D.
+          </p>
+
+          <div class="settings-map-style">
+            <label class="settings-field">
+              <span class="settings-label">Цвет выбранного трека</span>
+              <input
+                v-model="form.mapSelectedColor"
+                class="settings-color"
+                :class="{ 'settings-input--invalid': mapSelectedColorError }"
+                type="color"
+                name="mapSelectedColor"
+                :aria-invalid="Boolean(mapSelectedColorError)"
+                :disabled="isSaving"
+              />
+              <span v-if="mapSelectedColorError" class="settings-error" role="alert">
+                {{ mapSelectedColorError }}
+              </span>
+            </label>
+
+            <label class="settings-field">
+              <span class="settings-label">Цвет остальных треков</span>
+              <input
+                v-model="form.mapOtherColor"
+                class="settings-color"
+                :class="{ 'settings-input--invalid': mapOtherColorError }"
+                type="color"
+                name="mapOtherColor"
+                :aria-invalid="Boolean(mapOtherColorError)"
+                :disabled="isSaving"
+              />
+              <span v-if="mapOtherColorError" class="settings-error" role="alert">
+                {{ mapOtherColorError }}
+              </span>
+            </label>
+
+            <label class="settings-field">
+              <span class="settings-label">Ширина линии, px</span>
+              <input
+                v-model.number="form.mapTrackWidth"
+                class="settings-input"
+                :class="{ 'settings-input--invalid': mapWidthError }"
+                type="number"
+                name="mapTrackWidth"
+                inputmode="numeric"
+                :min="MAP_TRACK_WIDTH_MIN"
+                :max="MAP_TRACK_WIDTH_MAX"
+                step="1"
+                :aria-invalid="Boolean(mapWidthError)"
+                :aria-describedby="mapWidthError ? 'settings-map-width-error' : 'settings-map-width-rule'"
+                :disabled="isSaving"
+              />
+              <span v-if="mapWidthError" id="settings-map-width-error" class="settings-error" role="alert">
+                {{ mapWidthError }}
+              </span>
+              <span v-else id="settings-map-width-rule" class="settings-rule">
+                Целое число от {{ MAP_TRACK_WIDTH_MIN }} до {{ MAP_TRACK_WIDTH_MAX }} px
+              </span>
+            </label>
+          </div>
+        </section>
+
         <p v-if="saveError" class="settings-error" role="alert">{{ saveError }}</p>
         <p v-if="saveMessage" class="settings-success" role="status">{{ saveMessage }}</p>
 
@@ -1295,6 +1400,38 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   margin-top: 4px;
+}
+
+/* Цвета и ширина линий треков: три поля в ряд, на узком экране — столбцом */
+.settings-map-style {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.settings-map-style .settings-field {
+  margin-bottom: 0;
+}
+
+.settings-color {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.settings-color:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-color:disabled {
+  cursor: progress;
+  opacity: 0.6;
 }
 
 .settings-toggle {
