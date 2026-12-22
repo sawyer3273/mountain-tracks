@@ -367,7 +367,10 @@ async function submit() {
       <NuxtLink v-if="mode === 'login'" class="login__link" to="/forgot-password">
         Забыли пароль?
       </NuxtLink>
+      <p>
+
       <NuxtLink class="login__link" to="/map">← К карте</NuxtLink>
+      </p>
     </section>
   
   </main>
