@@ -1195,18 +1195,6 @@ watch(boxSelection, renderBoxSelection)
           </button>
         </div>
 
-        <button
-          v-if="!isCreating"
-          type="button"
-          class="track-editor__button"
-          :class="{ 'is-active': isCoverPanelOpen }"
-          :aria-expanded="isCoverPanelOpen"
-          aria-controls="track-editor-cover-panel"
-          :disabled="isBusy"
-          @click="isCoverPanelOpen = !isCoverPanelOpen"
-        >
-          Обложка
-        </button>
 
         <button
           v-if="hasOriginal"

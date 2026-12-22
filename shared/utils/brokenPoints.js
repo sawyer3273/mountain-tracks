@@ -10,8 +10,12 @@
 export const DEFAULT_MAX_SPEED_MPS = 15
 // Порог скачка между соседними точками, м
 export const DEFAULT_MAX_JUMP_M = 300
-// Длина группы выбросов: РЭБ обычно «уводит» не одну точку, а десятки подряд
-export const MAX_BROKEN_GROUP_LENGTH = 50
+// Длина группы выбросов: РЭБ обычно «уводит» не одну точку, а десятки подряд,
+// а то и сотни (в реальных треках встречались группы по 150+ точек)
+export const MAX_BROKEN_GROUP_LENGTH = 1000
+// Сколько проходов делаем по сегменту: каждый следующий нужен, чтобы найти
+// выбросы, которые стали видны после удаления предыдущих
+const MAX_BROKEN_PASSES = 10
 
 // Одиночный выброс: расстояние между соседями меньше трети суммы двух отрезков
 const SPIKE_RATIO = 1 / 3
@@ -90,7 +94,9 @@ function markFastRuns(points, edges, maxSpeedMps, maxJumpM) {
 
   while (index < edges.length) {
     const speed = edges[index].speed
-    const fast = speed !== null && speed > maxSpeedMps
+    // Скачок не может быть частью быстрого участка: машина и велосипед едут
+    // непрерывно, поэтому длинный отрезок разрывает участок на части
+    const fast = speed !== null && speed > maxSpeedMps && edges[index].distance <= maxJumpM
 
     if (!fast) {
       index += 1
@@ -100,8 +106,9 @@ function markFastRuns(points, edges, maxSpeedMps, maxJumpM) {
     let end = index
 
     while (end + 1 < edges.length) {
-      const nextSpeed = edges[end + 1].speed
-      if (nextSpeed === null || nextSpeed <= maxSpeedMps) break
+      const nextEdge = edges[end + 1]
+      if (nextEdge.speed === null || nextEdge.speed <= maxSpeedMps) break
+      if (nextEdge.distance > maxJumpM) break
 
       end += 1
     }
@@ -160,11 +167,44 @@ function toTrackPoint(value) {
 // Точки можно передавать и массивами [lon, lat, ele, time], и объектами { lon, lat }
 export function findBrokenPointsInSegment(points, options = {}) {
   const list = (Array.isArray(points) ? points : []).map(toTrackPoint)
-  const count = list.length
 
-  if (count < 3) return []
+  if (list.length < 3) return []
 
   const { maxSpeedMps, maxJumpM } = normalizeBrokenOptions(options)
+
+  // Выбросы часто идут связкой, и после удаления одной группы соседний выброс
+  // становится одиночным: проходим сегмент, пока находятся новые точки. Номера
+  // возвращаются исходные — по ним редактор удаляет точки одним действием
+  const broken = new Set()
+  let alive = list.map((_, index) => index)
+
+  for (let pass = 0; pass < MAX_BROKEN_PASSES; pass += 1) {
+    const found = findBrokenIndices(
+      alive.map((index) => list[index]),
+      maxSpeedMps,
+      maxJumpM,
+      // Края трека проверяем только на первом проходе: после удаления крайней
+      // точки «краем» становится обычная точка трека, и её трогать нельзя
+      pass === 0
+    )
+
+    if (!found.length) break
+
+    const removed = new Set(found)
+
+    for (const index of found) broken.add(alive[index])
+
+    alive = alive.filter((_, index) => !removed.has(index))
+
+    if (alive.length < 3) break
+  }
+
+  return [...broken].sort((a, b) => a - b)
+}
+
+// Один проход по сегменту: индексы найденных выбросов (0-based)
+function findBrokenIndices(list, maxSpeedMps, maxJumpM, withEnds) {
+  const count = list.length
   const edges = measureEdges(list)
   const long = edges.map((edge) => edge.distance > maxJumpM)
   const fast = edges.map((edge) => edge.speed !== null && edge.speed > maxSpeedMps)
@@ -192,9 +232,12 @@ export function findBrokenPointsInSegment(points, options = {}) {
     broken.add(index)
   }
 
-  // (б) Группы выбросов: резкий скачок в сторону, до 50 точек вне трека и
-  // возвращение к исходной траектории. Настоящий обход так не выглядит: у него
-  // нет скачка на входе и он не заканчивается рядом с точкой до обхода
+  // (б) Группы выбросов: скачок в сторону, несколько точек вне трека и
+  // возвращение к исходной траектории. Внутри группы трек может «прыгать» ещё
+  // несколько раз, а вернуться можно и скачком, поэтому концом группы считается
+  // любая точка рядом с той, от которой трек ушёл. Настоящий обход так не
+  // выглядит: у него нет скачка на входе, а если трек и вернулся туда же, то на
+  // входе и выходе у него пешие скорости (isPlausibleTrip)
   for (let start = 1; start < count - 1; start += 1) {
     if (broken.has(start)) continue
     if (!suspicious(start - 1) || !long[start - 1]) continue
@@ -202,9 +245,6 @@ export function findBrokenPointsInSegment(points, options = {}) {
     const limit = Math.min(start + MAX_BROKEN_GROUP_LENGTH - 1, count - 2)
 
     for (let end = start; end <= limit; end += 1) {
-      // Выход из группы должен быть коротким: иначе трек ещё уходит в сторону
-      if (long[end] || legit[end]) continue
-
       const direct = distanceBetween(list[start - 1], list[end + 1])
       if (direct > maxJumpM) continue
 
@@ -212,7 +252,10 @@ export function findBrokenPointsInSegment(points, options = {}) {
 
       for (let step = start - 1; step <= end; step += 1) path += edges[step].distance
 
-      if (!(path > 0) || direct >= path * GROUP_DIRECT_RATIO) continue
+      // Группа из одной точки — тот же одиночный выброс, и порог у него тот же
+      const ratio = end === start ? SPIKE_RATIO : GROUP_DIRECT_RATIO
+
+      if (!(path > 0) || direct >= path * ratio) continue
       if (isPlausibleTrip(edges[start - 1], edges[end], direct, maxSpeedMps, maxJumpM)) continue
 
       for (let step = start; step <= end; step += 1) broken.add(step)
@@ -238,18 +281,20 @@ export function findBrokenPointsInSegment(points, options = {}) {
     return nearest > maxJumpM
   }
 
-  if (long[0] && suspicious(0) && isFarFromNeighbours(0, 1, Math.min(count - 1, 20))) {
-    broken.add(0)
-  }
+  if (withEnds) {
+    if (long[0] && suspicious(0) && isFarFromNeighbours(0, 1, Math.min(count - 1, 20))) {
+      broken.add(0)
+    }
 
-  const last = count - 1
+    const last = count - 1
 
-  if (
-    long[count - 2] &&
-    suspicious(count - 2) &&
-    isFarFromNeighbours(last, Math.max(0, count - 21), count - 2)
-  ) {
-    broken.add(last)
+    if (
+      long[count - 2] &&
+      suspicious(count - 2) &&
+      isFarFromNeighbours(last, Math.max(0, count - 21), count - 2)
+    ) {
+      broken.add(last)
+    }
   }
 
   return [...broken].sort((a, b) => a - b)
