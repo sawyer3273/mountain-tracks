@@ -18,6 +18,7 @@
     "difficulty:backfill": "node scripts/backfill-track-difficulty.ts",
     "badge:backfill": "node scripts/backfill-track-badges.ts",
     "summits:backfill": "node scripts/backfill-track-summits.ts",
+    "summits:check": "node scripts/check-summits.ts",
     "test": "node --test"
   },
   "dependencies": {

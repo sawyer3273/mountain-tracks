@@ -61,16 +61,53 @@ export function listTrackSummits(trackId) {
     .map(publicSummit)
 }
 
+// Пересчёт не удался (Overpass занят, ответил 502 или 429): пробуем ещё раз
+// позже. Публичный Overpass часто перегружен, а сообщить пользователю нечем.
+// Таймер не держит процесс и снимается, если трек успели пересчитать заново
+const RETRY_DELAY_MS = 60 * 1000
+const retryTimers = new Map()
+
+function scheduleRetry(id) {
+  if (retryTimers.has(id)) return
+
+  const timer = setTimeout(() => {
+    retryTimers.delete(id)
+    // Вторая неудача подряд — ждём следующей загрузки или правки трека
+    scheduleTrackSummits(id, { retry: false })
+  }, RETRY_DELAY_MS)
+
+  timer.unref?.()
+  retryTimers.set(id, timer)
+}
+
+function cancelRetry(id) {
+  const timer = retryTimers.get(id)
+  if (!timer) return
+
+  clearTimeout(timer)
+  retryTimers.delete(id)
+}
+
 // Поставить пересчёт трека в очередь. Промис нужен бэкфиллу; обычные вызовы из
 // trackStorage не ждут результата, ошибка уходит только в лог
-export function scheduleTrackSummits(trackId) {
+export function scheduleTrackSummits(trackId, { retry = true } = {}) {
   const id = String(trackId ?? '')
   if (!id) return Promise.resolve(null)
+
+  // Трек пересчитывают заново — прежний отложенный повтор больше не нужен
+  cancelRetry(id)
 
   const previous = pending.get(id) ?? Promise.resolve()
   const next = previous
     .catch(() => undefined)
-    .then(() => recalculateTrackSummits(id))
+    .then(async () => {
+      const summits = await recalculateTrackSummits(id)
+
+      // null — Overpass не ответил или GPX не прочитан: один отложенный повтор
+      if (summits === null && retry) scheduleRetry(id)
+
+      return summits
+    })
     .catch((error) => {
       logError(`Не удалось пересчитать вершины трека ${id}`, error)
 
@@ -83,6 +120,30 @@ export function scheduleTrackSummits(trackId) {
   pending.set(id, next)
 
   return next
+}
+
+// Сегменты трека для расчёта вершин: GPX с диска, прореженный до MAX_TRACK_POINTS.
+// null — файла нет или его не прочитать. Нужно и пересчёту, и диагностике
+// (scripts/check-summits.ts), чтобы проверка шла по тем же точкам
+export async function loadTrackSummitSegments(gpxPath) {
+  const file = gpxFilePath(gpxPath)
+  if (!file) return null
+
+  let gpx = null
+
+  try {
+    gpx = await readFile(file, 'utf8')
+  } catch {
+    return null
+  }
+
+  if (!gpx) return null
+
+  // Точки прореживаем до MAX_TRACK_POINTS: для расстояния до вершины этого
+  // достаточно, а разбор всего длинного GPX занял бы лишнее время
+  const step = Math.max(1, Math.ceil(countGpxPoints(gpx) / MAX_TRACK_POINTS))
+
+  return parseGpxPoints(gpx, step)
 }
 
 // Полный пересчёт вершин трека по GPX: старые строки трека заменяются новым
@@ -99,27 +160,13 @@ export async function recalculateTrackSummits(trackId) {
     .get()
   if (!track) return null
 
-  const file = gpxFilePath(track.gpxPath)
-  let gpx = null
+  const segments = await loadTrackSummitSegments(track.gpxPath)
 
-  if (file) {
-    try {
-      gpx = await readFile(file, 'utf8')
-    } catch {
-      gpx = null
-    }
-  }
-
-  if (!gpx) {
+  if (!segments) {
     logError(`Нет GPX у трека ${id} — вершины не пересчитаны`, new Error('файл не найден'))
 
     return null
   }
-
-  // Точки прореживаем до MAX_TRACK_POINTS: для расстояния до вершины этого
-  // достаточно, а разбор всего длинного GPX занял бы лишнее время
-  const step = Math.max(1, Math.ceil(countGpxPoints(gpx) / MAX_TRACK_POINTS))
-  const segments = parseGpxPoints(gpx, step)
 
   const peaks = await findNamedPeaksNearTrack(segments)
   if (peaks === null) return null

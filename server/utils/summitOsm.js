@@ -16,8 +16,9 @@ const OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
 const CONTACT = process.env.NOMINATIM_CONTACT || 'https://github.com/sawyer3273/mountain-tracks'
 const USER_AGENT = `mountain-tracks/1.0 (contact: ${CONTACT})`
 const REQUEST_TIMEOUT_MS = 20000
-// Повтор после временной ошибки — один раз и с паузой, чтобы не долбить сервис
-const RETRY_DELAY_MS = 5000
+// Повторы после временной ошибки: публичный Overpass нередко отвечает 502 «at
+// capacity», поэтому ждём с нарастающей паузой, а не долбим сервис сразу
+const RETRY_DELAYS_MS = [5000, 15000]
 const MIN_REQUEST_INTERVAL_MS = 2000
 // Квадрат запроса и ячейка кэша: 0,5° — примерно 55 км по широте
 const CELL_SIZE_DEG = 0.5
@@ -169,60 +170,114 @@ function cellBbox(cell) {
     .join(',')
 }
 
-// Один POST в Overpass за квадрат. null — запрос не удался: пересчёт не должен
-// затирать прежние вершины неполным списком
-async function fetchCell(cell) {
-  if (!takeDailyRequest()) return null
-
-  const bbox = cellBbox(cell)
-  const query =
+// Запрос вершин по bbox: только именованные вершины с высотой, ответ с центром
+// линий и тегами
+function peaksQuery(bbox) {
+  return (
     '[out:json][timeout:20];(' +
     `nwr["natural"="peak"]["name"]["ele"](${bbox});` +
     ');out center tags;'
+  )
+}
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    await waitForTurn()
+// Короткий обрывок тела ответа для лога: по нему видно «502 at capacity» или
+// «429 Too Many Requests», не вываливая в лог страницу целиком
+function bodySnippet(text) {
+  const snippet = String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
 
-    const startedAt = Date.now()
+  return snippet || 'пустое тело'
+}
 
-    try {
-      const response = await fetch(OVERPASS_URL, {
-        method: 'POST',
-        headers: {
-          'User-Agent': USER_AGENT,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Accept: 'application/json'
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        // Таймаут считаем от старта самого запроса, а не от постановки в очередь
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      })
-      const spent = Date.now() - startedAt
+// Один POST в Overpass через общую очередь. Ничего не бросает: сеть и таймаут
+// возвращаются как ошибка, чтобы вызывающий сам решил, повторять ли запрос
+async function requestOverpass(query) {
+  await waitForTurn()
 
-      if (!response.ok) {
-        log(`Overpass ${cell.key}: ${response.status} за ${spent} мс`)
+  const startedAt = Date.now()
 
-        // 4xx кроме 429 повтором не лечится
-        if (response.status < 500 && response.status !== 429) return null
-        if (attempt === 2) return null
+  try {
+    const response = await fetch(OVERPASS_URL, {
+      method: 'POST',
+      headers: {
+        'User-Agent': USER_AGENT,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json'
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      // Таймаут считаем от старта самого запроса, а не от постановки в очередь
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    })
+    const text = await response.text().catch(() => '')
 
-        await sleep(RETRY_DELAY_MS)
-        continue
-      }
+    return { ok: response.ok, status: response.status, spentMs: Date.now() - startedAt, text }
+  } catch (error) {
+    const reason =
+      error?.name === 'TimeoutError' ? `таймаут ${REQUEST_TIMEOUT_MS} мс` : error?.message
 
-      const data = await response.json().catch(() => null)
-      log(`Overpass ${cell.key}: 200 за ${spent} мс`)
+    return { ok: false, status: null, spentMs: Date.now() - startedAt, text: '', error: reason }
+  }
+}
 
-      return data ? parseOverpassPeaks(data) : null
-    } catch (error) {
-      const reason =
-        error?.name === 'TimeoutError' ? `таймаут ${REQUEST_TIMEOUT_MS} мс` : error?.message
-      log(`Overpass ${cell.key}: ошибка запроса — ${reason ?? 'неизвестно'} (попытка ${attempt})`)
+// Ответ Overpass как данные: data — только если запрос удался, пришёл JSON и нет
+// remark. remark значит, что запрос оборвался по таймауту или памяти и вершины
+// пришли неполные — такой ответ нельзя ни брать, ни кэшировать
+function readOverpassResult(result) {
+  if (result.error) return { data: null, error: result.error }
 
-      if (attempt === 2) return null
+  if (!result.ok) {
+    return { data: null, error: `HTTP ${result.status}: ${bodySnippet(result.text)}` }
+  }
 
-      await sleep(RETRY_DELAY_MS)
+  let data = null
+
+  try {
+    data = JSON.parse(result.text)
+  } catch {
+    return { data: null, error: `ответ не JSON: ${bodySnippet(result.text)}` }
+  }
+
+  if (typeof data?.remark === 'string' && data.remark) {
+    return { data: null, error: `remark: ${data.remark}` }
+  }
+
+  return { data, error: null }
+}
+
+// Один запрос в Overpass за квадрат с повторами. null — запрос не удался:
+// пересчёт не должен затирать прежние вершины неполным списком
+async function fetchCell(cell) {
+  if (!takeDailyRequest()) return null
+
+  const query = peaksQuery(cellBbox(cell))
+
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    const result = await requestOverpass(query)
+    const { data, error } = readOverpassResult(result)
+
+    if (!error) {
+      const elements = Array.isArray(data?.elements) ? data.elements.length : 0
+      const peaks = parseOverpassPeaks(data)
+
+      log(
+        `Overpass ${cell.key}: ${result.status} за ${result.spentMs} мс, ` +
+          `элементов ${elements}, вершин ${peaks.length}`
+      )
+
+      return peaks
     }
+
+    log(`Overpass ${cell.key}: ${error} за ${result.spentMs} мс (попытка ${attempt + 1})`)
+
+    // 4xx кроме 429 повтором не лечится
+    if (result.status && result.status < 500 && result.status !== 429) return null
+
+    const delay = RETRY_DELAYS_MS[attempt]
+    if (delay === undefined) return null
+
+    await sleep(delay)
   }
 
   return null
@@ -274,4 +329,36 @@ export async function findNamedPeaksNearTrack(segments) {
   }
 
   return [...peaks.values()]
+}
+
+// Диагностика для scripts/check-summits.ts: что Overpass на самом деле отвечает
+// по квадратам трека. Кэш и суточный лимит не трогаем, каждый квадрат — один
+// запрос с паузой: это ручная проверка, а не рабочий пересчёт. В ответе и сырые
+// элементы (первые), и разобранные вершины, и текст ошибки
+export async function inspectOverpassForSegments(segments) {
+  const cells = cellsForSegments(segments)
+  const reports = []
+
+  for (const cell of cells.slice(0, MAX_CELLS)) {
+    const bbox = cellBbox(cell)
+    const result = await requestOverpass(peaksQuery(bbox))
+    const { data, error } = readOverpassResult(result)
+    const elements = Array.isArray(data?.elements) ? data.elements : []
+    const peaks = data ? parseOverpassPeaks(data) : []
+
+    reports.push({
+      cell: cell.key,
+      bbox,
+      status: result.status,
+      spentMs: result.spentMs,
+      error,
+      elements: elements.length,
+      peaks,
+      samples: elements.slice(0, 3)
+    })
+
+    await sleep(MIN_REQUEST_INTERVAL_MS)
+  }
+
+  return reports
 }
