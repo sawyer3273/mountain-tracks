@@ -18,6 +18,11 @@ const link = computed(() =>
     : { path: '/map', query: { user: props.username, track: props.track.id } }
 )
 
+// Сравнение: трек становится первым (A), второй выбирается на странице
+const compareLink = computed(() =>
+  props.track.slug ? `/compare?a=${encodeURIComponent(props.track.slug)}` : ''
+)
+
 const statusLabel = computed(() => {
   if (props.status === 'pending') return 'Ждёт подтверждения'
   if (props.status === 'private') return 'Приватный'
@@ -86,6 +91,9 @@ const showDifficulty = computed(() => {
           <dd><DifficultyBadge :track="track" compact /></dd>
         </div>
       </dl>
+      <NuxtLink v-if="compareLink" class="profile-track-card__compare" :to="compareLink">
+        Сравнить
+      </NuxtLink>
     </div>
   </article>
 </template>
@@ -156,7 +164,8 @@ const showDifficulty = computed(() => {
 
 .profile-track-card__name:focus-visible,
 .profile-track-card__preview:focus-visible,
-.profile-track-card__together a:focus-visible {
+.profile-track-card__together a:focus-visible,
+.profile-track-card__compare:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
   border-radius: 6px;
@@ -210,5 +219,23 @@ const showDifficulty = computed(() => {
 
 .profile-track-card__difficulty dd {
   margin-top: 2px;
+}
+
+/* Ссылка «Сравнить» — в углу карточки, мелкая, чтобы не спорить с метриками */
+.profile-track-card__compare {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--night) 18%, transparent);
+  border-radius: 999px;
+  color: var(--night);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+.profile-track-card__compare:hover {
+  background: var(--lime-soft);
 }
 </style>

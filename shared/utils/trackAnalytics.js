@@ -262,8 +262,10 @@ function elevationSteps(info, offsetM) {
 }
 
 // Высота полосы для «высотных поясов»: на маленьком перепаде шаг мелкий,
-// на большом — крупный, чтобы полос оставалось немного
-function altitudeBandStepM(rangeM) {
+// на большом — крупный, чтобы полос оставалось немного. Тот же шаг берёт
+// сравнение треков (shared/utils/trackCompare.js), чтобы пояс на обоих треках
+// был одной высоты
+export function altitudeBandStepM(rangeM) {
   if (rangeM <= 100) return 20
   if (rangeM <= 300) return 50
   if (rangeM <= 800) return 100

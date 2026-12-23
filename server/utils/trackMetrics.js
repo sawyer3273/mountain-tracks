@@ -7,7 +7,7 @@ import {
   roundKcal,
   walkingVo2
 } from '#shared/utils/trackCalories'
-import { parseGpxTrack } from './gpxPoints'
+import { parseGpxTrack } from './gpxPoints.js'
 import {
   ascentOfPoints,
   descentOfPoints,
@@ -23,24 +23,29 @@ import {
 // клиентская аналитика.
 
 // Медленнее 0.5 км/ч точку считаем стоянием на месте
-const MIN_MOVING_SPEED_KMH = 0.5
+export const MIN_MOVING_SPEED_KMH = 0.5
 // Интервал длиннее 5 минут — пауза (привал, обед, ночёвка), в движение не идёт
-const MAX_PAUSE_SECONDS = 5 * 60
+export const MAX_PAUSE_SECONDS = 5 * 60
 
 // Участки, которые считаются движением: у обеих точек есть время, интервал не
-// длиннее 5 минут и скорость выше 0.5 км/ч
-function* movingSteps(segments) {
+// длиннее 5 минут и скорость выше 0.5 км/ч. distanceM — расстояние от старта
+// трека до конца участка (вместе с паузами и отрезками без времени): по нему
+// server/utils/trackPace.js раскладывает движение по километрам
+export function* movingSteps(segments) {
+  let distanceM = 0
+
   for (const points of segments) {
     for (let i = 1; i < points.length; i++) {
       const previous = points[i - 1]
       const next = points[i]
+      const meters = haversineTerrainMeters(previous, next)
+      distanceM += meters
 
       if (previous.time === null || next.time === null) continue
 
       const seconds = (next.time - previous.time) / 1000
       if (!(seconds > 0) || seconds > MAX_PAUSE_SECONDS) continue
 
-      const meters = haversineTerrainMeters(previous, next)
       if ((meters / seconds) * 3.6 <= MIN_MOVING_SPEED_KMH) continue
 
       const elevationKnown =
@@ -49,7 +54,8 @@ function* movingSteps(segments) {
       yield {
         meters,
         seconds,
-        dEleM: elevationKnown ? next.smoothEle - previous.smoothEle : Number.NaN
+        dEleM: elevationKnown ? next.smoothEle - previous.smoothEle : Number.NaN,
+        distanceM
       }
     }
   }

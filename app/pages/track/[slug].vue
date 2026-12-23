@@ -112,6 +112,12 @@ const ownerLink = computed(() => {
 const mapLink = computed(() =>
   track.value ? { path: '/map', query: { track: track.value.id } } : '/map'
 )
+// Сравнение открывается с этим треком как A: второй выбирается на странице
+const compareLink = computed(() =>
+  track.value
+    ? `/compare?a=${encodeURIComponent(track.value.slug || track.value.id)}`
+    : '/compare'
+)
 const downloadUrl = computed(() =>
   track.value
     ? `/api/users/${encodeURIComponent(track.value.ownerId)}/tracks/${encodeURIComponent(track.value.id)}`
@@ -506,6 +512,7 @@ useHead(() => ({
             3D-вид
           </button>
           <NuxtLink class="track-button" :to="mapLink">На карте</NuxtLink>
+          <NuxtLink class="track-button" :to="compareLink">Сравнить</NuxtLink>
           <a class="track-button" :href="downloadUrl">Скачать GPX</a>
           <button
             v-if="viewer.isOwner && !isEditing"
