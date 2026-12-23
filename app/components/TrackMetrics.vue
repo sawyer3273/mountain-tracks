@@ -123,6 +123,36 @@ const MOUNTAIN_SKETCHES = {
   ]
 }
 
+// Карандашный пейзаж для плейсхолдера карточки «Фотографии», когда к треку ещё
+// нет снимков: тот же штриховой стиль, что у гор внизу карточек показателей
+const PHOTO_PLACEHOLDER_SKETCH = [
+  {
+    kind: 'fill',
+    d: 'M0 178 C 12 170 24 164 38 154 C 50 145 58 130 68 112 C 76 98 84 90 92 93 C 100 96 106 110 114 122 C 122 134 132 142 144 147 C 156 152 168 148 178 136 C 186 126 192 108 200 88 C 208 68 216 50 226 52 C 234 54 240 70 248 88 C 256 106 264 124 276 136 C 288 148 304 162 320 178 L320 180 L0 180 Z'
+  },
+  {
+    kind: 'faint',
+    d: 'M20 132 C 32 120 42 110 52 108 C 60 107 68 114 78 126 M150 118 C 164 100 176 82 188 74 C 198 68 206 76 216 90 C 228 106 244 118 262 124'
+  },
+  {
+    kind: 'ridge',
+    d: 'M0 178 C 12 170 24 164 38 154 C 50 145 58 130 68 112 C 76 98 84 90 92 93 C 100 96 106 110 114 122 C 122 134 132 142 144 147 C 156 152 168 148 178 136 C 186 126 192 108 200 88 C 208 68 216 50 226 52 C 234 54 240 70 248 88 C 256 106 264 124 276 136 C 288 148 304 162 320 178'
+  },
+  {
+    kind: 'hatch',
+    d: 'M104 106 L98 113 M110 116 L104 123 M118 127 L112 134 M126 137 L120 144 M136 144 L131 151 M147 149 L142 156 M74 104 L80 110 M69 112 L75 118 M62 126 L68 132 M55 137 L61 143 M48 146 L54 152 M202 84 L208 90 M207 72 L213 78 M212 60 L218 66 M234 66 L228 73 M240 78 L234 85 M246 90 L240 96 M252 100 L246 107 M258 112 L252 119 M266 124 L260 131 M276 136 L270 143 M288 148 L282 154'
+  },
+  {
+    kind: 'trail',
+    dash: '2.2 2.4',
+    d: 'M246 176 L232 168 L240 158 L224 150 L232 140 L216 132 L224 122 L208 114 L214 104'
+  },
+  {
+    kind: 'detail',
+    d: 'M6 177 C 16 176 26 177 36 176 M256 176 C 268 175 280 176 292 175 M271 38 a11 11 0 1 0 22 0 a11 11 0 1 0 -22 0 M282 20 L282 15 M282 56 L282 61 M264 38 L259 38 M300 38 L305 38 M274 26 L270 22 M290 26 L294 22 M274 50 L270 54 M290 50 L294 54 M182 40 q4 -4 8 0 q4 -4 8 0 M204 52 q3 -3 6 0 q3 -3 6 0 M164 54 q3 -3 6 0 q3 -3 6 0 M16 176 L24 154 L32 176 M24 154 L20 164 M24 154 L28 164 M38 178 L45 160 L52 178 M45 160 L42 168 M45 160 L48 168'
+  }
+]
+
 const info = computed(() => {
   const current = props.track ?? {}
 
@@ -303,19 +333,39 @@ function openPhoto(photo) {
 <template>
   <section
     class="tm-grid"
-    :class="{ 'tm-grid--single': !hasDifficulty || !collagePhotos.length }"
+    :class="{ 'tm-grid--single': !hasDifficulty }"
     aria-label="Показатели трека"
   >
-        <article v-if="collagePhotos.length" class="tm-card tm-card--photos">
+        <article class="tm-card tm-card--photos">
         <header class="tm-card__head">
           <h2 class="tm-card__title">
             <TrackBlockIcon name="photos" />
             <span>Фотографии</span>
-            <span class="tm-card__count">{{ props.photos.length }}</span>
+            <span v-if="props.photos.length" class="tm-card__count">{{ props.photos.length }}</span>
           </h2>
         </header>
 
-        <div class="tm-collage" :class="`tm-collage--${collagePhotos.length}`">
+        <!-- Плейсхолдер вместо коллажа: у трека ещё нет фото, показываем рисунок гор,
+             чтобы карточка не пропадала из сетки показателей -->
+        <div v-if="!collagePhotos.length" class="tm-photos-placeholder">
+          <svg
+            class="tm-photos-placeholder__art"
+            viewBox="0 0 320 180"
+            preserveAspectRatio="xMidYMax meet"
+            aria-hidden="true"
+          >
+            <path
+              v-for="(shape, index) in PHOTO_PLACEHOLDER_SKETCH"
+              :key="index"
+              :class="`tm-mountains__${shape.kind}`"
+              :d="shape.d"
+              :stroke-dasharray="shape.dash"
+            />
+          </svg>
+          <p class="tm-photos-placeholder__text">Фото к этому треку пока не добавлены</p>
+        </div>
+
+        <div v-else class="tm-collage" :class="`tm-collage--${collagePhotos.length}`">
           <button
             v-for="photo in collagePhotos"
             :key="photo.id"
@@ -1030,6 +1080,43 @@ function openPhoto(photo) {
 }
 
 
+/* Плейсхолдер карточки «Фотографии», когда к треку ещё не привязаны снимки:
+   занимает то же место, что коллаж, и тянется по высоте карточки */
+.tm-photos-placeholder {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 190px;
+  border: 1px solid var(--tm-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tm-forest) 4%, var(--tm-card));
+}
+
+.tm-photos-placeholder__art {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  color: var(--tm-forest);
+}
+
+.tm-photos-placeholder__art path {
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tm-photos-placeholder__text {
+  margin: 0;
+  padding: 8px 12px 10px;
+  color: var(--tm-ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+
 .tm-card--small {
   grid-column: span 2;
   display: flex;
@@ -1225,10 +1312,15 @@ function openPhoto(photo) {
     gap: 3px;
     min-height: 160px;
   }
+
+  .tm-photos-placeholder {
+    min-height: 160px;
+  }
 }
 
 @media (min-width: 901px) {
-  .tm-grid--single .tm-collage {
+  .tm-grid--single .tm-collage,
+  .tm-grid--single .tm-photos-placeholder {
     min-height: 280px;
   }
 }
