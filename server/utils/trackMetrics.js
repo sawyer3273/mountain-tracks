@@ -14,12 +14,13 @@ import {
   distanceOfPoints,
   haversineTerrainMeters,
   withSmoothedElevation
-} from './trackTerrain'
+} from '#shared/utils/trackTerrain'
 
 // Метрики трека считает сервер при загрузке: клиенту верить нельзя, а карточка
 // трека должна показывать одинаковые числа на любом устройстве.
 // Длина, сглаживание высоты, отбрасывание выбросов и набор/сброс лежат в
-// trackTerrain.js — ими же пользуется оценка сложности трека.
+// shared/utils/trackTerrain.js — ими же пользуются оценка сложности трека и
+// клиентская аналитика.
 
 // Медленнее 0.5 км/ч точку считаем стоянием на месте
 const MIN_MOVING_SPEED_KMH = 0.5

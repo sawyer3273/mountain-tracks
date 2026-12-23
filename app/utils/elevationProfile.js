@@ -6,6 +6,11 @@
 // Относительный путь: модуль импортируют и обычные Node-тесты, где алиас #shared
 // из Nuxt не разрешается
 import { DIFFICULTY_SLOPE } from '../../shared/utils/trackDifficulty.js'
+// Прореживание по дистанции общее с аналитикой трека: shared/utils/trackAnalytics.js
+import { sampleByDistance } from '../../shared/utils/trackAnalytics.js'
+
+// Функция переехала в общий модуль, реэкспорт оставлен для прежних импортов
+export { sampleByDistance }
 
 // Радиус Земли в километрах — как в app/utils/gpx.js: длина в списке и на графике
 // должна считаться одинаково
@@ -115,55 +120,8 @@ export function smoothElevations(series, window = SMOOTH_WINDOW) {
   })
 }
 
-// Равномерная выборка по дистанции: на графике точки должны стоять через равные
-// расстояния, а не через равные индексы (треки пишут точки и по метру, и по 100 м)
-export function sampleByDistance(series, maxPoints = MAX_PROFILE_POINTS) {
-  if (series.length <= maxPoints) return series
-
-  const last = series[series.length - 1]
-  const totalKm = last.distanceKm
-
-  // Длина нулевая (точки стоят на месте) — делить по дистанции нечего
-  if (!(totalKm > 0)) return sampleEvenly(series, maxPoints)
-
-  const step = totalKm / (maxPoints - 1)
-  const sampled = []
-  let cursor = 0
-
-  for (let i = 0; i < maxPoints; i++) {
-    // Последнюю точку берём ровно последнюю: округление шага не должно её отрезать
-    const target = i === maxPoints - 1 ? totalKm : i * step
-
-    while (cursor < series.length - 1 && series[cursor + 1].distanceKm < target) cursor += 1
-
-    // Из двух соседних точек берём ту, что ближе к целевой дистанции
-    const current = series[cursor]
-    const next = series[cursor + 1]
-    const point =
-      next && Math.abs(next.distanceKm - target) < Math.abs(current.distanceKm - target)
-        ? next
-        : current
-
-    if (sampled[sampled.length - 1] !== point) sampled.push(point)
-  }
-
-  if (sampled[sampled.length - 1] !== last) sampled.push(last)
-
-  return sampled
-}
-
-// Запасной вариант — равномерно по индексам: первая и последняя точки те же
-function sampleEvenly(series, maxPoints) {
-  const step = (series.length - 1) / (maxPoints - 1)
-  const picked = []
-
-  for (let i = 0; i < maxPoints; i++) {
-    const point = series[Math.round(i * step)]
-    if (picked[picked.length - 1] !== point) picked.push(point)
-  }
-
-  return picked
-}
+// Равномерная выборка по дистанции — в shared/utils/trackAnalytics.js: тот же
+// код строит и профиль высоты, и графики аналитики
 
 // Итоги по сглаженным высотам: набор и спуск считаем по «ступенькам», а не по каждой
 // паре точек, иначе шум высотомера накрутит лишние сотни метров

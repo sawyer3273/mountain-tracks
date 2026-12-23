@@ -2,7 +2,7 @@
 // Иконки заголовков блоков страницы трека: тот же штриховой стиль, что у
 // карточек показателей (TrackMetrics.vue), — контур 1.8 в цвет текста
 const props = defineProps({
-  // Ключ иконки: description, reverse, map, elevation, photos, participants, comments
+  // Ключ иконки: description, reverse, map, elevation, analytics, photos, participants, comments
   name: { type: String, required: true }
 })
 
@@ -11,6 +11,7 @@ const ICONS = {
   reverse: ['M4 8h14l-3-3', 'M20 16H6l3 3'],
   map: ['M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z', 'M9 4v14', 'M15 6v14'],
   elevation: ['M4 4v15h16', 'M6 15l4-4 3 2 5-6'],
+  analytics: ['M4 4v15h16', 'M6 13l4-4 3 3 5-6', 'M6 19h4', 'M13 19h5'],
   photos: ['M4 5h16v14H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M7 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0'],
   participants: [
     'M6 8a3 3 0 1 0 6 0a3 3 0 1 0-6 0',

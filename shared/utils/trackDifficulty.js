@@ -29,8 +29,8 @@ export const DIFFICULTY_STATUS = {
 }
 
 // Пороги уклона и окно, по которому он считается. Лежат в общем модуле, чтобы
-// подсветка крутых участков на профиле высоты использовала те же правила,
-// что и серверный расчёт сложности
+// подсветка крутых участков на профиле высоты и аналитика использовали те же
+// правила, что и серверный расчёт сложности
 export const DIFFICULTY_SLOPE = {
   windowM: 100,
   minWindowM: 20,
@@ -38,6 +38,11 @@ export const DIFFICULTY_SLOPE = {
   verySteepPct: 35,
   steepDescentPct: 30
 }
+
+// Километры-усилия по Нейсмиту: 100 м набора = 1 км горизонтали. Та же цифра
+// нужна серверной оценке сложности (DIFFICULTY_CONFIG.effortAscentDivisorM)
+// и клиентской аналитике трека
+export const EFFORT_ASCENT_DIVISOR_M = 100
 
 const DIFFICULTY_STATUS_VALUES = new Set(Object.values(DIFFICULTY_STATUS))
 

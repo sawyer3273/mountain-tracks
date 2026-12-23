@@ -742,6 +742,21 @@ useHead(() => ({
         />
       </section>
 
+      <section v-if="hasSegments" class="track-panel">
+        <div class="track-panel__head">
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="analytics" />
+            <span>Аналитика</span>
+          </h2>
+        </div>
+        <TrackAnalytics
+          :track="track"
+          :segments="segments"
+          @hover="onProfileHover"
+          @leave="clearProfileHover"
+        />
+      </section>
+
       <section v-if="showParticipants && participantTrack" class="track-panel">
         <div class="track-panel__head">
           <h2 class="track-panel__title">

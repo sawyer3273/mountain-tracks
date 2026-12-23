@@ -89,7 +89,7 @@ function onSort(event) {
 }
 
 .track-filters__chip {
-  padding: 4px 8px;
+  padding: 4px 6px;
   border: 1px solid var(--line-soft);
   border-radius: 999px;
   background: var(--surface);
@@ -97,11 +97,6 @@ function onSort(event) {
   font: 700 11px/1.2 var(--f);
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.track-filters__chip:hover {
-  border-color: var(--line);
-  color: var(--night);
 }
 
 .track-filters__chip:focus-visible {

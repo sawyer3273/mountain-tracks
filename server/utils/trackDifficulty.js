@@ -2,7 +2,11 @@ import {
   NAISMITH_ASCENT_M_PER_HOUR,
   NAISMITH_SPEED_KMH
 } from '#shared/utils/trackCalories'
-import { DIFFICULTY_LEVELS, DIFFICULTY_SLOPE } from '#shared/utils/trackDifficulty'
+import {
+  DIFFICULTY_LEVELS,
+  DIFFICULTY_SLOPE,
+  EFFORT_ASCENT_DIVISOR_M
+} from '#shared/utils/trackDifficulty'
 import { parseGpxTrack } from './gpxPoints.js'
 import {
   ascentOfPoints,
@@ -11,7 +15,7 @@ import {
   elevationRangeOfPoints,
   haversineTerrainMeters,
   withSmoothedElevation
-} from './trackTerrain.js'
+} from '#shared/utils/trackTerrain'
 
 // Оценка сложности трека — ориентир по профилю, а не официальная категория.
 // Формула детерминированная и pure: на вход точки (lat, lon, ele), на выход
@@ -34,7 +38,7 @@ export const DIFFICULTY_CONFIG = {
   verySteepSlopePct: DIFFICULTY_SLOPE.verySteepPct,
   steepDescentPct: DIFFICULTY_SLOPE.steepDescentPct,
   // Километры-усилия по Нейсмиту: 100 м набора = 1 км горизонтали
-  effortAscentDivisorM: 100,
+  effortAscentDivisorM: EFFORT_ASCENT_DIVISOR_M,
   // Надбавка за долю пути с уклоном круче 20 %: 10 % крутого пути = +1 балл
   steepShareCoefficient: 10,
   // Высота выше 2500 м: за каждые 500 м добавляем 2 балла
