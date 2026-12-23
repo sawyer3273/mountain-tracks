@@ -1,23 +1,36 @@
 // Вершины OpenStreetMap через Overpass API для блока «Вершины рядом».
 // Нужны только именованные вершины (natural=peak) с высотой в теге ele: по ним
 // shared/utils/summits.js отбирает те, что выше 750 м и близко к линии трека.
-// Публичный Overpass (overpass-api.de) — жёстко заданный адрес, без переменных
-// окружения. Запрос идёт по квадратам 0,5°, ответ кэшируется в памяти на 7 дней;
-// не чаще одного запроса в 2 секунды и не больше 500 запросов в сутки, чтобы не
-// получить блокировку. Любая ошибка сервиса возвращает null: прежние вершины
-// трека остаются как есть, пересчёт повторится при следующей правке.
+// Публичный Overpass — жёстко заданный список серверов, без переменных
+// окружения: основной overpass-api.de и запасные зеркала из той же схемы. Если
+// основной отвечает 502 «at capacity» или вовсе отказывает в соединении, запрос
+// уходит на следующее зеркало. Запрос идёт по квадратам 0,5°, ответ кэшируется
+// в памяти на 7 дней; не чаще одного запроса в 2 секунды и не больше 500
+// запросов в сутки, чтобы не получить блокировку. Любая ошибка сервиса
+// возвращает null: прежние вершины трека остаются как есть, пересчёт повторится
+// при следующей правке.
 // Новых зависимостей нет: только встроенный fetch (Node 20+).
 
 import { parseElevationM, SUMMIT_NAME_MAX_LENGTH } from '#shared/utils/summits'
 
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
+// Порядок важен: сначала основной сервер, зеркала — только если он не ответил.
+// Зеркала принимают тот же язык запросов Overpass QL и отвечают JSON. Порядок
+// зеркал — по скорости ответа: французский и kumi обычно отвечают за секунду,
+// maps.mail.ru — за 7–10 секунд, поэтому он последний
+const OVERPASS_URLS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+]
 // Контакт для User-Agent: Nominatim и Overpass просят представляться на каждом
 // запросе. Буквы кириллицей в заголовок не отправить, поэтому слово английское
 const CONTACT = process.env.NOMINATIM_CONTACT || 'https://github.com/sawyer3273/mountain-tracks'
 const USER_AGENT = `mountain-tracks/1.0 (contact: ${CONTACT})`
 const REQUEST_TIMEOUT_MS = 20000
 // Повторы после временной ошибки: публичный Overpass нередко отвечает 502 «at
-// capacity», поэтому ждём с нарастающей паузой, а не долбим сервис сразу
+// capacity», поэтому ждём с нарастающей паузой, а не долбим сервис сразу.
+// Один круг — это по одному запросу в каждое зеркало из OVERPASS_URLS
 const RETRY_DELAYS_MS = [5000, 15000]
 const MIN_REQUEST_INTERVAL_MS = 2000
 // Квадрат запроса и ячейка кэша: 0,5° — примерно 55 км по широте
@@ -191,15 +204,24 @@ function bodySnippet(text) {
   return snippet || 'пустое тело'
 }
 
+// Имя сервера для логов: по нему видно, кого именно мы спросили
+function hostOf(url) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
 // Один POST в Overpass через общую очередь. Ничего не бросает: сеть и таймаут
 // возвращаются как ошибка, чтобы вызывающий сам решил, повторять ли запрос
-async function requestOverpass(query) {
+async function requestOverpass(url, query) {
   await waitForTurn()
 
   const startedAt = Date.now()
 
   try {
-    const response = await fetch(OVERPASS_URL, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
         'User-Agent': USER_AGENT,
@@ -246,35 +268,64 @@ function readOverpassResult(result) {
   return { data, error: null }
 }
 
-// Один запрос в Overpass за квадрат с повторами. null — запрос не удался:
-// пересчёт не должен затирать прежние вершины неполным списком
+// Запрос по зеркалам до первого удачного ответа. Публичный overpass-api.de
+// периодически отвечает 502 «at capacity», 429 или вовсе рвёт соединение, а
+// зеркала в этот момент обычно живы. Ошибка самого запроса (4xx кроме 429)
+// повторится на любом сервере, поэтому дальше не идём. Возвращает последнюю
+// неудачу, если не ответил никто
+async function requestAnyMirror(label, query) {
+  let failure = null
+
+  for (const url of OVERPASS_URLS) {
+    const host = hostOf(url)
+    const result = await requestOverpass(url, query)
+    const { data, error } = readOverpassResult(result)
+
+    if (!error) return { ...result, host, data, error: null }
+
+    log(`Overpass ${label}: ${host}: ${error} за ${result.spentMs} мс`)
+
+    failure = { ...result, host, data: null, error }
+
+    // Сервер не принял сам запрос (4xx кроме 429): на других зеркалах будет то же
+    // самое. А вот 200 с HTML вместо JSON или с remark — это перегрузка конкретного
+    // сервера, поэтому идём к следующему
+    if (result.status && result.status >= 400 && result.status < 500 && result.status !== 429) {
+      return failure
+    }
+  }
+
+  return failure
+}
+
+// Один запрос за квадрат с кругами повторов по всем зеркалам. null — запрос не
+// удался: пересчёт не должен затирать прежние вершины неполным списком
 async function fetchCell(cell) {
   if (!takeDailyRequest()) return null
 
   const query = peaksQuery(cellBbox(cell))
 
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-    const result = await requestOverpass(query)
-    const { data, error } = readOverpassResult(result)
+  for (let round = 0; round <= RETRY_DELAYS_MS.length; round += 1) {
+    const attempt = await requestAnyMirror(cell.key, query)
 
-    if (!error) {
-      const elements = Array.isArray(data?.elements) ? data.elements.length : 0
-      const peaks = parseOverpassPeaks(data)
+    if (!attempt.error) {
+      const elements = Array.isArray(attempt.data?.elements) ? attempt.data.elements.length : 0
+      const peaks = parseOverpassPeaks(attempt.data)
 
       log(
-        `Overpass ${cell.key}: ${result.status} за ${result.spentMs} мс, ` +
+        `Overpass ${cell.key}: ${attempt.host} ${attempt.status} за ${attempt.spentMs} мс, ` +
           `элементов ${elements}, вершин ${peaks.length}`
       )
 
       return peaks
     }
 
-    log(`Overpass ${cell.key}: ${error} за ${result.spentMs} мс (попытка ${attempt + 1})`)
+    // Сервер не принял сам запрос (4xx кроме 429): повторы и другие зеркала не помогут
+    if (attempt.status && attempt.status >= 400 && attempt.status < 500 && attempt.status !== 429) {
+      return null
+    }
 
-    // 4xx кроме 429 повтором не лечится
-    if (result.status && result.status < 500 && result.status !== 429) return null
-
-    const delay = RETRY_DELAYS_MS[attempt]
+    const delay = RETRY_DELAYS_MS[round]
     if (delay === undefined) return null
 
     await sleep(delay)
@@ -341,17 +392,18 @@ export async function inspectOverpassForSegments(segments) {
 
   for (const cell of cells.slice(0, MAX_CELLS)) {
     const bbox = cellBbox(cell)
-    const result = await requestOverpass(peaksQuery(bbox))
-    const { data, error } = readOverpassResult(result)
+    const result = await requestAnyMirror(cell.key, peaksQuery(bbox))
+    const data = result.data
     const elements = Array.isArray(data?.elements) ? data.elements : []
     const peaks = data ? parseOverpassPeaks(data) : []
 
     reports.push({
       cell: cell.key,
       bbox,
+      host: result.host,
       status: result.status,
       spentMs: result.spentMs,
-      error,
+      error: result.error,
       elements: elements.length,
       peaks,
       samples: elements.slice(0, 3)

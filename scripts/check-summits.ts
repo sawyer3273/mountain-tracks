@@ -61,10 +61,12 @@ if (!reports.length) console.log('Трек не попал ни в один кв
 
 for (const report of reports) {
   if (report.error) {
-    console.log(`\nКвадрат ${report.cell} (bbox ${report.bbox}): ошибка — ${report.error}`)
+    console.log(
+      `\nКвадрат ${report.cell} (bbox ${report.bbox}): ошибка — ${report.host}: ${report.error}`
+    )
   } else {
     console.log(
-      `\nКвадрат ${report.cell} (bbox ${report.bbox}): ответ ${report.status} за ` +
+      `\nКвадрат ${report.cell} (bbox ${report.bbox}): ${report.host} ответил ${report.status} за ` +
         `${report.spentMs} мс, элементов ${report.elements}, ` +
         `вершин с названием и высотой ${report.peaks.length}`
     )
