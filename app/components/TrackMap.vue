@@ -19,6 +19,7 @@ import {
 } from '#shared/utils/trackView'
 import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
 import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
+import { summitLatLngPoints } from '#shared/utils/summits'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
 import { useAllTracksMode } from '~/composables/useAllTracksMode'
 import { useMapHandoff } from '~/composables/useMapHandoff'
@@ -1552,8 +1553,16 @@ function renderTracks() {
   // Правило одинаковое для любой перерисовки: иначе повторная загрузка списков
   // отменила бы приближение, которое просили кликом или ссылкой
   const target = selectedSegments.length ? selectedSegments : lines
+  // Вершины рядом входят в охват: вершина стоит в 300–500 м от линии, и без неё
+  // подпись вершины осталась бы за краем кадра
+  const fitted = selectedEntries.length ? selectedEntries : entries
 
-  fitBoundsNow(leaflet.latLngBounds(target.flat()))
+  fitBoundsNow(
+    leaflet.latLngBounds([
+      ...target.flat(),
+      ...fitted.flatMap((entry) => summitLatLngPoints(entry.track.summits))
+    ])
+  )
 }
 
 // flush: 'post' — рисуем после того, как отрисованы список и статистика,
@@ -2066,7 +2075,9 @@ function fitToTrack(track) {
   const latLngs = toLatLngSegments(track.segments).flat()
   if (!latLngs.length) return
 
-  fitBoundsNow(leaflet.latLngBounds(latLngs))
+  // Вершины рядом входят в охват: вершина стоит в 300–500 м от линии, и без неё
+  // подпись вершины осталась бы за краем кадра
+  fitBoundsNow(leaflet.latLngBounds([...latLngs, ...summitLatLngPoints(track.summits)]))
 }
 
 // Другой пользователь: все его треки уже на карте, поэтому клик по строке просто

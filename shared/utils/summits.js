@@ -183,3 +183,34 @@ export function normalizeSummits(value) {
 
   return list
 }
+
+// Координаты вершин с проверкой чисел: null и пустая строка не ноль. Общий шаг
+// для точек охвата карты: вершина стоит в 300–500 м от линии, и без неё в
+// охвате метка вершины осталась бы за краем кадра
+function summitCoords(summits) {
+  const list = []
+
+  const hasValue = (item) => item !== null && item !== undefined && item !== ''
+
+  for (const summit of Array.isArray(summits) ? summits : []) {
+    if (summit === null || typeof summit !== 'object') continue
+
+    const lat = hasValue(summit.lat) ? Number(summit.lat) : NaN
+    const lon = hasValue(summit.lon) ? Number(summit.lon) : NaN
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+    list.push({ lat, lon })
+  }
+
+  return list
+}
+
+// Точки вершин для охвата Leaflet — [lat, lon]
+export function summitLatLngPoints(summits) {
+  return summitCoords(summits).map(({ lat, lon }) => [lat, lon])
+}
+
+// Точки вершин для охвата MapLibre — [lon, lat]
+export function summitLonLatPoints(summits) {
+  return summitCoords(summits).map(({ lat, lon }) => [lon, lat])
+}

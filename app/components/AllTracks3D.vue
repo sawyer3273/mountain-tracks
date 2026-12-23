@@ -17,6 +17,7 @@ import {
 } from '#shared/utils/trackView'
 import { applyTrackListFilters } from '#shared/utils/trackDifficulty'
 import { mapTrackWidthScale } from '#shared/utils/mapTrackStyle'
+import { summitLonLatPoints } from '#shared/utils/summits'
 import {
   COMMENT_POINT_SNAP_M,
   COMMENT_TARGET_POINT,
@@ -47,6 +48,7 @@ import {
   addFlightCursorImage,
   elevationTilesUrl,
   map3dStyle,
+  trackBounds,
   unionBounds
 } from '~/utils/map3d'
 import { VIEW_3D_TRACKS } from '~/utils/mapViews'
@@ -538,11 +540,21 @@ function clearSelection() {
   selectTrack(null)
 }
 
+// Охват одного трека с вершинами рядом: bbox линии и точки вершин. Вершина стоит
+// в 300–500 м от линии, и без неё подпись вершины осталась бы за краем кадра
+function trackFitBounds(track) {
+  const bbox = track?.bbox ?? null
+  const summits = summitLonLatPoints(track?.summits)
+  if (!summits.length) return bbox
+
+  return unionBounds([bbox, trackBounds(summits)])
+}
+
 // "Показать все" и первый вид: объединённый bbox всех треков и наклон камеры
 function fitAll(duration = 0) {
   if (!map) return
 
-  const bounds = unionBounds(tracks.value.map((track) => track.bbox))
+  const bounds = unionBounds(tracks.value.map(trackFitBounds))
 
   if (!bounds) return
 
@@ -569,9 +581,10 @@ function focusTrack(track) {
 // Камера к одному треку. Карты ещё нет — приблизимся, когда она поднимется
 // (см. applyRouteTrack в prepareView), поэтому здесь просто ничего не делаем
 function flyToTrack(track) {
-  if (!map || !track.bbox) return
+  const bounds = trackFitBounds(track)
+  if (!map || !bounds) return
 
-  map.fitBounds(track.bbox, {
+  map.fitBounds(bounds, {
     padding: OVERVIEW_PADDING,
     pitch: reliefError.value ? 0 : START_PITCH,
     bearing: 0,
@@ -1620,7 +1633,7 @@ function prepareView() {
 // открылся тем же местом, и сразу наклонно; совсем без него — Кавказ на минимальном
 // масштабе обзора всех треков, чтобы они загрузились сразу
 function createMap() {
-  const bounds = unionBounds(tracks.value.map((track) => track.bbox))
+  const bounds = unionBounds(tracks.value.map(trackFitBounds))
   const handoff = mapHandoff.value
 
   map = new maplibregl.Map({

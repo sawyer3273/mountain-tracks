@@ -6,6 +6,7 @@
 // на клиенте под <ClientOnly>
 import 'leaflet/dist/leaflet.css'
 import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
+import { summitLatLngPoints } from '#shared/utils/summits'
 import {
   photoMarkerIcon as buildPhotoMarkerIcon,
   photoPopupContent as buildPhotoPopupContent
@@ -127,13 +128,7 @@ function drawTrack() {
 
   // Вершины рядом с треком тоже входят в охват карты: иначе метка в 300–500 м
   // от линии оказалась бы за краем кадра
-  const boundsPoints = [...allPoints]
-  for (const summit of Array.isArray(props.summits) ? props.summits : []) {
-    const lat = Number(summit?.lat)
-    const lon = Number(summit?.lon)
-    if (Number.isFinite(lat) && Number.isFinite(lon)) boundsPoints.push([lat, lon])
-  }
-  bounds = L.latLngBounds(boundsPoints)
+  bounds = L.latLngBounds([...allPoints, ...summitLatLngPoints(props.summits)])
   fitTrack()
   state.value = 'ready'
 }

@@ -6,6 +6,7 @@
 // MapLibre грузится динамически в onMounted: в серверный бандл и в основную
 // Leaflet-карту он не попадает, окно создаётся только на клиенте.
 import { mapTrackLineStyles } from '#shared/utils/mapTrackStyle'
+import { summitLonLatPoints } from '#shared/utils/summits'
 import {
   COMMENT_POINT_SNAP_M,
   COMMENT_TARGET_POINT,
@@ -92,6 +93,13 @@ const trackLines = computed(() =>
 )
 
 const trackPoints = computed(() => trackLines.value.flat())
+
+// Охват камерой: линия трека и вершины рядом. Вершина стоит в 300–500 м от линии,
+// и без неё подпись вершины осталась бы за краем кадра
+const boundsPoints = computed(() => [
+  ...trackPoints.value,
+  ...summitLonLatPoints(props.summits)
+])
 
 const hasTrack = computed(() => trackPoints.value.length > 1)
 
@@ -702,7 +710,7 @@ function fitToTrack(duration = 700, pitch = START_PITCH) {
 
   if (!points.length) return
 
-  map.fitBounds(trackBounds(points), {
+  map.fitBounds(trackBounds(boundsPoints.value), {
     padding: FIT_PADDING,
     pitch,
     bearing: pitch ? trackBearing(points) : 0,
@@ -743,7 +751,7 @@ function isTrackInView() {
 
   if (!view) return false
 
-  const [[west, south], [east, north]] = trackBounds(points)
+  const [[west, south], [east, north]] = trackBounds(boundsPoints.value)
   // Небольшой запас: подгонка считается с округлением, лишний прыжок нам не нужен
   const pad = 0.001
 
@@ -789,7 +797,7 @@ function createMap() {
     // отменял бы уже запрошенные плитки высот, а отменённый запрос приходит ошибкой
     ...(points.length > 1
       ? {
-          bounds: trackBounds(points),
+          bounds: trackBounds(boundsPoints.value),
           fitBoundsOptions: {
             padding: FIT_PADDING,
             pitch: START_PITCH,

@@ -8,7 +8,9 @@ import {
   normalizeSummits,
   parseElevationM,
   pickTrackSummits,
-  summitDistanceToTrackM
+  summitDistanceToTrackM,
+  summitLatLngPoints,
+  summitLonLatPoints
 } from '../shared/utils/summits.js'
 import { cellsForSegments, parseOverpassPeaks } from '../server/utils/summitOsm.js'
 
@@ -236,4 +238,28 @@ test('квадраты Overpass: соседние точки — один ква
   // битые координаты пропускаем
   assert.deepEqual(cellsForSegments([[[200, 43.0]]]), [])
   assert.deepEqual(cellsForSegments([]), [])
+})
+
+test('точки вершин для охвата карты: порядок осей Leaflet и MapLibre, битые записи пропускаются', () => {
+  const summits = [
+    { name: 'Асбестная', lat: 44.0087537, lon: 40.4552 },
+    { name: 'Без широты', lat: null, lon: 40.1 },
+    { name: 'Пустая долгота', lat: 44, lon: '' },
+    { name: 'Строкой', lat: '43.5', lon: '40.2' },
+    null,
+    'нет'
+  ]
+
+  // Leaflet ждёт [lat, lon], MapLibre — [lon, lat]; null и пустая строка не ноль
+  assert.deepEqual(summitLatLngPoints(summits), [
+    [44.0087537, 40.4552],
+    [43.5, 40.2]
+  ])
+  assert.deepEqual(summitLonLatPoints(summits), [
+    [40.4552, 44.0087537],
+    [40.2, 43.5]
+  ])
+
+  assert.deepEqual(summitLatLngPoints(null), [])
+  assert.deepEqual(summitLonLatPoints('нет'), [])
 })
