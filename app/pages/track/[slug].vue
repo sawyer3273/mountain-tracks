@@ -741,6 +741,7 @@ useHead(() => ({
             :segments="segments"
             :name="track.name"
             :photos="photos"
+            :summits="summits"
             @open-3d="is3dOpen = true"
           />
           <template #fallback>

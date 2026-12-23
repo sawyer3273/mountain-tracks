@@ -16,7 +16,9 @@ const props = defineProps({
   segments: { type: Array, default: () => [] },
   name: { type: String, default: '' },
   // Фото трека: маркеры с превью на карте, по клику на превью — лайтбокс
-  photos: { type: Array, default: () => [] }
+  photos: { type: Array, default: () => [] },
+  // Вершины рядом с треком: точки с названием и высотой в подсказке
+  summits: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['open-3d'])
@@ -38,6 +40,8 @@ const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 const CASING_COLOR = '#ffffff'
+// Вершина на карте — коралловый кружок с белой обводкой, как у меток на карте
+const SUMMIT_COLOR = '#ff6858'
 // Белая обводка шире линии на 3 px, как у 3D-вида трека
 const CASING_EXTRA_WIDTH = 3
 const FIT_PADDING = [24, 24]
@@ -46,6 +50,7 @@ let map = null
 let leaflet = null
 let layerGroup = null
 let photoLayer = null
+let summitLayer = null
 let hoverMarker = null
 let resizeObserver = null
 let bounds = null
@@ -120,9 +125,64 @@ function drawTrack() {
     .bindTooltip('Финиш')
     .addTo(layerGroup)
 
-  bounds = L.latLngBounds(allPoints)
+  // Вершины рядом с треком тоже входят в охват карты: иначе метка в 300–500 м
+  // от линии оказалась бы за краем кадра
+  const boundsPoints = [...allPoints]
+  for (const summit of Array.isArray(props.summits) ? props.summits : []) {
+    const lat = Number(summit?.lat)
+    const lon = Number(summit?.lon)
+    if (Number.isFinite(lat) && Number.isFinite(lon)) boundsPoints.push([lat, lon])
+  }
+  bounds = L.latLngBounds(boundsPoints)
   fitTrack()
   state.value = 'ready'
+}
+
+// --- Вершины рядом с треком ------------------------------------------------
+// Коралловый кружок на месте вершины, название и высота — в подсказке при
+// наведении. Точки лежат в своём слое: линия трека перерисовывается отдельно
+
+function clearSummitMarkers() {
+  if (!summitLayer) return
+
+  summitLayer.remove()
+  summitLayer = null
+}
+
+function renderSummitMarkers() {
+  if (!map || !leaflet) return
+
+  clearSummitMarkers()
+
+  // Линии ещё нет (или в треке нет точек) — метки ставить не к чему
+  if (state.value !== 'ready') return
+
+  const list = Array.isArray(props.summits) ? props.summits : []
+  if (!list.length) return
+
+  summitLayer = leaflet.layerGroup().addTo(map)
+
+  for (const summit of list) {
+    const lat = Number(summit?.lat)
+    const lon = Number(summit?.lon)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+    const elevationM = Number(summit?.elevationM)
+    const label = Number.isFinite(elevationM)
+      ? `${summit.name} · ${Math.round(elevationM)} м`
+      : String(summit?.name ?? '')
+
+    leaflet
+      .circleMarker([lat, lon], {
+        radius: 6,
+        color: CASING_COLOR,
+        weight: 2,
+        fillColor: SUMMIT_COLOR,
+        fillOpacity: 1
+      })
+      .bindTooltip(label, { direction: 'top', offset: [0, -6] })
+      .addTo(summitLayer)
+  }
 }
 
 // --- Фото на карте ---------------------------------------------------------
@@ -195,6 +255,7 @@ onMounted(async () => {
     // чтобы карта открылась в том же состоянии, что и /map
     readStoredPhotoVisibility()
     drawTrack()
+    renderSummitMarkers()
     renderPhotoMarkers()
   } catch (error) {
     state.value = 'error'
@@ -253,6 +314,18 @@ watch(() => props.segments, () => {
 // Фото догрузились или свитчер «Фото» переключили — перерисовываем маркеры
 watch([() => props.photos, photosVisible], renderPhotoMarkers, { flush: 'post' })
 
+// Вершины пришли или изменились — обновляем метки и охват карты
+watch(
+  () => props.summits,
+  () => {
+    if (!map) return
+
+    drawTrack()
+    renderSummitMarkers()
+  },
+  { flush: 'post' }
+)
+
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
@@ -261,6 +334,7 @@ onBeforeUnmount(() => {
   leaflet = null
   layerGroup = null
   photoLayer = null
+  summitLayer = null
   hoverMarker = null
   bounds = null
 })
