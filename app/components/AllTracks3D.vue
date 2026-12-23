@@ -841,9 +841,6 @@ function createLabels() {
   updateLabels()
 }
 
-// Свитчер «Вершины» переключили — метки снимаем или ставим заново
-watch(summitsVisible, () => createSummitLabels(), { flush: 'post' })
-
 // --- Фото в 3D -------------------------------------------------------------
 // В обычном режиме фото показываем у всех треков того, чьи треки открыты —
 // своих или выбранного в блоке справа пользователя: видно, где сделаны снимки по
@@ -1271,6 +1268,10 @@ function updatePhotoMarkers(force = false) {
 watch(mapPhotos, () => updatePhotoMarkers())
 watch(mapGroups, () => updatePhotoMarkers())
 watch(photosVisible, () => updatePhotoMarkers())
+
+// Свитчер «Вершины» переключили — метки вершин снимаем или ставим заново.
+// Здесь, а не рядом с createSummitLabels: там summitsVisible ещё не объявлен
+watch(summitsVisible, () => createSummitLabels(), { flush: 'post' })
 
 // --- Комментарии к точкам трека ---------------------------------------------
 // Точка на линии выбранного трека: второй клик по нему открывает подсказку,
