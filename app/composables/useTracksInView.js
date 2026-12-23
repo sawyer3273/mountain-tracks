@@ -15,6 +15,7 @@ import {
   viewRequestKey
 } from '../../shared/utils/trackView.js'
 import { normalizeDifficultyTrackFields } from '../../shared/utils/trackDifficulty.js'
+import { normalizeSummits } from '../../shared/utils/summits.js'
 
 // Треки всех пользователей в видимой области карты: запрос по bbox с запасом по
 // краям, пауза при движении карты, отмена устаревших запросов и два кэша —
@@ -204,6 +205,9 @@ export function normalizeViewPayload(payload) {
         { difficultyBreakdown: value.difficultyBreakdown ?? null }
       )
     }
+    // Вершины рядом с треками видимой области: поле добавляем, только когда оно
+    // есть в ответе, — форма старых ответов и тестов не меняется
+    if (Array.isArray(value.summits)) item.summits = normalizeSummits(value.summits)
     if (typeof value.slug === 'string' && value.slug) item.slug = value.slug
     if (typeof value.ownerUsername === 'string' && value.ownerUsername) {
       item.ownerUsername = value.ownerUsername

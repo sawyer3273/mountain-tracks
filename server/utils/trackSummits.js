@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, inArray } from 'drizzle-orm'
 import { pickTrackSummits } from '#shared/utils/summits'
 // Явное расширение: модуль импортирует и бэкфилл под обычным node
 import { db, trackSummits as trackSummitsTable, tracks as tracksTable } from './db.ts'
@@ -59,6 +59,37 @@ export function listTrackSummits(trackId) {
     .orderBy(asc(trackSummitsTable.distanceM), asc(trackSummitsTable.name))
     .all()
     .map(publicSummit)
+}
+
+// Вершины сразу для нескольких треков: id трека → список (ближайшие первыми).
+// Один запрос в базу на весь ответ карты — списку, обзору и bbox
+export function listSummitsForTrackIds(trackIds) {
+  const map = new Map()
+  const ids = [
+    ...new Set(
+      (Array.isArray(trackIds) ? trackIds : [])
+        .map((id) => String(id ?? ''))
+        .filter(Boolean)
+    )
+  ]
+
+  if (!ids.length) return map
+
+  const rows = db
+    .select()
+    .from(trackSummitsTable)
+    .where(inArray(trackSummitsTable.trackId, ids))
+    .orderBy(asc(trackSummitsTable.distanceM), asc(trackSummitsTable.name))
+    .all()
+
+  for (const row of rows) {
+    const list = map.get(row.trackId)
+
+    if (list) list.push(publicSummit(row))
+    else map.set(row.trackId, [publicSummit(row)])
+  }
+
+  return map
 }
 
 // Пересчёт не удался (Overpass занят, ответил 502 или 429): пробуем ещё раз

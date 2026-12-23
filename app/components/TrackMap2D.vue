@@ -17,7 +17,7 @@ const props = defineProps({
   name: { type: String, default: '' },
   // Фото трека: маркеры с превью на карте, по клику на превью — лайтбокс
   photos: { type: Array, default: () => [] },
-  // Вершины рядом с треком: точки с названием и высотой в подсказке
+  // Вершины рядом с треком: коралловые точки с постоянной подписью названия
   summits: { type: Array, default: () => [] }
 })
 
@@ -139,8 +139,9 @@ function drawTrack() {
 }
 
 // --- Вершины рядом с треком ------------------------------------------------
-// Коралловый кружок на месте вершины, название и высота — в подсказке при
-// наведении. Точки лежат в своём слое: линия трека перерисовывается отдельно
+// Коралловый кружок на месте вершины и постоянная подпись с названием: она
+// меньше названия трека на /map и не кликабельна (стили — map-summits.css).
+// Точки лежат в своём слое: линия трека перерисовывается отдельно
 
 function clearSummitMarkers() {
   if (!summitLayer) return
@@ -167,20 +168,22 @@ function renderSummitMarkers() {
     const lon = Number(summit?.lon)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
 
-    const elevationM = Number(summit?.elevationM)
-    const label = Number.isFinite(elevationM)
-      ? `${summit.name} · ${Math.round(elevationM)} м`
-      : String(summit?.name ?? '')
-
     leaflet
       .circleMarker([lat, lon], {
-        radius: 6,
+        radius: 5,
         color: CASING_COLOR,
-        weight: 2,
+        weight: 1.5,
         fillColor: SUMMIT_COLOR,
-        fillOpacity: 1
+        fillOpacity: 1,
+        interactive: false
       })
-      .bindTooltip(label, { direction: 'top', offset: [0, -6] })
+      .bindTooltip(String(summit?.name ?? ''), {
+        permanent: true,
+        interactive: false,
+        direction: 'top',
+        offset: [0, -8],
+        className: 'summit-label'
+      })
       .addTo(summitLayer)
   }
 }

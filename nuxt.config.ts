@@ -6,8 +6,8 @@ export default defineNuxtConfig({
   // Google Fonts отдаёт кириллицу отдельным блоком @font-face с unicode-range,
   // поэтому русский текст набирается тем же Inter, что и латиница
   // map-photos.css — общие стили маркеров фото и попапа для обеих карт Leaflet
-  // (/map и страницы трека)
-  css: ['~/assets/css/tokens.css', '~/assets/css/map-photos.css'],
+  // (/map и страницы трека), map-summits.css — подписи вершин на них же
+  css: ['~/assets/css/tokens.css', '~/assets/css/map-photos.css', '~/assets/css/map-summits.css'],
   app: {
     head: {
       link: [

@@ -84,6 +84,18 @@ const LABEL_OPTIONS = { permanent: true, interactive: true, direction: 'top', of
 // Название трека приходит от пользователя: в tooltip оно попадает только текстом
 const LABEL_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
+// Вершины рядом с треками: коралловая точка и постоянная подпись с названием.
+// Подпись меньше названия трека и не кликабельна (стили — map-summits.css);
+// от масштаба она не зависит: вершин мало, название нужно видеть сразу
+const SUMMIT_COLOR = '#ff6858'
+const SUMMIT_CLASS = 'summit-label'
+const SUMMIT_OPTIONS = {
+  permanent: true,
+  interactive: false,
+  direction: 'top',
+  offset: [0, -8]
+}
+
 const {
   tracks,
   selectedId,
@@ -279,6 +291,9 @@ let profileMarker = null
 // Подписи на карте: id трека → tooltip. Храним их, чтобы переименование и удаление
 // обновляли подпись без перерисовки линий и нового fitBounds
 const labelTooltips = new Map()
+// Вершины на карте: маркеры с постоянной подписью. Подпись привязана к маркеру
+// и снимается вместе с ним, поэтому храним сами маркеры
+let summitMarkers = []
 // Приближение к треку могли попросить до создания карты (переход по ссылке
 // открывается раньше, чем загрузится Leaflet) — доводим его после инициализации
 let pendingFitTrack = null
@@ -808,6 +823,47 @@ function addLabel(entry) {
   labelTooltips.set(id, tooltip)
 }
 
+// Ключ вершины: одна и та же гора может быть у нескольких треков (у каждого своя
+// строка в базе), а точка на карте должна быть одна
+function summitKey(summit) {
+  return `${summit.name}|${Number(summit.lat).toFixed(5)}|${Number(summit.lon).toFixed(5)}`
+}
+
+// Вершины нарисованных треков: коралловая точка и постоянная подпись с названием.
+// Высота в подпись не входит — она есть в карточке трека, а на карте важнее имя
+function addSummits(entries) {
+  const seen = new Set()
+
+  for (const entry of entries) {
+    const summits = Array.isArray(entry.track.summits) ? entry.track.summits : []
+
+    for (const summit of summits) {
+      const lat = Number(summit?.lat)
+      const lon = Number(summit?.lon)
+      if (!summit?.name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+      const key = summitKey(summit)
+      if (seen.has(key)) continue
+
+      seen.add(key)
+
+      const marker = leaflet
+        .circleMarker([lat, lon], {
+          radius: 5,
+          color: '#ffffff',
+          weight: 1.5,
+          fillColor: SUMMIT_COLOR,
+          fillOpacity: 1,
+          interactive: false
+        })
+        .bindTooltip(String(summit.name), { ...SUMMIT_OPTIONS, className: SUMMIT_CLASS })
+        .addTo(map)
+
+      summitMarkers.push(marker)
+    }
+  }
+}
+
 // --- Фото на карте ---------------------------------------------------------
 // Маркеры с превью у всех своих снимков (все треки сразу) и метки групп
 // «Группа: N фото» другого цвета. Подписи и названия групп попадают в DOM
@@ -1303,6 +1359,11 @@ function clearLayers() {
   for (const tooltip of labelTooltips.values()) tooltip.remove()
 
   labelTooltips.clear()
+
+  // Вершины тоже: подписи снимаются вместе с маркерами
+  for (const marker of summitMarkers) marker.remove()
+
+  summitMarkers = []
 }
 
 // Какие треки сейчас на карте: все свои (выбранный помечен active) и/или все треки
@@ -1446,6 +1507,9 @@ function renderTracks() {
     // в обычном режиме, поэтому плашка активного трека остаётся на виду всегда
     for (const entry of entries) addLabel(entry)
 
+    // Вершины видимых треков — поверх линий, со своими постоянными подписями
+    addSummits(entries)
+
     return
   }
 
@@ -1474,6 +1538,9 @@ function renderTracks() {
   for (const entry of selectedEntries) {
     addTrackLine(entry, lineStyles.value.selected, profileLineHandlers())
   }
+
+  // Вершины нарисованных треков — поверх линий, со своими постоянными подписями
+  addSummits(entries)
 
   const selectedSegments = segmentsOf(selectedEntries)
 
@@ -2873,6 +2940,7 @@ onBeforeUnmount(() => {
         :segments="profileTrack.segments ?? []"
         :name="profileTrack.name"
         :photos="selectedPhotos"
+        :summits="profileTrack.summits ?? []"
         @close="is3dOpen = false"
       />
     </ClientOnly>

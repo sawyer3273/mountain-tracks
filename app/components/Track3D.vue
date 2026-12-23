@@ -35,7 +35,9 @@ const props = defineProps({
   name: { type: String, default: '' },
   // Фото трека: маркеры над рельефом, по клику — превью, а по клику на снимке —
   // он же на весь экран
-  photos: { type: Array, default: () => [] }
+  photos: { type: Array, default: () => [] },
+  // Вершины рядом с треком: коралловые точки с постоянными подписями названий
+  summits: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['close'])
@@ -358,6 +360,55 @@ function createPhotoMarkers() {
 watch([() => props.photos, photosVisible], () => {
   if (viewPrepared) createPhotoMarkers()
 })
+
+// --- Вершины рядом с треком ------------------------------------------------
+// Коралловая точка на месте вершины и подпись с названием над ней: подпись
+// меньше названия трека и не перехватывает клики — линия и комментарии важнее
+const summitMarkers = new Map()
+
+function destroySummitMarkers() {
+  for (const marker of summitMarkers.values()) marker.remove()
+
+  summitMarkers.clear()
+}
+
+function createSummitMarkers() {
+  if (!map || !maplibregl || !viewPrepared) return
+
+  destroySummitMarkers()
+
+  for (const summit of Array.isArray(props.summits) ? props.summits : []) {
+    const lat = Number(summit?.lat)
+    const lon = Number(summit?.lon)
+    if (!summit?.name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+    const element = document.createElement('div')
+    element.className = 'track-3d__summit'
+
+    const label = document.createElement('span')
+    label.className = 'track-3d__summit-label'
+    label.textContent = String(summit.name)
+
+    const dot = document.createElement('span')
+    dot.className = 'track-3d__summit-dot'
+
+    element.append(label, dot)
+
+    const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+      .setLngLat([lon, lat])
+      .addTo(map)
+
+    summitMarkers.set(summit.id || `${summit.name}|${lat}|${lon}`, marker)
+  }
+}
+
+// Метки могли прийти или измениться, пока окно открыто
+watch(
+  () => props.summits,
+  () => {
+    if (viewPrepared) createSummitMarkers()
+  }
+)
 
 // --- Комментарии к точкам трека ---------------------------------------------
 // Сводка по треку — существующие точки с числом комментариев и привязка нового
@@ -714,6 +765,8 @@ function prepareView() {
   createPhotoMarkers()
   // Маркеры точек с комментариями — там же
   createPointCommentMarkers()
+  // Вершины рядом с треком — по тому же загруженному стилю
+  createSummitMarkers()
   // Подгоняем только если вид не сошёлся: лишний прыжок отменяет запрос плиток высот
   if (!isTrackInView()) fitToTrack(0)
   startReliefTimer()
@@ -856,6 +909,7 @@ onBeforeUnmount(() => {
   stopFlight()
   destroyPhotoMarkers()
   destroyPointCommentMarkers()
+  destroySummitMarkers()
   closeLineCommentPopup()
   detachRelief?.()
   detachRelief = null
@@ -1281,6 +1335,41 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
+}
+
+/* Вершина в 3D-виде трека: коралловая точка и подпись с названием над ней.
+   Подпись меньше названия трека, клики пропускаем сквозь неё */
+:global(.track-3d__summit) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+:global(.track-3d__summit-label) {
+  max-width: 140px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--night) 18%, transparent);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+
+:global(.track-3d__summit-dot) {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: #ff6858;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.4);
 }
 
 /* Маркер точки с комментариями: коралловое облачко с числом, как на обычной карте */

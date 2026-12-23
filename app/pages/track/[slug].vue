@@ -836,6 +836,7 @@ useHead(() => ({
         :segments="segments"
         :name="track.name"
         :photos="photos"
+        :summits="summits"
         @close="is3dOpen = false"
       />
     </ClientOnly>

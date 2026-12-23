@@ -5,6 +5,7 @@
 import { isTrackDateSource } from '#shared/utils/trackDate'
 import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
 import { normalizeDifficultyTrackFields } from '#shared/utils/trackDifficulty'
+import { normalizeSummits } from '#shared/utils/summits'
 
 // Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
@@ -80,6 +81,8 @@ export function trackFromMeta(meta) {
     ownerProfileHidden: meta.ownerProfileHidden === true,
     // pending — заявка ещё не подтверждена владельцем, approved — участник
     participationStatus: normalizeParticipantStatus(meta.participationStatus),
+    // Вершины рядом с треком: сервер шлёт их вместе со списком и обзором
+    summits: normalizeSummits(meta.summits),
     segments: []
   }
 }
@@ -213,6 +216,7 @@ function overviewFromServer(value, ownerId = '') {
     ascentM,
     ...normalizeDifficultyTrackFields({ ...value, distanceKm, ascentM }),
     difficultyBreakdown: value.difficultyBreakdown ?? null,
+    summits: normalizeSummits(value.summits),
     lines,
     bbox: normalizeBbox(value.bbox, lines)
   }

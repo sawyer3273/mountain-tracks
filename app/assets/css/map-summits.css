@@ -1,0 +1,30 @@
+/* Подписи вершин на картах Leaflet — общие для /map (components/TrackMap.vue)
+   и страницы трека (components/TrackMap2D.vue). Подпись постоянная, а не
+   подсказка при наведении: меньше названия трека и не кликабельна — она только
+   поясняет коралловую точку вершины */
+
+:is(.track-map__canvas, .track-map2d__canvas) .summit-label {
+  max-width: 140px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--night) 18%, transparent);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Стрелки у подписи нет, поэтому отступ leaflet.css под неё не нужен:
+     подпись стоит ровно на offset маркера */
+  margin: 0;
+  pointer-events: none;
+}
+
+/* Стрелка leaflet-tooltip только цепляет взгляд — у подписи вершины её нет */
+:is(.track-map__canvas, .track-map2d__canvas) .summit-label::before {
+  display: none;
+}

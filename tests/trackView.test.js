@@ -203,6 +203,49 @@ test('ответ bbox нормализуется: линии, владелец, 
   ])
 })
 
+test('вершины из bbox нормализуются и попадают в трек', () => {
+  const result = normalizeViewPayload({
+    tracks: [
+      {
+        id: 't1',
+        name: 'Хребет',
+        lines: [
+          [
+            [40, 43],
+            [40.1, 43.1]
+          ]
+        ],
+        summits: [
+          { id: 's1', name: 'Гут', elevationM: 1012, distanceM: 12, lat: 43.05, lon: 40.05 },
+          { name: '', lat: 43, lon: 40 }
+        ]
+      }
+    ]
+  })
+
+  assert.deepEqual(result.tracks[0].summits, [
+    { id: 's1', name: 'Гут', elevationM: 1012, distanceM: 12, lat: 43.05, lon: 40.05 }
+  ])
+
+  // старый ответ без поля вершин форму трека не меняет
+  const legacy = normalizeViewPayload({
+    tracks: [
+      {
+        id: 't2',
+        name: 'Без вершин',
+        lines: [
+          [
+            [40, 43],
+            [40.1, 43.1]
+          ]
+        ]
+      }
+    ]
+  })
+
+  assert.equal('summits' in legacy.tracks[0], false)
+})
+
 test('фото из bbox нормализуются, а снимки без координат отбрасываются', () => {
   const photos = normalizeViewPhotos({
     photos: [

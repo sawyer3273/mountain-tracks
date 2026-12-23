@@ -5,6 +5,7 @@ import {
   SUMMIT_MAX_COUNT,
   SUMMIT_MIN_ELEVATION_M,
   SUMMIT_NEAR_RADIUS_M,
+  normalizeSummits,
   parseElevationM,
   pickTrackSummits,
   summitDistanceToTrackM
@@ -178,6 +179,39 @@ test('разбор ответа Overpass: вершины с названием �
   // мусор вместо ответа не роняет разбор
   assert.deepEqual(parseOverpassPeaks(null), [])
   assert.deepEqual(parseOverpassPeaks({ elements: 'нет' }), [])
+})
+
+test('список вершин с сервера нормализуется, а битые записи отбрасываются', () => {
+  const list = normalizeSummits([
+    {
+      id: 's1',
+      name: '  Гут ',
+      elevationM: '1012',
+      distanceM: '12',
+      lat: '43.5',
+      lon: '40.1'
+    },
+    { name: 'Без координат', lat: null, lon: 40 },
+    { name: '', lat: 43, lon: 40 },
+    null,
+    { name: 'Без высоты', lat: 43.1, lon: 40.2 }
+  ])
+
+  assert.equal(list.length, 2)
+  assert.deepEqual(list[0], {
+    id: 's1',
+    name: 'Гут',
+    elevationM: 1012,
+    distanceM: 12,
+    lat: 43.5,
+    lon: 40.1
+  })
+  assert.equal(list[1].elevationM, null)
+  assert.equal(list[1].distanceM, null)
+
+  // мусор вместо списка не роняет разбор
+  assert.deepEqual(normalizeSummits(null), [])
+  assert.deepEqual(normalizeSummits('нет'), [])
 })
 
 test('квадраты Overpass: соседние точки — один квадрат, длинный трек — несколько', () => {

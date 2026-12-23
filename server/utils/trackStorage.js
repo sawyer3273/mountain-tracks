@@ -68,7 +68,7 @@ import {
   isValidOverviewCoords
 } from './trackOverview'
 import { detachWidgetTrack } from './widgets'
-import { scheduleTrackSummits } from './trackSummits'
+import { listSummitsForTrackIds, scheduleTrackSummits } from './trackSummits'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
 // data/tracks/<userId>/<trackId>.gpx. В базе только путь (gpx_path), поэтому
@@ -316,8 +316,12 @@ export async function list(userId, filters = {}) {
   const ownIds = rows.map((row) => row.id)
   const shared = sharedTracksOf(userId, ownIds)
   const sorted = sortTracksByDate([...own, ...shared])
+  const metas = applyTrackListFilters(sorted, filters).map(toPublicMeta)
+  // Вершины рядом с треком едут вместе со списком: карта и страницы треков
+  // показывают их, не делая отдельный запрос на каждый трек
+  const summits = listSummitsForTrackIds(metas.map((track) => track.id))
 
-  return applyTrackListFilters(sorted, filters).map(toPublicMeta)
+  return metas.map((meta) => ({ ...meta, summits: summits.get(meta.id) ?? [] }))
 }
 
 // Сколько найденных строк отдаём: поиск идёт по всей базе, а в панель списка должно
@@ -548,6 +552,10 @@ export async function tracksInBbox({
     })
   }
 
+  // Вершины рядом с треками видимой области: по ним на карте ставятся подписи
+  const summits = listSummitsForTrackIds(tracks.map((track) => track.id))
+  for (const track of tracks) track.summits = summits.get(track.id) ?? []
+
   return { tracks, total, lod, limit: cappedLimit }
 }
 
@@ -610,7 +618,7 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
     if (typeof onGeometryRebuilt === 'function') await onGeometryRebuilt(track.id)
   }
 
-  return sortTracksByDate(tracks).map((track) => {
+  const metas = sortTracksByDate(tracks).map((track) => {
     const meta = {
       id: track.id,
       name: track.name,
@@ -635,6 +643,10 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
 
     return meta
   })
+  // Вершины рядом с треками: в 3D-обзоре они подписаны на карте так же, как в 2D
+  const summits = listSummitsForTrackIds(metas.map((meta) => meta.id))
+
+  return metas.map((meta) => ({ ...meta, summits: summits.get(meta.id) ?? [] }))
 }
 
 // Метаданные + исходный GPX; null, если трека нет (или файл потерялся).

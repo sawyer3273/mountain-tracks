@@ -148,3 +148,38 @@ export function pickTrackSummits(peaks, segments, options = {}) {
     )
     .slice(0, limit)
 }
+
+// Список вершин из ответа сервера (метаданные трека, обзор, bbox): оставляем
+// только записи с названием и координатами, числа приводим к числу. Пустой
+// список — вершин нет или сервер их ещё не прислал
+export function normalizeSummits(value) {
+  if (!Array.isArray(value)) return []
+
+  const list = []
+
+  // null и пустая строка не числа: Number(null) дал бы 0, а это не координата
+  const hasValue = (item) => item !== null && item !== undefined && item !== ''
+
+  for (const item of value) {
+    if (item === null || typeof item !== 'object') continue
+
+    const name = typeof item.name === 'string' ? item.name.trim() : ''
+    const lat = hasValue(item.lat) ? Number(item.lat) : NaN
+    const lon = hasValue(item.lon) ? Number(item.lon) : NaN
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+    const elevationM = hasValue(item.elevationM) ? Number(item.elevationM) : NaN
+    const distanceM = hasValue(item.distanceM) ? Number(item.distanceM) : NaN
+
+    list.push({
+      id: typeof item.id === 'string' ? item.id : '',
+      name,
+      elevationM: Number.isFinite(elevationM) ? elevationM : null,
+      distanceM: Number.isFinite(distanceM) ? distanceM : null,
+      lat,
+      lon
+    })
+  }
+
+  return list
+}

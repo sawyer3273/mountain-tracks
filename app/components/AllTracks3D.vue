@@ -275,6 +275,9 @@ const fullGeometry = new Map()
 const geometryRequests = new Map()
 // Подписи треков на карте: id → { marker, element }
 const labels = new Map()
+// Подписи вершин: ключ вершины → { marker }. Ключ — сама вершина, а не трек:
+// одна гора может быть у нескольких треков, а точка на карте нужна одна
+const summitLabels = new Map()
 
 // Треки в порядке «новые сверху»: тот же порядок, что и в списке на обычной карте
 const sortedTracks = computed(() => sortTracksByDate(tracks.value))
@@ -727,6 +730,61 @@ function destroyLabels() {
   for (const { marker } of labels.values()) marker.remove()
 
   labels.clear()
+  destroySummitLabels()
+}
+
+// Ключ вершины: одна и та же гора у разных треков должна дать одну точку
+function summitLabelKey(summit) {
+  return `${summit.name}|${Number(summit.lat).toFixed(5)}|${Number(summit.lon).toFixed(5)}`
+}
+
+function destroySummitLabels() {
+  for (const { marker } of summitLabels.values()) marker.remove()
+
+  summitLabels.clear()
+}
+
+// Вершины рядом с треками: коралловая точка и постоянная подпись с названием.
+// Подпись меньше названия трека и от масштаба не зависит — вершин мало, а имя
+// нужно видеть сразу (стили — ниже, .all-tracks-3d__summit*)
+function createSummitLabels() {
+  if (!map) return
+
+  destroySummitLabels()
+
+  const seen = new Set()
+
+  for (const track of sortedTracks.value) {
+    for (const summit of Array.isArray(track.summits) ? track.summits : []) {
+      const lat = Number(summit?.lat)
+      const lon = Number(summit?.lon)
+      if (!summit?.name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+      const key = summitLabelKey(summit)
+      if (seen.has(key)) continue
+
+      seen.add(key)
+
+      const element = document.createElement('div')
+      element.className = 'all-tracks-3d__summit'
+
+      const label = document.createElement('span')
+      label.className = 'all-tracks-3d__summit-label'
+      // Название приходит из OSM: в DOM попадает только текстом
+      label.textContent = summit.name
+
+      const dot = document.createElement('span')
+      dot.className = 'all-tracks-3d__summit-dot'
+
+      element.append(label, dot)
+
+      const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+        .setLngLat([lon, lat])
+        .addTo(map)
+
+      summitLabels.set(key, { marker })
+    }
+  }
 }
 
 function createLabels() {
@@ -762,6 +820,8 @@ function createLabels() {
     labels.set(track.id, { marker, element })
   }
 
+  // Вершины видимых треков — рядом с названиями, поверх линий
+  createSummitLabels()
   updateLabels()
 }
 
@@ -3152,6 +3212,41 @@ onBeforeUnmount(() => {
 :global(.all-tracks-3d__label--active) {
   background: var(--coral);
   color: var(--night);
+}
+
+/* Вершина на 3D-карте: коралловая точка и подпись над ней. Подпись меньше
+   названия трека и не кликабельна — только поясняет точку (создаётся в JS) */
+:global(.all-tracks-3d__summit) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+:global(.all-tracks-3d__summit-label) {
+  max-width: 140px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--night) 18%, transparent);
+  color: var(--night);
+  font-family: var(--f);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+
+:global(.all-tracks-3d__summit-dot) {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: #ff6858;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.4);
 }
 
 /* Маркер фото — круглая миниатюра над рельефом (создаётся в JS) */
