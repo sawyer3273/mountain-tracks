@@ -68,6 +68,7 @@ import {
   isValidOverviewCoords
 } from './trackOverview'
 import { detachWidgetTrack } from './widgets'
+import { scheduleTrackSummits } from './trackSummits'
 
 // Метаданные треков живут в SQLite (таблица tracks), а сами GPX-файлы — на диске:
 // data/tracks/<userId>/<trackId>.gpx. В базе только путь (gpx_path), поэтому
@@ -706,7 +707,18 @@ export function findTrackOwner(trackId) {
 // discoverStartDate: клиент их не считает
 export async function save(
   userId,
-  { name, gpx, metrics, date, description = null, visibility, keepDate = false } = {}
+  {
+    name,
+    gpx,
+    metrics,
+    date,
+    description = null,
+    visibility,
+    keepDate = false,
+    // Ручной трек из редактора вершины не пересчитывает: он состоит из кликов,
+    // а «рядом с линией» из пары точек — ещё не прохождение (manual.post.js)
+    recalculateSummits = true
+  } = {}
 ) {
   if (typeof gpx !== 'string' || !gpx.length) {
     throw createError({ statusCode: 400, message: 'Пустой файл трека' })
@@ -776,6 +788,9 @@ export async function save(
   }
 
   safeRecalculateUserBadges(userId, { trackId: id })
+  // Вершины рядом с треком ищутся в фоне после загрузки: Overpass отвечает
+  // секундами, поэтому ответ загрузки его не ждёт
+  if (recalculateSummits) scheduleTrackSummits(id)
 
   // Наружу — те же поля, что и в списке треков: служебные coords/bbox/gpxPath
   // клиенту не нужны, а путь к файлу в ответе API — лишнее
@@ -1157,6 +1172,8 @@ export async function updatePoints(userId, trackId, segments, options = {}) {
   // Точки заменили целиком — прежний обратный путь и его копия больше не нужны
   await removeReverseBackupFile(row)
   refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
+  // Линия трека изменилась — вершины рядом пересчитываются заново
+  scheduleTrackSummits(updated.id)
 
   return { meta: toPublicMeta(rowToTrack(updated)), gpx }
 }
@@ -1221,6 +1238,8 @@ export async function restoreOriginalPoints(userId, trackId) {
     // Трек вернулся к оригиналу — обратный путь и его копия больше не нужны
     await removeReverseBackupFile(row)
     refreshBadgesForTrack(updated.id, updated.userId, { trackIdForAward: updated.id })
+    // Точки снова исходные — вершины рядом пересчитываются заново
+    scheduleTrackSummits(updated.id)
 
     return { meta: toPublicMeta(rowToTrack(updated)), gpx }
   } catch (error) {

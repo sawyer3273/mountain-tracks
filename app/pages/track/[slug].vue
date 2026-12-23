@@ -1,4 +1,5 @@
 <script setup>
+import { SUMMIT_MIN_ELEVATION_M, SUMMIT_NEAR_RADIUS_M } from '#shared/utils/summits'
 import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { formatTrackDate } from '#shared/utils/trackDate'
 import {
@@ -60,6 +61,11 @@ const segments = computed(() =>
 const photos = computed(() =>
   Array.isArray(pageData.value?.photos) ? pageData.value.photos : []
 )
+// Вершины рядом с треком: готовый список от сервера (server/utils/trackSummits.js),
+// пустой — блок не показываем вовсе
+const summits = computed(() =>
+  Array.isArray(pageData.value?.summits) ? pageData.value.summits : []
+)
 const viewer = computed(() => pageData.value?.viewer ?? {})
 const isPublicTrack = computed(() => pageData.value?.isPublic === true)
 
@@ -94,6 +100,15 @@ const distanceText = computed(
   () => `${kilometersFormat.format(Number(track.value?.distanceKm) || 0)} км`
 )
 const ascentText = computed(() => `${metersFormat.format(Number(track.value?.ascentM) || 0)} м`)
+
+// Подписи вершин: высота и ближайшее расстояние от вершины до линии трека
+function summitElevationText(elevationM) {
+  return `${metersFormat.format(Number(elevationM) || 0)} м`
+}
+
+function summitDistanceText(distanceM) {
+  return `${metersFormat.format(Number(distanceM) || 0)} м от трека`
+}
 const trackDateText = computed(() =>
   formatTrackDate(track.value).replace(/ \(дата загрузки\)$/, '')
 )
@@ -749,6 +764,35 @@ useHead(() => ({
         />
       </section>
 
+      <!-- Вершины рядом: именованные вершины OpenStreetMap выше 750 м, к которым
+           трек подходит близко. Список считает сервер при загрузке трека и правке
+           его точек; пустой список — блока нет -->
+      <section v-if="summits.length" class="track-panel">
+        <div class="track-panel__head">
+          <h2 class="track-panel__title">
+            <TrackBlockIcon name="summit" />
+            <span>Вершины рядом</span>
+          </h2>
+        </div>
+        <p class="track-summits__hint">
+          Именованные вершины OpenStreetMap выше {{ SUMMIT_MIN_ELEVATION_M }} м, к которым
+          трек подходит ближе {{ SUMMIT_NEAR_RADIUS_M }} м. Показаны до восьми ближайших.
+        </p>
+        <ul class="track-summits__list">
+          <li v-for="summit in summits" :key="summit.id" class="track-summits__item">
+            <span class="track-summits__name">{{ summit.name }}</span>
+            <span class="track-summits__meta">
+              <span class="track-summits__elevation">
+                {{ summitElevationText(summit.elevationM) }}
+              </span>
+              <span class="track-summits__distance">
+                {{ summitDistanceText(summit.distanceM) }}
+              </span>
+            </span>
+          </li>
+        </ul>
+      </section>
+
       <section v-if="hasSegments" class="track-panel">
         <div class="track-panel__head">
           <h2 class="track-panel__title">
@@ -1093,6 +1137,57 @@ useHead(() => ({
   margin: 0;
   color: var(--tm-ink-muted);
   font-size: 14px;
+}
+
+/* Вершины рядом: пояснение и строки «название — высота — расстояние до трека».
+   На узком экране мета-строка переносится под название и не ломает строку */
+.track-summits__hint {
+  margin: -4px 0 12px;
+  color: var(--tm-ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.track-summits__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track-summits__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--tm-border);
+}
+
+.track-summits__item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.track-summits__name {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.track-summits__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--tm-ink-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.track-summits__elevation {
+  color: var(--tm-forest);
+  font-weight: 700;
 }
 
 /* Админский блок обратного пути: пояснение и кнопка действия.

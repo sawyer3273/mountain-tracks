@@ -56,7 +56,10 @@ export default defineEventHandler(async (event) => {
       gpx,
       // Длину, набор высоты, время в движении и калории считает сервер по GPX
       metrics: computeTrackMetrics(gpx, profileWeightKg(user.weightKg)),
-      date
+      date,
+      // Нарисованный вручную трек вершины не пересчитывает: линия из пары
+      // кликов ещё не значит, что гора пройдена рядом (см. trackStorage.save)
+      recalculateSummits: false
     })
   } catch (error) {
     return failFromError(event, error, 'Не удалось сохранить трек')

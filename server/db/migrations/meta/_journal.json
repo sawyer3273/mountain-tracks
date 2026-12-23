@@ -127,6 +127,13 @@
       "when": 1797715000000,
       "tag": "0017_user_map_style",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797725000000,
+      "tag": "0018_track_summits",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,7 @@ import {
   findTrackBySlugHistory
 } from '../../../utils/trackSlug'
 import { get as getTrack, findTrackById } from '../../../utils/trackStorage'
+import { listTrackSummits } from '../../../utils/trackSummits'
 
 // Публичная страница трека: /track/<slug>. Старый slug и старый адрес с uuid
 // отвечают redirectTo — страница сделает 301 на текущий адрес. Закрытый трек
@@ -99,6 +100,9 @@ export default defineEventHandler(async (event) => {
       },
       segments,
       photos: listTrackPhotos(meta.id, track.ownerId),
+      // Вершины рядом с треком: готовый список из базы, считает сервер при
+      // загрузке трека и правке его точек (server/utils/trackSummits.js)
+      summits: listTrackSummits(meta.id),
       viewer: {
         isOwner: access.isOwner,
         isAdmin: access.isAdmin,

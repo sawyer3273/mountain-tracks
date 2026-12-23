@@ -683,3 +683,25 @@ export const userBadgeSeen = sqliteTable('user_badge_seen', {
     .references(() => users.id, { onDelete: 'cascade' }),
   seenAt: text('seen_at').notNull()
 })
+
+// Вершины рядом с треком: именованные вершины OpenStreetMap выше 750 м, к
+// которым трек подходит близко (shared/utils/summits.js). Список готовит сервер
+// при загрузке трека и правке его точек, страница трека берёт готовые строки.
+// distanceM — ближайшее расстояние от вершины до линии трека, метры
+export const trackSummits = sqliteTable(
+  'track_summits',
+  {
+    id: text('id').primaryKey(),
+    trackId: text('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    elevationM: integer('elevation_m').notNull(),
+    distanceM: integer('distance_m').notNull(),
+    lat: real('lat').notNull(),
+    lon: real('lon').notNull()
+  },
+  (table) => [index('track_summits_track_id_idx').on(table.trackId)]
+)
+
+export type TrackSummit = typeof trackSummits.$inferSelect
