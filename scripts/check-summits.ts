@@ -17,7 +17,7 @@ const { inspectOverpassForSegments } = await import('../server/utils/summitOsm.j
 const { listTrackSummits, loadTrackSummitSegments } = await import(
   '../server/utils/trackSummits.js'
 )
-const { pickTrackSummits } = await import('#shared/utils/summits')
+const { pickTrackSummitsWithFallback } = await import('#shared/utils/summits')
 
 const target = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? ''
 const rows = db
@@ -83,10 +83,11 @@ for (const report of reports) {
 }
 
 const peaks = reports.flatMap((report) => report.peaks)
-const picked = pickTrackSummits(peaks, segments)
+const picked = pickTrackSummitsWithFallback(peaks, segments)
 
 console.log(`\nВершин из Overpass всего: ${peaks.length}`)
 console.log(`Подошло бы под блок «Вершины рядом»: ${picked.length}`)
+console.log('(радиус километр, а если там пусто — три километра)')
 for (const summit of picked) {
   console.log(`  ${summit.name} — ${summit.elevationM} м, ${summit.distanceM} м от трека`)
 }

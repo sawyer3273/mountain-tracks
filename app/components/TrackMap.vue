@@ -1553,7 +1553,7 @@ function renderTracks() {
   // Правило одинаковое для любой перерисовки: иначе повторная загрузка списков
   // отменила бы приближение, которое просили кликом или ссылкой
   const target = selectedSegments.length ? selectedSegments : lines
-  // Вершины рядом входят в охват: вершина стоит в 300–500 м от линии, и без неё
+  // Вершины рядом входят в охват: вершина стоит в стороне от линии, и без неё
   // подпись вершины осталась бы за краем кадра
   const fitted = selectedEntries.length ? selectedEntries : entries
 
@@ -2075,7 +2075,7 @@ function fitToTrack(track) {
   const latLngs = toLatLngSegments(track.segments).flat()
   if (!latLngs.length) return
 
-  // Вершины рядом входят в охват: вершина стоит в 300–500 м от линии, и без неё
+  // Вершины рядом входят в охват: вершина стоит в стороне от линии, и без неё
   // подпись вершины осталась бы за краем кадра
   fitBoundsNow(leaflet.latLngBounds([...latLngs, ...summitLatLngPoints(track.summits)]))
 }

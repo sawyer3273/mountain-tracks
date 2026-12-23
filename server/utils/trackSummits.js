@@ -2,20 +2,21 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { asc, eq, inArray } from 'drizzle-orm'
-import { pickTrackSummits } from '#shared/utils/summits'
+import { pickTrackSummitsWithFallback } from '#shared/utils/summits'
 // Явное расширение: модуль импортирует и бэкфилл под обычным node
 import { db, trackSummits as trackSummitsTable, tracks as tracksTable } from './db.ts'
 import { countGpxPoints, parseGpxPoints } from './gpxPoints.js'
 import { findNamedPeaksNearTrack } from './summitOsm.js'
 
 // Вершины рядом с треком: именованные вершины OpenStreetMap выше 750 м, к
-// которым трек подходит ближе 500 м, не больше 8 на трек (shared/utils/summits.js).
+// которым трек подходит ближе километра (а если таких нет — ближе трёх), не
+// больше 8 на трек (shared/utils/summits.js).
 // Список готовит сервер и хранит в таблице track_summits: страница трека не ждёт
 // Overpass. Пересчёт идёт в фоне после загрузки трека и после правки его точек;
 // одного трека он никогда не идёт параллельно сам с собой — задачи встают в очередь.
 
 // Больше точек трека для расчёта расстояний не нужно: при 4000 точках шаг даже
-// на стокилометровом треке — десятки метров, а радиус поиска — сотни метров
+// на стокилометровом треке — десятки метров, а радиус поиска — километры
 const MAX_TRACK_POINTS = 4000
 const LOG_PREFIX = '[summits]'
 
@@ -202,7 +203,7 @@ export async function recalculateTrackSummits(trackId) {
   const peaks = await findNamedPeaksNearTrack(segments)
   if (peaks === null) return null
 
-  const picked = pickTrackSummits(peaks, segments)
+  const picked = pickTrackSummitsWithFallback(peaks, segments)
   const values = picked.map((summit) => ({
     id: randomUUID(),
     trackId: id,

@@ -1,6 +1,8 @@
 // Вершины OpenStreetMap через Overpass API для блока «Вершины рядом».
 // Нужны только именованные вершины (natural=peak) с высотой в теге ele: по ним
 // shared/utils/summits.js отбирает те, что выше 750 м и близко к линии трека.
+// Название берём русское (name:ru), если оно есть: в OSM у вершин Кавказа в
+// name часто «Накратау / ნაკრატაუ», а в блоке нужно одно читаемое имя.
 // Публичный Overpass — жёстко заданный список серверов, без переменных
 // окружения: основной overpass-api.de и запасные зеркала из той же схемы. Если
 // основной отвечает 502 «at capacity» или вовсе отказывает в соединении, запрос
@@ -36,8 +38,9 @@ const MIN_REQUEST_INTERVAL_MS = 2000
 // Квадрат запроса и ячейка кэша: 0,5° — примерно 55 км по широте
 const CELL_SIZE_DEG = 0.5
 // Запас вокруг квадрата: вершина в соседнем квадрате, но ближе радиуса поиска к
-// точке трека, тоже попадёт в ответ (0,02° — больше 1 км даже у полярного круга)
-const CELL_MARGIN_DEG = 0.02
+// точке трека, тоже попадёт в ответ (0,03° — больше 1 км по долготе даже у
+// полярного круга)
+const CELL_MARGIN_DEG = 0.03
 // Длинный трек может задеть много квадратов: дальше не обходим, чтобы фоновый
 // пересчёт не растянулся на минуты
 const MAX_CELLS = 16
@@ -111,7 +114,8 @@ function cleanName(value) {
 }
 
 // Разбор ответа Overpass: вершины с названием и высотой. Безымянные вершины,
-// вершины без ele и всё, что не natural=peak, отбрасываем
+// вершины без ele и всё, что не natural=peak, отбрасываем. Русское название
+// (name:ru) главнее общего name: в OSM там нередко два имени через «/»
 export function parseOverpassPeaks(data) {
   const list = Array.isArray(data?.elements) ? data.elements : []
   const peaks = []
@@ -120,7 +124,7 @@ export function parseOverpassPeaks(data) {
     const tags = element?.tags ?? {}
     if (tags.natural !== 'peak') continue
 
-    const name = cleanName(tags.name)
+    const name = cleanName(tags['name:ru']) || cleanName(tags.name)
     if (!name) continue
 
     const elevationM = parseElevationM(tags.ele)

@@ -541,7 +541,7 @@ function clearSelection() {
 }
 
 // Охват одного трека с вершинами рядом: bbox линии и точки вершин. Вершина стоит
-// в 300–500 м от линии, и без неё подпись вершины осталась бы за краем кадра
+// в стороне от линии, и без неё подпись вершины осталась бы за краем кадра
 function trackFitBounds(track) {
   const bbox = track?.bbox ?? null
   const summits = summitLonLatPoints(track?.summits)

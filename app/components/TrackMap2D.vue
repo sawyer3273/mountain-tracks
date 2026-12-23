@@ -126,7 +126,7 @@ function drawTrack() {
     .bindTooltip('Финиш')
     .addTo(layerGroup)
 
-  // Вершины рядом с треком тоже входят в охват карты: иначе метка в 300–500 м
+  // Вершины рядом с треком тоже входят в охват карты: иначе метка в стороне
   // от линии оказалась бы за краем кадра
   bounds = L.latLngBounds([...allPoints, ...summitLatLngPoints(props.summits)])
   fitTrack()

@@ -1,5 +1,9 @@
 <script setup>
-import { SUMMIT_MIN_ELEVATION_M, SUMMIT_NEAR_RADIUS_M } from '#shared/utils/summits'
+import {
+  SUMMIT_FALLBACK_RADIUS_M,
+  SUMMIT_MIN_ELEVATION_M,
+  SUMMIT_NEAR_RADIUS_M
+} from '#shared/utils/summits'
 import { resolveCoverPhotoId } from '#shared/utils/trackCover'
 import { formatTrackDate } from '#shared/utils/trackDate'
 import {
@@ -777,7 +781,8 @@ useHead(() => ({
         </div>
         <p class="track-summits__hint">
           Именованные вершины OpenStreetMap выше {{ SUMMIT_MIN_ELEVATION_M }} м, к которым
-          трек подходит ближе {{ SUMMIT_NEAR_RADIUS_M }} м. Показаны до восьми ближайших.
+          трек подходит ближе {{ SUMMIT_NEAR_RADIUS_M / 1000 }} км, а если таких нет — ближе
+          {{ SUMMIT_FALLBACK_RADIUS_M / 1000 }} км. Показаны до восьми ближайших.
         </p>
         <ul class="track-summits__list">
           <li v-for="summit in summits" :key="summit.id" class="track-summits__item">

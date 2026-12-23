@@ -94,7 +94,7 @@ const trackLines = computed(() =>
 
 const trackPoints = computed(() => trackLines.value.flat())
 
-// Охват камерой: линия трека и вершины рядом. Вершина стоит в 300–500 м от линии,
+// Охват камерой: линия трека и вершины рядом. Вершина стоит в стороне от линии,
 // и без неё подпись вершины осталась бы за краем кадра
 const boundsPoints = computed(() => [
   ...trackPoints.value,
