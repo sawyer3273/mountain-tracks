@@ -133,31 +133,38 @@ async function logout() {
       />
     </NuxtLink>
 
+    <!-- Имя пользователя — отдельный элемент шапки, а не ссылка внутри nav:
+         на узком экране оно остаётся в первой строке рядом с логотипом,
+         а остальные кнопки уходят под них -->
+    <NuxtLink
+      v-if="user"
+      class="auth-bar__user"
+      :to="profileLink"
+      :aria-label="profileAriaLabel"
+      :title="rankTitle"
+    >
+      <UserAvatar
+        aria-hidden="true"
+        :name="user.name || user.username"
+        :username="user.username"
+        :avatar-url="user.avatarUrl || ''"
+        :size="24"
+        :rank-color="rankColor"
+      />
+      <span class="auth-bar__user-name">
+        <strong>{{ user.name || user.username }}</strong>
+      </span>
+      <span
+        v-if="joinRequests.length"
+        class="auth-bar__badge"
+        aria-hidden="true"
+      >
+        {{ joinRequests.length }}
+      </span>
+    </NuxtLink>
+
     <nav class="auth-bar__nav">
       <template v-if="user">
-        <NuxtLink
-          class="auth-bar__user"
-          :to="profileLink"
-          :aria-label="profileAriaLabel"
-          :title="rankTitle"
-        >
-          <UserAvatar
-            aria-hidden="true"
-            :name="user.name || user.username"
-            :username="user.username"
-            :avatar-url="user.avatarUrl || ''"
-            :size="24"
-            :rank-color="rankColor"
-          />
-          <span><strong>{{ user.name || user.username }}</strong></span>
-          <span
-            v-if="joinRequests.length"
-            class="auth-bar__badge"
-            aria-hidden="true"
-          >
-            {{ joinRequests.length }}
-          </span>
-        </NuxtLink>
         <NuxtLink class="auth-bar__link" to="/photos">Фото</NuxtLink>
         <NuxtLink class="auth-bar__link" to="/friends">
           Друзья
@@ -261,11 +268,13 @@ async function logout() {
 </template>
 
 <style scoped>
+/* Сетка, а не flex-перенос: логотип слева, имя пользователя прижато вправо,
+   ссылки и кнопки — в последней колонке. Колонка имени сжимается, поэтому
+   длинное имя обрезается многоточием, а не ломает строку */
 .auth-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   align-items: center;
-  justify-content: space-between;
   gap: 8px 16px;
   min-height: 56px;
   padding: 8px 16px;
@@ -281,7 +290,6 @@ async function logout() {
 
 .auth-bar__logo {
   display: inline-flex;
-  flex: 0 0 auto;
   align-items: center;
   border-radius: 14px;
   text-decoration: none;
@@ -298,17 +306,9 @@ async function logout() {
   height: 40px;
 }
 
-/* На узком экране логотип поменьше, чтобы шапка не занимала пол-экрана */
-@media (max-width: 600px) {
-  .auth-bar__logo-image {
-    height: 36px;
-  }
-}
-
 /* Ссылки и кнопка входа уходят вправо; на узком экране переносятся под логотип */
 .auth-bar__nav {
   display: flex;
-  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -316,14 +316,31 @@ async function logout() {
   min-width: 0;
 }
 
+/* Гостю nav — единственный элемент после логотипа: занимает все колонки справа,
+   чтобы пустая колонка не сдвигала кнопку входа от правого края */
+.auth-bar__logo + .auth-bar__nav {
+  grid-column: 2 / -1;
+}
+
 .auth-bar__user {
   display: inline-flex;
   align-items: center;
+  justify-self: end;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   border-radius: 999px;
   color: var(--stone);
   font-size: 13px;
   text-decoration: none;
+}
+
+/* Длинное имя не ломает строку с логотипом: обрезается многоточием */
+.auth-bar__user-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .auth-bar__user:hover {
@@ -549,5 +566,31 @@ async function logout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Планшет и телефон: в первой строке логотип и имя пользователя, а ссылки и
+   кнопки уходят на вторую строку во всю ширину шапки */
+@media (max-width: 860px) {
+  .auth-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .auth-bar__user + .auth-bar__nav {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    gap: 10px 14px;
+  }
+
+  /* Ссылки прижаты влево, а «Выйти» — к правому краю второй строки */
+  .auth-bar__user + .auth-bar__nav .auth-bar__button {
+    margin-left: auto;
+  }
+}
+
+/* Узкий экран: логотип поменьше, чтобы шапка не занимала пол-экрана */
+@media (max-width: 600px) {
+  .auth-bar__logo-image {
+    height: 36px;
+  }
 }
 </style>
