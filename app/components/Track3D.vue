@@ -1358,15 +1358,20 @@ onBeforeUnmount(() => {
 
 :global(.track-3d__summit-label) {
   max-width: 140px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--night) 18%, transparent);
-  color: var(--night);
+  background: color-mix(in srgb, var(--night) 68%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--surface) 22%, transparent),
+    0 2px 8px color-mix(in srgb, var(--night) 30%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: var(--surface);
   font-family: var(--f);
   font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   line-height: 1.3;
   text-overflow: ellipsis;
 }
