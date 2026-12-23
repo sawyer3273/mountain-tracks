@@ -32,6 +32,8 @@ const activePhoto = ref(null)
 
 // Показывать ли фото на карте: общий с /map выбор, запоминается в localStorage
 const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
+// Показывать ли вершины рядом с треком: выбор общий для всех карт
+const { summitsVisible, readStoredSummitVisibility } = useMapSummits()
 
 // Цвет и ширина линии — из настроек профиля смотрящего: тот же выбор, что на /map
 const { mapStyle } = useProfile()
@@ -150,6 +152,9 @@ function renderSummitMarkers() {
 
   clearSummitMarkers()
 
+  // Вершины скрыли свитчером — меток нет
+  if (!summitsVisible.value) return
+
   // Линии ещё нет (или в треке нет точек) — метки ставить не к чему
   if (state.value !== 'ready') return
 
@@ -249,9 +254,10 @@ onMounted(async () => {
       resizeObserver.observe(mapEl.value)
     }
 
-    // Сохранённый выбор свитчера «Фото» читаем до первой отрисовки маркеров,
-    // чтобы карта открылась в том же состоянии, что и /map
+    // Сохранённый выбор свитчеров «Фото» и «Вершины» читаем до первой отрисовки
+    // маркеров, чтобы карта открылась в том же состоянии, что и /map
     readStoredPhotoVisibility()
+    readStoredSummitVisibility()
     drawTrack()
     renderSummitMarkers()
     renderPhotoMarkers()
@@ -312,6 +318,10 @@ watch(() => props.segments, () => {
 // Фото догрузились или свитчер «Фото» переключили — перерисовываем маркеры
 watch([() => props.photos, photosVisible], renderPhotoMarkers, { flush: 'post' })
 
+// Свитчер «Вершины» переключили — метки снимаем или ставим заново; охват карты
+// не пересчитываем, чтобы карта не прыгала при переключении
+watch(summitsVisible, renderSummitMarkers, { flush: 'post' })
+
 // Вершины пришли или изменились — обновляем метки и охват карты
 watch(
   () => props.summits,
@@ -346,7 +356,8 @@ onBeforeUnmount(() => {
       role="img"
       :aria-label="name ? `Карта трека ${name}` : 'Карта трека'"
     />
-    <!-- Управление поверх карты, как на /map: переключатель 3D-вида и свитчер «Фото» -->
+    <!-- Управление поверх карты, как на /map: переключатель 3D-вида, свитчеры
+         «Фото» и «Вершины» -->
     <div v-if="state === 'ready'" class="track-map2d__controls">
       <button
         type="button"
@@ -357,6 +368,7 @@ onBeforeUnmount(() => {
         3D
       </button>
       <PhotoVisibilitySwitch />
+      <SummitVisibilitySwitch />
     </div>
     <p v-if="state === 'loading'" class="track-map2d__hint">Загружаем карту…</p>
     <p v-else-if="state === 'empty'" class="track-map2d__hint">В треке нет точек для карты</p>

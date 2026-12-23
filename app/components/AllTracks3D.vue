@@ -765,6 +765,9 @@ function createSummitLabels() {
 
   destroySummitLabels()
 
+  // Вершины скрыли свитчером — меток нет
+  if (!summitsVisible.value) return
+
   const seen = new Set()
 
   for (const track of sortedTracks.value) {
@@ -838,6 +841,9 @@ function createLabels() {
   updateLabels()
 }
 
+// Свитчер «Вершины» переключили — метки снимаем или ставим заново
+watch(summitsVisible, () => createSummitLabels(), { flush: 'post' })
+
 // --- Фото в 3D -------------------------------------------------------------
 // В обычном режиме фото показываем у всех треков того, чьи треки открыты —
 // своих или выбранного в блоке справа пользователя: видно, где сделаны снимки по
@@ -862,6 +868,8 @@ const { activeGroups, placedActivePhotos, loadPhotos, photosOfActiveGroup } = us
 
 // Показывать ли фото на карте: выбор общий с обычной картой и запоминается
 const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
+// Показывать ли вершины рядом с треками: свитчер тот же, что на обычной карте
+const { summitsVisible, readStoredSummitVisibility } = useMapSummits()
 
 // Снимки всех треков показанного пользователя, у которых есть координаты.
 // В обзоре всех треков — фото видимых треков всех авторов из bbox-ответа
@@ -2111,6 +2119,7 @@ onMounted(async () => {
   // сразу открывалась в сохранённом состоянии. Фото грузим параллельно с треками:
   // маркеры появятся, как только придут данные (см. updatePhotoMarkers)
   readStoredPhotoVisibility()
+  readStoredSummitVisibility()
   loadPhotos()
 
   // Ссылка на трек или владельца главнее обзора всех треков: выходим из него,
@@ -2241,10 +2250,11 @@ onBeforeUnmount(() => {
 
       <!-- Легенды нет: все треки одного цвета, цвет здесь ничего не кодирует -->
 
-      <!-- Свитчер фото и переключатель видов справа: свитчер тот же, что на обычной
-           карте, — выбор общий и сохраняется -->
+      <!-- Свитчеры фото и вершин и переключатель видов справа: свитчеры те же, что на
+           обычной карте, — выбор общий и сохраняется -->
       <div class="all-tracks-3d__toolbar-right">
         <PhotoVisibilitySwitch variant="plain" />
+        <SummitVisibilitySwitch variant="plain" />
 
         <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
         <MapViewModes

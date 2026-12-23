@@ -96,13 +96,10 @@ const { photosVisible, togglePhotos } = useMapPhotos()
   outline-offset: 3px;
 }
 
-/* Плашка поверх карты: та же «таблетка», что у переключателя видов */
+/* Плашка поверх карты: та же «таблетка», что у переключателя видов.
+   Место на карте задаёт обёртка .track-map__switches (TrackMap.vue): свитчеры
+   фото и вершин стоят одной группой справа сверху */
 .photo-switch--floating {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  /* Выше слоёв карты, но ниже попапов — попап фото важнее свитчера */
-  z-index: 700;
   padding: 7px 13px;
   border: 1px solid var(--line);
   border-radius: 999px;

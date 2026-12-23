@@ -152,6 +152,8 @@ const placedPhotos = computed(() =>
 
 // Свитчер «Фото» общий с картой: скрытые снимки не показываем и в 3D-виде
 const { photosVisible, readStoredPhotoVisibility } = useMapPhotos()
+// Свитчер «Вершины» тоже общий: выключенные метки в 3D-виде не ставятся
+const { summitsVisible, readStoredSummitVisibility } = useMapSummits()
 
 // Снимок, открытый на весь экран: null — модалка закрыта
 const lightboxPhoto = ref(null)
@@ -385,6 +387,9 @@ function createSummitMarkers() {
 
   destroySummitMarkers()
 
+  // Вершины скрыли свитчером — меток нет
+  if (!summitsVisible.value) return
+
   for (const summit of Array.isArray(props.summits) ? props.summits : []) {
     const lat = Number(summit?.lat)
     const lon = Number(summit?.lon)
@@ -410,9 +415,10 @@ function createSummitMarkers() {
   }
 }
 
-// Метки могли прийти или измениться, пока окно открыто
+// Метки могли прийти или измениться, пока окно открыто; свитчер «Вершины»
+// переключают здесь же
 watch(
-  () => props.summits,
+  [() => props.summits, summitsVisible],
   () => {
     if (viewPrepared) createSummitMarkers()
   }
@@ -880,8 +886,9 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   lockScroll()
   closeButtonEl.value?.focus()
-  // Сохранённый выбор свитчера «Фото» — до создания маркеров
+  // Сохранённый выбор свитчеров «Фото» и «Вершины» — до создания маркеров
   readStoredPhotoVisibility()
+  readStoredSummitVisibility()
 
   if (!hasTrack.value) {
     isLoading.value = false

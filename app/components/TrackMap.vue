@@ -241,6 +241,8 @@ const selectedPhotos = computed(() =>
 // Показывать ли фото на карте: общий выбор с запоминанием в localStorage.
 // Сам свитчер — components/PhotoVisibilitySwitch.vue
 const { photosVisible, setPhotosVisible, readStoredPhotoVisibility } = useMapPhotos()
+// Показывать ли вершины рядом с треками: свитчер — components/SummitVisibilitySwitch.vue
+const { summitsVisible, readStoredSummitVisibility } = useMapSummits()
 
 // Адрес страницы: в нём живёт id открытого трека (см. блок «Адрес страницы» ниже)
 const route = useRoute()
@@ -833,6 +835,9 @@ function summitKey(summit) {
 // Вершины нарисованных треков: коралловая точка и постоянная подпись с названием.
 // Высота в подпись не входит — она есть в карточке трека, а на карте важнее имя
 function addSummits(entries) {
+  // Вершины скрыли свитчером — меток нет
+  if (!summitsVisible.value) return
+
   const seen = new Set()
 
   for (const entry of entries) {
@@ -1595,6 +1600,8 @@ watch(mapPhotos, renderPhotoMarkers, { flush: 'post' })
 watch([mapGroups, isHeatMode, photosVisible], renderPhotoMarkers, {
   flush: 'post'
 })
+// Свитчер «Вершины» переключили — перерисовываем линии с метками вершин или без них
+watch(summitsVisible, renderTracks, { flush: 'post' })
 
 // Комментарии: бейджи на фото перерисовываются, когда пришла сводка трека;
 // для показанных снимков сводки запрашиваются один раз на трек (не больше 60),
@@ -2308,6 +2315,7 @@ onMounted(async () => {
   // Сохранённые режимы читаем до инициализации карты, чтобы сразу показать нужный слой
   readViewMode()
   readStoredPhotoVisibility()
+  readStoredSummitVisibility()
 
   // Leaflet обращается к window при импорте, поэтому грузим его только на клиенте
   const L = (await import('leaflet')).default
@@ -2543,9 +2551,13 @@ onBeforeUnmount(() => {
         <div class="track-map__canvas-wrap">
           <div ref="mapEl" class="track-map__canvas" />
 
-          <!-- Фото скрывают и показывают одним свитчером: он же действует в 3D-обзоре.
-               Свитчер виден всегда, даже когда снимков сейчас нет: выбор общий для карт -->
-          <PhotoVisibilitySwitch variant="floating" />
+          <!-- Фото и вершины скрывают и показывают общими свитчерами: они же действуют
+               в 3D-видах. Свитчеры видны всегда, даже когда снимков или вершин сейчас
+               нет: выбор общий для карт. Оба — одной группой справа сверху -->
+          <div class="track-map__switches">
+            <PhotoVisibilitySwitch variant="floating" />
+            <SummitVisibilitySwitch variant="floating" />
+          </div>
 
           <!-- Выход из полного экрана — на самой карте, справа сверху -->
           <button
@@ -3477,6 +3489,18 @@ onBeforeUnmount(() => {
   min-height: 240px;
 }
 
+/* Свитчеры «Фото» и «Вершины» поверх карты, справа сверху. Слой выше маркеров,
+   но ниже попапов — карточка снимка важнее свитчеров (как на карте трека) */
+.track-map__switches {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .track-map__canvas {
   flex: 1 1 auto;
   min-width: 0;
@@ -4015,9 +4039,9 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* Свитчер фото в полном экране прячем вместе с остальными элементами над картой:
-   маркеры снимков на самой карте остаются */
-.track-map--fullscreen :deep(.photo-switch--floating) {
+/* Свитчеры фото и вершин в полном экране прячем вместе с остальными элементами
+   над картой: маркеры снимков и подписи вершин на самой карте остаются */
+.track-map--fullscreen .track-map__switches {
   display: none;
 }
 
