@@ -629,7 +629,10 @@ export async function overview(userId, { onGeometryRebuilt } = {}) {
       ...difficultyFieldsOf(track),
       coords: track.coords ?? [],
       bbox: track.bbox,
-      participationStatus: track.participationStatus ?? null
+      participationStatus: track.participationStatus ?? null,
+      // Видимость нужна интерфейсу списка: заявку «Я там был» можно подать только
+      // на публичный чужой трек, у приватного и скрытого кнопки нет
+      visibility: normalizeTrackVisibility(track.visibility)
     }
 
     // Владелец — только у треков, где он не сам пользователь: свои строки

@@ -163,4 +163,20 @@ function onSort(event) {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* Телефон: все чипы сложности укладываются в одну строку. Шрифт, отступы и зазоры
+   чуть меньше, а перенос выключен — иначе «Очень сложный» уезжает на вторую строку
+   и вместе с поиском и сортировкой съедает пол-шторки */
+@media (max-width: 600px) {
+  .track-filters__chips {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .track-filters__chip {
+    padding: 4px 5px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+}
 </style>

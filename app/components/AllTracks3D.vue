@@ -288,6 +288,15 @@ const selectedTrack = computed(
   () => tracks.value.find((track) => track.id === selectedId.value) ?? null
 )
 
+// Карточка трека поверх карты. Трек, выбранный строкой списка, карточку не открывает:
+// на узком экране она закрывала бы собой карту, а выделенная линия, подпись и строка
+// списка и так показывают, какой трек открыт. По клику на самой карте (линия или
+// подпись) карточка возвращается: id трека, для которого её скрыли выбором из списка
+const cardDismissedId = ref(null)
+const cardTrack = computed(() =>
+  selectedTrack.value?.id === cardDismissedId.value ? null : selectedTrack.value
+)
+
 // Страница трека живёт по slug; трек без slug открываем по id — сервер сам
 // приведёт адрес к текущему slug
 function trackPageLink(track) {
@@ -519,6 +528,9 @@ function selectTrack(id) {
 
   closeLineCommentPopup()
   closeCommentPanel()
+  // Новое выделение (или его снятие) карточку не скрывает: её прячет только выбор
+  // строки списка (см. focusTrack)
+  cardDismissedId.value = null
   selectedId.value = next
   stopFlightAnim()
   applySelection()
@@ -531,6 +543,13 @@ function selectTrack(id) {
     ensureGeometry(next)
     loadSummary(next)
   }
+}
+
+// Клик по треку на самой карте: линия, подпись или пустое место уже учтены вызывающим.
+// Трек был выделен строкой списка (карточки нет) — этот клик её возвращает
+function selectTrackFromMap(id) {
+  cardDismissedId.value = null
+  selectTrack(id)
 }
 
 // Снятие выделения: клик по пустому месту карты
@@ -567,15 +586,23 @@ function fitAll(duration = 0) {
   })
 }
 
-// Клик по списку: подлетаем к треку и выделяем его
-function focusTrack(track) {
+// Клик по списку: подлетаем к треку и выделяем его. Карточка поверх карты при этом
+// не открывается (showCard: false) — её показывает клик по самой линии или подписи,
+// а также ссылка с ?track=<id>. На телефоне шторка списка после выбора трека
+// убирается — ровно как по кнопке «Треки» в нижней строке: остаются карта и трек на ней
+function focusTrack(track, { showCard = true } = {}) {
   selectTrack(track.id)
 
-  // На телефоне шторка списка после выбора трека убирается — ровно как по кнопке
-  // «Треки» в нижней строке: остаются карта и карточка трека
+  if (!showCard) cardDismissedId.value = track.id
+
   if (isNarrowLayout()) closeMobileSheet('tracks')
 
   flyToTrack(track)
+}
+
+// Строка списка: трек выделяется и камера летит к нему, но карточка не всплывает
+function onListedTrackClick(track) {
+  focusTrack(track, { showCard: false })
 }
 
 // Камера к одному треку. Карты ещё нет — приблизимся, когда она поднимется
@@ -826,7 +853,7 @@ function createLabels() {
     // stopPropagation: иначе клик дойдёт до карты и снимет выделение
     element.addEventListener('click', (event) => {
       event.stopPropagation()
-      selectTrack(track.id)
+      selectTrackFromMap(track.id)
     })
 
     const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
@@ -1499,7 +1526,8 @@ function onMapHover(event) {
 }
 
 // Клик по линии выделяет трек и открывает карточку, клик по пустому месту — снимает.
-// Повторный клик по уже выбранной линии открывает комментарий к точке на ней
+// Повторный клик по уже выбранной линии открывает комментарий к точке на ней.
+// Трек выделен строкой списка (карточки нет) — первый клик по линии возвращает карточку
 async function onMapClick(event) {
   const track = trackAt(event.point)
 
@@ -1511,6 +1539,13 @@ async function onMapClick(event) {
   }
 
   if (selectedId.value === track.id) {
+    if (cardDismissedId.value === track.id) {
+      closeLineCommentPopup()
+      cardDismissedId.value = null
+
+      return
+    }
+
     const segments = await ensureGeometry(track.id)
     if (isUnmounted || selectedId.value !== track.id || !segments.length) return
 
@@ -1520,7 +1555,7 @@ async function onMapClick(event) {
   }
 
   closeLineCommentPopup()
-  selectTrack(track.id)
+  selectTrackFromMap(track.id)
 }
 
 // Пролёт: точки выбранного трека докачиваем только по нажатию кнопки
@@ -1743,6 +1778,7 @@ async function loadOverview() {
 function resetTrackState() {
   closeLineCommentPopup()
   closeCommentPanel()
+  cardDismissedId.value = null
   selectedId.value = null
   search.value = ''
   stopFlightAnim()
@@ -1990,6 +2026,7 @@ async function onDraftsSave() {
 
   // Новый трек сразу выделяем: он же открывается карточкой, как и после загрузки
   // на обычной карте. Камера остаётся на общем плане, чтобы новый трек было видно
+  cardDismissedId.value = null
   selectedId.value = added[0].id
   applyTracks()
 }
@@ -2068,6 +2105,7 @@ watch(viewTracks, (list) => {
   if (selectedId.value && !list.some((track) => track.id === selectedId.value)) {
     closeLineCommentPopup()
     closeCommentPanel()
+    cardDismissedId.value = null
     selectedId.value = null
     stopFlightAnim()
   }
@@ -2251,12 +2289,9 @@ onBeforeUnmount(() => {
 
       <!-- Легенды нет: все треки одного цвета, цвет здесь ничего не кодирует -->
 
-      <!-- Свитчеры фото и вершин и переключатель видов справа: свитчеры те же, что на
-           обычной карте, — выбор общий и сохраняется -->
+      <!-- Переключатель видов и полный экран справа: свитчеры фото и вершин стоят
+           не здесь, а поверх самой карты (см. ниже) — как на обычной карте -->
       <div class="all-tracks-3d__toolbar-right">
-        <PhotoVisibilitySwitch variant="plain" />
-        <SummitVisibilitySwitch variant="plain" />
-
         <!-- Тот же переключатель видов, что и на обычной карте: режим сохраняется за ним -->
         <MapViewModes
           class="all-tracks-3d__modes"
@@ -2308,6 +2343,14 @@ onBeforeUnmount(() => {
     <div class="all-tracks-3d__body">
       <div class="all-tracks-3d__map-wrap">
         <div ref="containerEl" class="all-tracks-3d__map" />
+
+        <!-- Фото и вершины скрывают и показывают общими свитчерами: те же, что на
+             обычной карте, — выбор общий и сохраняется. Стоят «таблетками» поверх
+             самой карты, справа сверху, как на карте трека (components/TrackMap.vue) -->
+        <div class="all-tracks-3d__switches">
+          <PhotoVisibilitySwitch variant="floating" />
+          <SummitVisibilitySwitch variant="floating" />
+        </div>
 
         <!-- Выход из полного экрана — на самой карте, справа сверху. Подпись есть
              на широких экранах, на узких остаётся иконка: подсказки сверху стоят
@@ -2402,9 +2445,10 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <!-- Карточка выбранного трека -->
+        <!-- Карточка выбранного трека. Строка списка её не открывает — карточка
+             появляется по клику по линии или подписи на самой карте (см. cardDismissedId) -->
         <section
-          v-if="selectedTrack"
+          v-if="cardTrack"
           class="all-tracks-3d__card"
           :aria-label="`Трек ${selectedTrack.name}`"
         >
@@ -2538,7 +2582,7 @@ onBeforeUnmount(() => {
           :empty-text="emptyListText"
           closable
           @close="closeMobileSheet('tracks')"
-          @select="focusTrack"
+          @select="onListedTrackClick"
           @rename="onRenameTrack"
           @download="onDownloadTrack"
           @open-owner="openOwnerTracks"
@@ -2923,10 +2967,25 @@ onBeforeUnmount(() => {
   inset: 0;
 }
 
-/* Подсказки поверх карты: загрузка, ошибки и приглашение войти */
+/* Свитчеры «Фото» и «Вершины» поверх карты, справа сверху — как на карте трека
+   (components/TrackMap.vue). Слой выше подсказок, но ниже карточки трека и
+   кнопки выхода из полного экрана */
+.all-tracks-3d__switches {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Подсказки поверх карты: загрузка, ошибки и приглашение войти. Справа сверху
+   стоят свитчеры фото и вершин, поэтому подсказки начинаются ниже их строки
+   и не заезжают под «таблетки» */
 .all-tracks-3d__hints {
   position: absolute;
-  top: 12px;
+  top: 56px;
   left: 50%;
   z-index: 2;
   display: flex;
@@ -3934,13 +3993,25 @@ onBeforeUnmount(() => {
   background: var(--paper);
 }
 
-/* В полном экране нет ни строки кнопок (загрузка, виды, свитчер фото), ни списка
+/* В полном экране нет ни строки кнопок (загрузка, виды, полный экран), ни списка
    треков, ни пустого состояния: карта занимает всё место, а вернуть их можно
    выходом из режима */
 .all-tracks-3d--fullscreen .all-tracks-3d__toolbar,
 .all-tracks-3d--fullscreen .all-tracks-3d__panel,
 .all-tracks-3d--fullscreen .all-tracks-3d__empty {
   display: none;
+}
+
+/* Свитчеры фото и вершин в полном экране прячем вместе с остальными элементами
+   над картой — как на карте трека (components/TrackMap.vue): маркеры снимков и
+   подписи вершин на самой карте остаются */
+.all-tracks-3d--fullscreen .all-tracks-3d__switches {
+  display: none;
+}
+
+/* Свитчеров в полном экране нет — подсказки возвращаются к верхнему краю */
+.all-tracks-3d--fullscreen .all-tracks-3d__hints {
+  top: 12px;
 }
 
 /* На узких экранах карта иначе остаётся фиксированной высоты (60vh) и список
@@ -4028,9 +4099,16 @@ onBeforeUnmount(() => {
   outline-offset: 3px;
 }
 
-/* Кнопки MapLibre («+/−» и рельеф) стоят в том же правом верхнем углу карты:
-   в полном экране опускаем их ниже кнопки выхода, иначе она их накрывает.
-   Классы MapLibre живут вне scoped-стилей, поэтому селектор целиком в :global */
+/* Кнопки MapLibre («+/−» и рельеф) стоят в том же правом верхнем углу карты, что и
+   свитчеры фото и вершин: в обычном виде опускаем их ниже «таблеток», иначе те их
+   накрывают. Классы MapLibre живут вне scoped-стилей, поэтому селектор целиком
+   в :global */
+:global(.all-tracks-3d:not(.all-tracks-3d--fullscreen) .maplibregl-ctrl-top-right) {
+  top: 44px;
+}
+
+/* В полном экране свитчеров нет, а в том же углу — кнопка выхода: опускаем кнопки
+   MapLibre ниже неё, иначе она их накрывает */
 :global(.all-tracks-3d--fullscreen .maplibregl-ctrl-top-right) {
   top: 46px;
 }

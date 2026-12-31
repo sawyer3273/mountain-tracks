@@ -1,6 +1,9 @@
 <script setup>
 import { formatTrackDate } from '#shared/utils/trackDate'
+import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
+import { TRACK_PUBLIC } from '#shared/utils/trackVisibility'
 import { KCAL_HINT, useTrackKcal } from '~/composables/useTrackKcal'
+import { toMessage } from '~/utils/trackApi'
 
 // Список треков — один и тот же блок для всей программы: панель сбоку от карты
 // в режимах «Треки» и «Heatmap» и та же панель в обзоре всех треков в 3D.
@@ -53,6 +56,56 @@ function canManageTrack(track) {
   if (!track.ownerId) return true
 
   return Boolean(currentUserId.value) && track.ownerId === currentUserId.value
+}
+
+// «Я там был» прямо в строке списка: ту же заявку, что и на странице трека
+// (POST /api/tracks/:id/join), можно подать, не открывая трек. Свой трек и уже
+// отправленную заявку кнопка не предлагает, как и приватный чужой трек — его
+// сервер отклоняет. Статус после заявки держим рядом: строка сразу становится
+// «ожидающей», как будто список перечитали заново
+const route = useRoute()
+const joinBusy = ref({})
+const joinStatuses = ref({})
+const joinErrors = ref({})
+
+function participationOf(track) {
+  return joinStatuses.value[track?.id] ?? normalizeParticipantStatus(track?.participationStatus)
+}
+
+function canJoin(track) {
+  if (!track?.id || !track.ownerId) return false
+  if (currentUserId.value && track.ownerId === currentUserId.value) return false
+
+  const status = participationOf(track)
+  if (status === 'pending' || status === 'approved') return false
+
+  // Ответы прошлых версий без видимости считаем публичными — так же, как сервер
+  return !track.visibility || track.visibility === TRACK_PUBLIC
+}
+
+async function joinTrack(track) {
+  const id = track?.id
+  if (!id || joinBusy.value[id] || !canJoin(track)) return
+
+  joinBusy.value = { ...joinBusy.value, [id]: true }
+  joinErrors.value = { ...joinErrors.value, [id]: '' }
+
+  try {
+    const response = await $fetch(`/api/tracks/${encodeURIComponent(id)}/join`, {
+      method: 'POST'
+    })
+    joinStatuses.value = {
+      ...joinStatuses.value,
+      [id]: normalizeParticipantStatus(response?.status) ?? 'pending'
+    }
+  } catch (error) {
+    joinErrors.value = {
+      ...joinErrors.value,
+      [id]: toMessage(error, 'Не удалось подать заявку')
+    }
+  } finally {
+    joinBusy.value = { ...joinBusy.value, [id]: false }
+  }
 }
 
 // Сложность в списке выносим отдельной строкой под метриками. Бейдж рисуем
@@ -182,7 +235,7 @@ watch(
             class="track-map__item"
             :class="{
               'track-map__item--active': track.id === activeId,
-              'track-map__item--pending': track.participationStatus === 'pending'
+              'track-map__item--pending': participationOf(track) === 'pending'
             }"
           >
             <!-- Правка названия: строка на время превращается в поле ввода.
@@ -297,20 +350,87 @@ watch(
                       · {{ formatKcal(track) }}
                     </span>
                   </span>
-                  <!-- Сложность всегда с новой строки: карточка не сжимается, а бейдж
-                       с подсказкой доступен при наведении (клик по нему выбирает трек) -->
+                  <!-- Нижняя строка карточки: сложность слева, статус участия и кнопка
+                       «Я там был» — справа. Сложность всегда с новой строки, чтобы
+                       карточка не сжималась, а бейдж с подсказкой был доступен при
+                       наведении (клик по нему выбирает трек) -->
                   <span
-                    v-if="showDifficulty(track)"
-                    class="track-map__item-difficulty"
-                    @click.stop="emit('select', track)"
+                    v-if="
+                      showDifficulty(track) ||
+                      participationOf(track) === 'pending' ||
+                      canJoin(track) ||
+                      Boolean(joinErrors[track.id])
+                    "
+                    class="track-map__item-foot"
                   >
-                    <DifficultyBadge class="track-map__difficulty" :track="track" compact />
-                  </span>
-                  <span
-                    v-if="track.participationStatus === 'pending'"
-                    class="track-map__item-pending"
-                  >
-                    Владелец ещё не подтвердил
+                    <span
+                      v-if="showDifficulty(track)"
+                      class="track-map__item-difficulty"
+                      @click.stop="emit('select', track)"
+                    >
+                      <DifficultyBadge class="track-map__difficulty" :track="track" compact />
+                    </span>
+                    <span
+                      v-if="participationOf(track) === 'pending'"
+                      class="track-map__item-pending"
+                    >
+                      Владелец ещё не подтвердил
+                    </span>
+                    <!-- Заявка на участие, не открывая трек: гостю кнопка ведёт на
+                         вход, остальным отправляет ту же заявку, что и страница трека -->
+                    <NuxtLink
+                      v-if="canJoin(track) && !currentUserId"
+                      class="track-map__item-join"
+                      :to="{ path: '/login', query: route.query }"
+                      :aria-label="`Я там был: войти и подать заявку на трек ${track.name}`"
+                      :title="`Войти и подать заявку на трек ${track.name}`"
+                    >
+                      <svg
+                        class="track-map__icon track-map__icon--join"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M12 5v14M5 12h14"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                      Я там был
+                    </NuxtLink>
+                    <button
+                      v-else-if="canJoin(track)"
+                      type="button"
+                      class="track-map__item-join"
+                      :disabled="Boolean(joinBusy[track.id])"
+                      :aria-label="`Я там был: подать заявку на трек ${track.name}`"
+                      :title="joinBusy[track.id] ? 'Отправляем…' : 'Подать заявку на участие'"
+                      @click="joinTrack(track)"
+                    >
+                      <svg
+                        class="track-map__icon track-map__icon--join"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M12 5v14M5 12h14"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                      {{ joinBusy[track.id] ? 'Отправляем…' : 'Я там был' }}
+                    </button>
+                    <span
+                      v-if="joinErrors[track.id]"
+                      class="track-map__item-join-error"
+                      role="alert"
+                    >
+                      {{ joinErrors[track.id] }}
+                    </span>
                   </span>
                 </span>
               </div>
@@ -573,8 +693,21 @@ watch(
   opacity: 0.55;
 }
 
-.track-map__item-pending {
+/* Нижняя строка карточки: бейдж сложности слева, статус участия и «Я там был» —
+   справа. Отдельная строка нужна, чтобы сложность с подсказкой не сжималась, а
+   кнопка участия стояла в правом нижнем углу карточки */
+.track-map__item-foot {
+  display: flex;
   flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.track-map__item-pending {
+  flex: 0 1 auto;
+  margin-top: 2px;
   color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
@@ -582,6 +715,64 @@ watch(
 
 .track-map__item--active .track-map__item-pending {
   color: var(--night);
+}
+
+/* Кнопка «Я там был» в правом нижнем углу строки: тот же лаймовый чип, что и на
+   странице трека, только мельче — он соседствует с бейджем сложности */
+.track-map__item-join {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  margin-left: auto;
+  padding: 3px 9px;
+  border: 1px solid var(--lime);
+  border-radius: 999px;
+  background: var(--lime-soft);
+  color: var(--night);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-decoration: none;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.track-map__item-join:hover:not(:disabled) {
+  background: var(--lime);
+}
+
+.track-map__item-join:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.track-map__item-join:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* На выбранной строке лаймовый чип сливается с лаймовым фоном карточки: там у
+   него остаётся только рамка */
+.track-map__item--active .track-map__item-join {
+  border-color: color-mix(in srgb, var(--night) 30%, transparent);
+  background: var(--surface);
+}
+
+.track-map__item--active .track-map__item-join:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+/* Отказ сервера на заявку — строкой под кнопкой, чтобы текст не ломал раскладку */
+.track-map__item-join-error {
+  flex: 1 1 100%;
+  margin-top: 2px;
+  color: var(--danger);
+  font-size: 12px;
 }
 
 /* Кнопка выбора трека: растянута на всю карточку и лежит под текстом, поэтому клик
@@ -648,11 +839,11 @@ watch(
   font-size: 13px;
 }
 
-/* Бейдж сложности в строке: всегда отдельной строкой под метриками. Своя
-   область клика и наведения нужна, чтобы работала подсказка с метриками */
+/* Бейдж сложности в нижней строке карточки: своя область клика и наведения
+   нужна, чтобы работала подсказка с метриками */
 .track-map__item-difficulty {
   display: flex;
-  flex: 1 1 100%;
+  flex: 0 1 auto;
   align-items: center;
   min-width: 0;
   margin-top: 2px;
@@ -815,6 +1006,12 @@ watch(
 .track-map__icon--small {
   width: 13px;
   height: 13px;
+}
+
+/* Плюс на кнопке «Я там был» — по кеглю подписи, чтобы чип оставался компактным */
+.track-map__icon--join {
+  width: 11px;
+  height: 11px;
 }
 
 /* Правка названия: строка списка становится формой — поле ввода и две кнопки.

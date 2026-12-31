@@ -6,6 +6,7 @@ import { isTrackDateSource } from '#shared/utils/trackDate'
 import { normalizeParticipantStatus } from '#shared/utils/trackParticipants'
 import { normalizeDifficultyTrackFields } from '#shared/utils/trackDifficulty'
 import { normalizeSummits } from '#shared/utils/summits'
+import { normalizeTrackVisibility } from '#shared/utils/trackVisibility'
 
 // Сколько треков тянем одновременно: тяжёлые треки приходят сжатыми, но пачками всё равно дешевле
 export const LOAD_CONCURRENCY = 3
@@ -81,6 +82,9 @@ export function trackFromMeta(meta) {
     ownerProfileHidden: meta.ownerProfileHidden === true,
     // pending — заявка ещё не подтверждена владельцем, approved — участник
     participationStatus: normalizeParticipantStatus(meta.participationStatus),
+    // public — трек можно встраивать и подать на него заявку; private и hidden —
+    // заявку подать нельзя, поэтому список прячет у них кнопку «Я там был»
+    visibility: normalizeTrackVisibility(meta.visibility),
     // Вершины рядом с треком: сервер шлёт их вместе со списком и обзором
     summits: normalizeSummits(meta.summits),
     segments: []
@@ -211,6 +215,7 @@ function overviewFromServer(value, ownerId = '') {
     ownerId: rowOwnerId || null,
     ownerName: typeof value.ownerName === 'string' ? value.ownerName : '',
     participationStatus: normalizeParticipantStatus(value.participationStatus),
+    visibility: normalizeTrackVisibility(value.visibility),
     startedAt: typeof value.startedAt === 'string' ? value.startedAt : null,
     distanceKm,
     ascentM,
